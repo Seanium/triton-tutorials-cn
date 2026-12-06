@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 04：低显存随机失活（Low-Memory Seeded Dropout） · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="基于 tl.rand 并行 Philox 伪随机数生成器，用单整数 Seed 替代全尺寸掩码张量" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../04-low-memory-dropout/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link active" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T04 · 交互精学版</div>
+        <h1 class="chapter-title">Tutorial 04：低显存随机失活（Low-Memory Seeded Dropout）</h1>
+        <p class="chapter-subtitle">基于 tl.rand 并行 Philox 伪随机数生成器，用单整数 Seed 替代全尺寸掩码张量</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../04-low-memory-dropout/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在深度学习系统中，Dropout 看似是一个微不足道的 $O(N)$ 逐元素（elementwise）算子，实则是大规模 Transformer 训练中的<strong>显存容量黑洞</strong>与<strong>隐性带宽瓶颈</strong>。本精学版从硬件访存与数值算法双重视角出发，系统拆解朴素 Dropout 的显存与带宽开销，深入剖析 <code>tl.rand(seed, offsets)</code> 底层 <strong>Counter-Based Philox 4×32-10</strong> 无状态并行伪随机数生成器的数学双射机制，推导大语言模型 Attention/FFN 模块的显存收益，并给出官方<strong>按行种子二维跨步 Dropout 练习</strong>的完整可运行 Triton 实现与工程自测题。</p>
+<h2 id="一系统栈定位为什么-dropout-会拖垮大模型显存">一、系统栈定位：为什么 Dropout 会拖垮大模型显存？</h2>
+<p>在 Triton 课程体系中，本课承接 Tutorial 01–02 的逐元素与片上融合思想，并为 Tutorial 06（FlashAttention）中的<strong>片上即时 Dropout（On-the-fly Attention Dropout）</strong>与大模型训练中的<strong>激活检查点（Activation Checkpointing）</strong>奠定底层原语基础。</p>
+<p>传统框架实现 Dropout 时，前向传播必须生成一个与激活张量同形状的保留掩码 $M \in \{0, 1\}^{N}$ 并持久化到高带宽显存（HBM），以便反向传播计算 $\frac{\partial \mathcal{L}}{\partial x} = \frac{M}{1-p} \odot \frac{\partial \mathcal{L}}{\partial y}$。这会引发三大系统级瓶颈：</p>
+<ol>
+<li><strong>激活显存暴涨（$1\text{ B/elem}$ 起步）</strong>：在 PyTorch 中，即便用最小的 <code>torch.bool</code> / <code>torch.uint8</code> 存储掩码，每个元素仍占 <strong>$1\text{ Byte}$</strong>（而官方教程的基线代码用 <code>int32</code> 存储更是占 $4\text{ Bytes/elem}$）。对于采用 FP16 / BF16（$2\text{ Bytes/elem}$）存储的激活值，仅保存 Dropout 掩码就会额外增加 <strong>50% 的激活显存占用</strong>。即便手工做 1-bit 位打包（bit-packing），仍需 $0.125\text{ B/elem}$ 显存，且引入复杂的位运算与对齐开销。</li>
+<li><strong>前后向 HBM 带宽双重浪费</strong>：
+<ul>
+<li><strong>前向</strong>：朴素实现不仅要读 <code>x</code>、写 <code>output</code>，还要把整张掩码矩阵写回 HBM（若像基线那样先用 <code>torch.rand</code> 生成再启动 <code>_dropout</code>，还会多出一整轮 <code>x_keep</code> 的写与读）。</li>
+<li><strong>反向</strong>：除了读上游梯度 <code>dy</code> 与写下游梯度 <code>dx</code>，还必须把巨型掩码矩阵从 HBM 再次读入 SM。</li>
+</ul>
+</li>
+<li><strong>全局有状态 RNG 破坏重计算确定性</strong>：传统 GPU PRNG 依赖全局状态机（如维护全局递增的 Philox offset 或每线程状态数组）。当开启 <code>torch.utils.checkpoint</code> 进行梯度检查点重计算时，框架被迫在每个检查点边界快照并恢复完整的 GPU RNG 状态（<code>preserve_rng_state=True</code>），一旦前向与重计算之间的核函数发射顺序或算子切分粒度发生微调，前后掩码立即失配，导致梯度错误。</li>
+</ol>
+<div class="callout"><p><strong>核心工程洞见（以算代存，Compute-for-Memory Trade-off）</strong>：现代 GPU（如 H100 / A100）的算存比极高（FP32/INT32 吞吐高达数十 TFLOPS/TOPS，而 HBM 带宽仅 2–3.35 TB/s）。Dropout 本身是严重的 <strong>Memory-Bound</strong> 算子，SM 内的整数 ALU 单元在等待 HBM 数据返回时大量空闲。利用这些空闲的 INT32 周期在寄存器内实时执行无状态 Philox 哈希，可将掩码的 HBM 占用从 $O(N)$ 字节压缩为<strong>恒定 4 字节（单个 <code>int32</code> seed）</strong>，同时彻底消除掩码的 HBM 读写流量！</p>
+</div>
+<h2 id="二硬件数据通路对比有状态掩码-vs-无状态-philox">二、硬件数据通路对比：有状态掩码 vs 无状态 Philox</h2>
+<p>下面通过前向、HBM 持久态与反向全链路，对比<strong>基线有状态掩码 Dropout</strong> 与 <strong>Triton 无状态 Seeded Dropout</strong> 在 GPU 内存层级中的数据流动差异：</p>
+<pre><code class="hljs language-text">================================================================================
+方案 A：传统/基线有状态掩码 Dropout（Stateful Mask Dropout）
+================================================================================
+[前向 Forward]
+  HBM: x (2N B) ─────▶ SM 寄存器 ──▶ y = where(M, x/(1-p), 0) ──▶ HBM: y (2N B)
+  RNG 核 ──▶ HBM: mask M (1N B 或 4N B) ──▶ (若未融合还需再次读入 SM!)
+                  │
+                  ▼  【激活持久化阶段：占用 1N ~ 4N 字节 HBM，持续至反向结束】
+                  │
+[反向 Backward]   ▼
+  HBM: dy (2N B) ────▶ SM 寄存器 ──▶ dx = where(M, dy/(1-p), 0) ──▶ HBM: dx (2N B)
+  HBM: mask M (1N B) ─▶ SM 寄存器 （额外 1N B HBM 读取流量！）
+
+================================================================================
+方案 B：Triton 无状态 Seeded Dropout（Stateless Philox CBRNG）
+================================================================================
+[前向 Forward]
+  HBM: x (2N B) ─────▶ SM 寄存器 ──┐
+                                   ├──▶ y = where(u&gt;p, x/(1-p), 0) ──▶ HBM: y (2N B)
+  (seed, offsets) ──▶ [寄存器内 Philox 4x32-10] ──▶ u ~ U[0,1)
+       │                   (零 HBM 掩码读写!)
+       ▼  【激活持久化阶段：仅在 Autograd Context 保存单个 int32 seed = 4 Bytes!】
+       │
+[反向 Backward]
+  HBM: dy (2N B) ────▶ SM 寄存器 ──┐
+                                   ├──▶ dx = where(u&gt;p, dy/(1-p), 0) ──▶ HBM: dx (2N B)
+  (同 seed, offsets) ▶ [寄存器内 Philox 4x32-10] ──▶ 完全一致的 u ~ U[0,1)
+</code></pre>
+<h2 id="三深度推导inverted-dropout-数学一致性与反向传播">三、深度推导：Inverted Dropout 数学一致性与反向传播</h2>
+<h3 id="31-前向期望与方差保持inverted-dropout">3.1 前向期望与方差保持（Inverted Dropout）</h3>
+<p>设输入向量为 $x \in \mathbb{R}^N$，失活概率为 $p \in [0, 1)$。对于每个元素 $i \in \{0, \dots, N-1\}$，构造独立同分布的伯努利随机变量：</p>
+<p>\[M_i = \mathbb{I}\!\left[u_i > p\right] \sim \text{Bernoulli}(1 - p), \quad u_i \sim \mathcal{U}[0, 1)\]</p>
+<p>训练阶段采用<strong>反向缩放（Inverted Dropout）</strong>：</p>
+<p>\[y_i = \frac{M_i}{1 - p} \cdot x_i = \begin{cases} \dfrac{x_i}{1 - p}, & u_i > p \quad (\text{概率 } 1 - p) \\ 0, & u_i \le p \quad (\text{概率 } p) \end{cases}\]</p>
+<p>由此可直接推导出条件期望与条件方差：</p>
+<p>\[\mathbb{E}[y_i \mid x_i] = (1 - p) \cdot \frac{x_i}{1 - p} + p \cdot 0 = x_i\]</p>
+<p>\[\operatorname{Var}(y_i \mid x_i) = \mathbb{E}[y_i^2 \mid x_i] - (\mathbb{E}[y_i \mid x_i])^2 = (1 - p)\frac{x_i^2}{(1 - p)^2} - x_i^2 = \frac{p}{1 - p} x_i^2\]</p>
+<p>由于训练阶段输出的期望与推理阶段（$p = 0, y_i = x_i$）严格一致，推理期无需任何额外缩放系数，也避免了无缩放方案导致下游激活范数突增、Softmax 有效温度 $\tau_{\text{eff}}$ 被人为压低（分布过度尖锐化）的数值偏移问题。</p>
+<h3 id="32-反向传播的无状态确定性重放">3.2 反向传播的无状态确定性重放</h3>
+<p>由于前向映射 $y_i = \frac{M_i}{1 - p} x_i$ 关于 $x_i$ 是逐元素线性函数，反向传播梯度为：</p>
+<p>\[\frac{\partial \mathcal{L}}{\partial x_i} = \frac{\partial \mathcal{L}}{\partial y_i} \cdot \frac{\partial y_i}{\partial x_i} = \frac{M_i}{1 - p} \cdot \frac{\partial \mathcal{L}}{\partial y_i}\]</p>
+<p>关键性质在于：在无状态计数型 PRNG 下，$M_i = \mathbb{I}[\operatorname{Philox}(\text{seed}, i) > p]$ 是 <code>(seed, i)</code> 的<strong>纯数学函数（无副作用、无历史依赖）</strong>。因此反向核函数与前向核函数结构完全相同——只需将输入指针从 <code>x_ptr</code> 换为 <code>dy_ptr</code>，输出指针换为 <code>dx_ptr</code>，传入<strong>完全相同的 <code>seed</code></strong>，即可在任意线程块调度顺序下比特级精确复现前向掩码 $M_i$。</p>
+<h2 id="四深入内核philox-432-10-无状态计数型-prng-剖析">四、深入内核：Philox 4×32-10 无状态计数型 PRNG 剖析</h2>
+<h3 id="41-为什么经典递归-prng-不适合-gpu">4.1 为什么经典递归 PRNG 不适合 GPU？</h3>
+<p>传统的线性同余（LCG）或梅森旋转（MT19937）属于<strong>状态递归型（State-Transition）</strong>生成器：$s_{t+1} = f(s_t)$。在拥有数十万并发线程的 GPU 上存在致命缺陷：</p>
+<ul>
+<li><strong>庞大状态开销</strong>：MT19937 单条随机流需要 624 个 <code>uint32</code>（约 $2.5\text{ KB}$ 状态）。若为 10 万个逻辑线程各维护独立状态，仅 RNG 状态就需消耗 $250\text{ MB}$ 显存且无法驻留寄存器。</li>
+<li><strong>串行依赖与难以随机跳步</strong>：若要计算第 $i$ 个元素的随机数，不能在 $O(1)$ 时间内直接跳转（Jump-ahead），因此无法用同一个核函数按任意分块/切片方式重算指定子块的掩码。</li>
+</ul>
+<h3 id="42-计数型-prngcbrng与-philox-432-10-数学结构">4.2 计数型 PRNG（CBRNG）与 Philox 4×32-10 数学结构</h3>
+<p>Salmon 等人（SC 2011, [SALMON2011]）提出<strong>计数型伪随机数生成器（Counter-Based PRNG, CBRNG）</strong>：摒弃复杂的状态递归，令状态递推退化为最简单的计数器 $n \mapsto n + 1$，而将全部统计随机性交给一个无状态的<strong>带密钥双射混合函数（Bijective Keyed Mixing Function）</strong> $b_k$：</p>
+<p>\[y = b_k(n)\]</p>
+<p>在 Triton 的 <code>triton/language/random.py</code> 中，<code>tl.rand(seed, offsets)</code> 底层调用的正是 <strong>Philox 4×32-10</strong>（4 个 32 位计数器字，10 轮加密风格 SPN 置换网络）：</p>
+<ol>
+<li>
+<p><strong>输入打包（初始化 128-bit 计数器与 64-bit 密钥）</strong>：</p>
+<ul>
+<li>将 64 位种子（或零扩展后的 32 位 <code>seed</code>）拆分为两个 32 位密钥字：
+\[k_0 = \text{seed} \ \& \ \texttt{0xFFFFFFFF}, \quad k_1 = (\text{seed} \gg 32) \ \& \ \texttt{0xFFFFFFFF}\]</li>
+<li>将当前元素偏移量装入 4 字计数器状态 $(c_0, c_1, c_2, c_3) = (\text{offsets}, 0, 0, 0)$（注：在 <code>tl.rand</code> 中仅取 $c_0$ 输出，而 <code>tl.rand4x</code> 可同时利用最终输出的全部 4 个 32 位字 $(c_0, c_1, c_2, c_3)$！）。</li>
+</ul>
+</li>
+<li>
+<p><strong>单轮 Philox 置换（重复 $R = 10$ 轮）</strong>：
+每一轮利用 GPU 原生支持的高效 32×32→64 位无符号整数乘法指令（PTX <code>mul.lo.u32</code> / <code>mul.hi.u32</code>），无需任何查找表（S-box），从而彻底避免共享内存 Bank Conflict 与缓存抖动：
+\[\text{hi}_0, \text{lo}_0 = \operatorname{mul64}(M_0, c_0), \qquad \text{hi}_1, \text{lo}_1 = \operatorname{mul64}(M_1, c_2)\]
+其中乘数常量为 $M_0 = \texttt{0xD2511F53}$、$M_1 = \texttt{0xCD9E8D57}$。随后执行交叉异或与字置换：
+\[c_0' = \text{hi}_1 \oplus c_1 \oplus k_0, \qquad c_1' = \text{lo}_1\]
+\[c_2' = \text{hi}_0 \oplus c_3 \oplus k_1, \qquad c_3' = \text{lo}_0\]
+每轮结束后，按 Weyl 序列常量（分别源自黄金分割比与 $\sqrt{3}-1$ 的分数部分）更新子密钥：
+\[k_0' = (k_0 + W_0) \bmod 2^{32}, \quad k_1' = (k_1 + W_1) \bmod 2^{32}\]
+其中 $W_0 = \texttt{0x9E3779B9}$、$W_1 = \texttt{0xBB67AE85}$。</p>
+</li>
+<li>
+<p><strong>从 <code>uint32</code> 到 $[0, 1)$ 均匀 <code>float32</code> 映射（<code>uint_to_uniform_float</code>）</strong>：
+10 轮混合后，$c_0, c_1, c_2, c_3$ 在 TestU01 BigCrush 统计套件上实现零失败通过。Triton 的 <code>uint_to_uniform_float(x)</code> 将 32 位无符号随机整数映射到半开区间 $[0, 1)$（例如将有符号解释的绝对值/无符号位右移对齐至 FP32 23 位尾数并乘以缩放常数，或通过 IEEE-754 位构造避免舍入至 $1.0$）：</p>
+<ul>
+<li>对 31 位有效随机位执行 $\text{scale} = 4.6566127342 \times 10^{-10} \approx (2^{31} - 1)^{-1}$（Triton 实际实现将 <code>int32</code> 最高位掩码或 <code>abs</code> 后与 <code>4.6566127342e-10</code> 结合并处理边界，确保输出严格落在 $[0, 1)$ 内且不产生 $1.0$）。</li>
+</ul>
+</li>
+</ol>
+<h3 id="43-roofline-与算术强度分析为什么寄存器算-philox-几乎免费">4.3 Roofline 与算术强度分析：为什么寄存器算 Philox 几乎“免费”？</h3>
+<p>让我们定量评估在 NVIDIA H100 SXM（HBM3 带宽 $3350\text{ GB/s}$，INT32 吞吐 $\approx 33.5\text{ TOPS}$）上执行 BF16（$2\text{ B/elem}$）Seeded Dropout 的硬件瓶颈：</p>
+<ul>
+<li><strong>访存流量</strong>：每元素读 1 次 <code>x</code>（$2\text{ B}$）+ 写 1 次 <code>output</code>（$2\text{ B}$）= <strong>$4\text{ Bytes/elem}$</strong>。</li>
+<li><strong>硬件算存平衡点（Ridge Point）</strong>：
+\[\text{INT32 Machine Balance} = \frac{33.5\text{ TOPS}}{3.35\text{ TB/s}} = 10\text{ INT32 ops/Byte}\]
+也就是说，在读写每个元素（$4\text{ Bytes}$）的访存时间窗口内，SM 的 INT32 单元<strong>白白拥有 $4 \times 10 = 40$ 条整数指令的发射配额</strong>！</li>
+<li><strong>单轮 Philox 开销</strong>：每轮包含 2 次 <code>mul.lo</code>、2 次 <code>mul.hi</code>、4 次 <code>xor</code>、2 次 <code>add</code>，共约 10–12 条 INT32 指令；10 轮共约 <strong>110–120 条 INT32 指令</strong>。
+<ul>
+<li>若使用 <code>tl.rand(seed, offsets)</code>（10 轮生成 4 个字但仅消费 1 个字）：均摊每元素约 $115$ 条 INT32 指令，略高于 40 ops 平衡点，会轻微偏向 INT32 Compute-Bound。</li>
+<li>若使用 <strong><code>tl.rand4x(seed, offsets)</code></strong>（10 轮生成 4 个独立随机数同时服务 4 个连续元素）：均摊每元素仅需 <strong>$\approx 29$ 条 INT32 指令 $< 40\text{ ops}$</strong>！此时 Philox 运算时间被 HBM 访存延迟<strong>100% 隐藏</strong>，有效带宽直逼硬件物理极限（$90\%+$ HBM 峰值）！</li>
+<li>此外，在 FlashAttention 等对统计强度要求允许 7 轮的场景中，将 <code>n_rounds</code> 从 10 降至 7（<code>tl.rand(seed, offsets, n_rounds=7)</code>，即 Philox 4×32-7，依然通过 BigCrush）可再砍掉 30% ALU 开销。</li>
+</ul>
+</li>
+</ul>
+<h2 id="五大规模-transformer-训练的显存与带宽收益量化">五、大规模 Transformer 训练的显存与带宽收益量化</h2>
+<p>考虑一个典型的中等规模 Transformer 块（例如 7B–13B 级别模型配置）：批大小 $B = 4$，序列长度 $S = 4096$，注意力头数 $H = 32$，隐藏维度 $D = 4096$，层数 $L = 32$，采用 BF16（$2\text{ Bytes/elem}$）混合精度训练。</p>
+<p>在每一层 Transformer 中，常见的 Dropout 位置包括：</p>
+<ol>
+<li><strong>Attention Score Dropout</strong>：作用于 $P = \text{softmax}(QK^\top / \sqrt{d_k})$，张量形状 $[B, H, S, S]$，元素总数 $N_{\text{attn}} = B H S^2$。</li>
+<li><strong>Residual / FFN Dropout</strong>（通常 2 处，Attention 输出投影后与 FFN 输出投影后）：张量形状 $[B, S, D]$，元素总数 $N_{\text{res}} = 2 B S D$。</li>
+</ol>
+<p>代入上述具体数值：</p>
+<p>\[N_{\text{attn}} = 4 \times 32 \times 4096^2 = 2.147 \times 10^9\text{ elements / layer}\]</p>
+<p>\[N_{\text{res}} = 2 \times 4 \times 4096 \times 4096 = 1.342 \times 10^8\text{ elements / layer}\]</p>
+<p>全模型 $L = 32$ 层的显存占用与单步前后向 HBM 流量对比如下表所示：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:center">基线 <code>int32</code> 掩码（教程 Baseline）</th>
+<th style="text-align:center">PyTorch <code>uint8/bool</code> 掩码</th>
+<th style="text-align:center">Triton <code>Seeded Dropout</code>（Philox）</th>
+<th style="text-align:center">相对 PyTorch 节省</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>每元素掩码显存</strong></td>
+<td style="text-align:center">$4\text{ B}$</td>
+<td style="text-align:center">$1\text{ B}$</td>
+<td style="text-align:center"><strong>$0\text{ B}$（全张量仅 4 B）</strong></td>
+<td style="text-align:center"><strong>$-100\%$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单层 Attention 掩码显存</strong></td>
+<td style="text-align:center">$8.00\text{ GiB}$</td>
+<td style="text-align:center">$2.00\text{ GiB}$</td>
+<td style="text-align:center"><strong>$4\text{ Bytes}$</strong></td>
+<td style="text-align:center">省 <strong>$2.00\text{ GiB/层}$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>32 层 Attention 掩码总显存</strong></td>
+<td style="text-align:center">$256.0\text{ GiB}$</td>
+<td style="text-align:center">$64.0\text{ GiB}$</td>
+<td style="text-align:center"><strong>$128\text{ Bytes}$</strong></td>
+<td style="text-align:center">省 <strong>$64.0\text{ GiB}$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>32 层 Residual/FFN 掩码总显存</strong></td>
+<td style="text-align:center">$16.0\text{ GiB}$</td>
+<td style="text-align:center">$4.0\text{ GiB}$</td>
+<td style="text-align:center"><strong>$256\text{ Bytes}$</strong></td>
+<td style="text-align:center">省 <strong>$4.0\text{ GiB}$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单次前+反向 HBM 流量（BF16）</strong></td>
+<td style="text-align:center">$16N\text{ B}$（含单独生成与读取）</td>
+<td style="text-align:center">$10N\text{ B}$（前向 $5N$ + 反向 $5N$）</td>
+<td style="text-align:center"><strong>$8N\text{ B}$（前向 $4N$ + 反向 $4N$）</strong></td>
+<td style="text-align:center"><strong>带宽流量 $-20\%$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>关键观察</strong>：当序列长度 $S = 4096$ 时，仅 32 层的 Attention Dropout <code>uint8</code> 掩码就会吃掉 <strong>$64\text{ GiB}$</strong> 显存——几乎耗尽一整张 80GB H100！这正是 <strong>FlashAttention（Tutorial 06）</strong> 必须彻底放弃物化 $O(S^2)$ 掩码、转而采用本课的 <code>(seed, 2D_offset)</code> 无状态 Philox 生成器在 SRAM Tile 中即时计算并反向重算的根本物理原因。</p>
+</div>
+<h2 id="六官方代码逐行工程审视与生产级注意事项">六、官方代码逐行工程审视与生产级注意事项</h2>
+<p>审视官方 <code>_seeded_dropout</code> 内核中的核心实现细节：</p>
+<pre><code class="hljs language-python">pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+block_start = pid * BLOCK_SIZE
+offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+mask = offsets &lt; n_elements
+x = tl.load(x_ptr + offsets, mask=mask)
+random = tl.rand(seed, offsets)
+x_keep = random &gt; p
+output = tl.where(x_keep, x / (<span class="hljs-number">1</span> - p), <span class="hljs-number">0.0</span>)
+tl.store(output_ptr + offsets, output, mask=mask)
+</code></pre>
+<p>在将其迁移至生产级算子库时，需特别注意以下四点微架构细节：</p>
+<ol>
+<li><strong>除法的指令开销</strong>：<code>x / (1 - p)</code> 会在每元素上触发浮点除法或倒数近似指令。若在主机端预计算标量 <code>inv_keep_prob = 1.0 / (1.0 - p)</code> 传入核函数，并将 <code>x / (1 - p)</code> 替换为 <code>x * inv_keep_prob</code>，可将除法降级为单周期 <code>FMUL</code>（同时当 $p = 1.0$ 时可在主机端直接拦截返回全零张量，防止 <code>0.0 / 0.0 = NaN</code>）。</li>
+<li><strong><code>offsets</code> 的数据类型与 32 位溢出</strong>：<code>tl.arange(0, BLOCK_SIZE)</code> 返回 <code>int32</code>，<code>pid * BLOCK_SIZE</code> 默认按 <code>int32</code> 运算。当张量元素总数 $N > 2^{31} - 1 \approx 2.14 \times 10^9$（如超大 Batch×Seq Attention 张量）时，<code>block_start</code> 会发生有符号 32 位整型溢出！生产代码应将地址指针偏移升为 <code>tl.int64</code>（<code>pid.to(tl.int64) * BLOCK_SIZE</code>），并将 64 位偏移的低/高 32 位分别喂给 Philox 计数器的 $(c_0, c_1)$。</li>
+<li><strong>非连续张量（Strided Tensor）与逻辑偏移解耦</strong>：<code>_seeded_dropout</code> 断言了 <code>assert x.is_contiguous()</code>，并直接把物理内存偏移 <code>offsets</code> 传给 <code>tl.rand(seed, offsets)</code>。对于二维切片、转置或带步长（stride）的视图张量，必须将<strong>物理访存地址偏移</strong>（依赖 <code>stride_m, stride_n</code>）与<strong>逻辑随机数偏移</strong>（仅依赖逻辑坐标 <code>(row, col)</code>）分离，才能保证随机掩码语义不随内存排布而改变（详见下方官方练习解答）。</li>
+<li><strong>严格区分不同层 / 不同训练步的 <code>seed</code></strong>：如果前向传播中多层或多步复用了同一个 <code>seed</code>，这些层将收到完全相同的 0/1 掩码，破坏独立同分布假设。工程上通常从主 RNG 采样唯一的 <code>int64</code>/<code>int32</code> seed，或使用 <code>(base_seed + step * NUM_LAYERS + layer_id)</code> 进行确定性派发。</li>
+</ol>
+<h2 id="七官方练习完整解答与深度思考题">七、官方练习完整解答与深度思考题</h2>
+<details class="problem-details"><summary>官方练习 1 &amp; 2 完整解答：支持按行独立种子与任意步长的二维 Matrix Seeded Dropout（含练习 3 架构提示）</summary><div class="details-body"><h3 id="题目回顾官方-exercises-1-amp-2">题目回顾（官方 Exercises 1 &amp; 2）</h3>
+<ol>
+<li>将 <code>_seeded_dropout</code> 扩展到二维矩阵 $X \in \mathbb{R}^{M \times N}$ 上，接收一个长度为 $M$ 的种子向量 <code>seeds</code>——<strong>每一行使用自己独立的随机种子 <code>seeds[row]</code></strong>。</li>
+<li>支持<strong>任意二维步长（striding）</strong>，即输入 <code>x</code> 与输出 <code>output</code> 可以是非连续张量（例如经过 <code>.transpose()</code> 或切片得到的视图），不再依赖 <code>assert x.is_contiguous()</code>。</li>
+</ol>
+<h3 id="设计要点拆解">设计要点拆解</h3>
+<ul>
+<li><strong>二维分块网格（2D Grid）</strong>：
+沿行维度（<code>axis=0</code>）切分步长 <code>BLOCK_SIZE_M</code>，沿列维度（<code>axis=1</code>）切分步长 <code>BLOCK_SIZE_N</code>：
+\[\text{grid} = \left(\left\lceil \frac{M}{\text{BLOCK\_SIZE\_M}} \right\rceil,\; \left\lceil \frac{N}{\text{BLOCK\_SIZE\_N}} \right\rceil\right)\]</li>
+<li><strong>逻辑坐标与物理地址严格分离</strong>：
+<ul>
+<li>逻辑行索引 <code>offs_m = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)</code>（形状 <code>[BLOCK_SIZE_M]</code>）；</li>
+<li>逻辑列索引 <code>offs_n = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)</code>（形状 <code>[BLOCK_SIZE_N]</code>）；</li>
+<li><strong>输入物理地址</strong>：<code>x_ptrs = x_ptr + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn</code>；</li>
+<li><strong>输出物理地址</strong>：<code>y_ptrs = y_ptr + offs_m[:, None] * stride_ym + offs_n[None, :] * stride_yn</code>；</li>
+<li><strong>按行种子加载与广播</strong>：从 <code>seeds_ptr + offs_m * stride_seed</code> 加载本块对应的行种子 <code>row_seeds</code>（形状 <code>[BLOCK_SIZE_M]</code>），通过广播形成 <code>[BLOCK_SIZE_M, 1]</code>，与 <code>[1, BLOCK_SIZE_N]</code> 形状的逻辑列偏移 <code>offs_n[None, :]</code> 共同传入 <code>tl.rand(row_seeds[:, None], offs_n[None, :])</code>！</li>
+</ul>
+</li>
+<li><strong>为什么 Philox 偏移只传 <code>offs_n[None, :]</code> 而不是全局线性偏移？</strong>
+因为每一行已拥有独立的 <code>row_seeds[m]</code>，只要将<strong>逻辑列索引 <code>offs_n</code></strong> 作为该行 Philox 计数器偏移，即可保证：
+<ol>
+<li>无论 <code>BLOCK_SIZE_N</code> 如何选择（如 128 vs 1024），同一行同一列 <code>(m, n)</code> 得到的随机数完全一致；</li>
+<li>无论张量是行优先（row-major）、列优先（转置视图）还是带填充步长（padded stride），只要逻辑位置 <code>(m, n)</code> 与行种子 <code>seeds[m]</code> 相同，生成的掩码严格比特一致！</li>
+</ol>
+</li>
+</ul>
+<h3 id="完整可运行-triton-实现">完整可运行 Triton 实现</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+DEVICE = triton.runtime.driver.active.get_active_torch_device()
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_seeded_dropout_2d</span>(<span class="hljs-params">
+    x_ptr,
+    output_ptr,
+    seeds_ptr,
+    M,
+    N,
+    stride_xm,
+    stride_xn,
+    stride_ym,
+    stride_yn,
+    stride_seed,
+    p,
+    inv_keep_prob,
+    BLOCK_SIZE_M: tl.constexpr,
+    BLOCK_SIZE_N: tl.constexpr,
+</span>):
+    <span class="hljs-comment"># 二维 Program ID：负责矩阵中一个 [BLOCK_SIZE_M, BLOCK_SIZE_N] 子块</span>
+    pid_m = tl.program_id(axis=<span class="hljs-number">0</span>)
+    pid_n = tl.program_id(axis=<span class="hljs-number">1</span>)
+
+    <span class="hljs-comment"># 逻辑行列坐标（升级为 int64 用于大张量物理指针算术，防止 stride 乘法溢出）</span>
+    offs_m = pid_m * BLOCK_SIZE_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)
+    offs_n = pid_n * BLOCK_SIZE_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+
+    mask_m = offs_m &lt; M
+    mask_n = offs_n &lt; N
+    mask_2d = mask_m[:, <span class="hljs-literal">None</span>] &amp; mask_n[<span class="hljs-literal">None</span>, :]
+
+    <span class="hljs-comment"># 1. 加载本子块各行对应的独立种子，形状 [BLOCK_SIZE_M]</span>
+    row_seeds = tl.load(
+        seeds_ptr + offs_m.to(tl.int64) * stride_seed,
+        mask=mask_m,
+        other=<span class="hljs-number">0</span>,
+    )
+
+    <span class="hljs-comment"># 2. 按任意二维步长加载输入子块</span>
+    x_ptrs = (
+        x_ptr
+        + offs_m[:, <span class="hljs-literal">None</span>].to(tl.int64) * stride_xm
+        + offs_n[<span class="hljs-literal">None</span>, :].to(tl.int64) * stride_xn
+    )
+    x = tl.load(x_ptrs, mask=mask_2d, other=<span class="hljs-number">0.0</span>)
+
+    <span class="hljs-comment"># 3. 无状态 Philox 生成：按行广播 seed [BM, 1]，按列广播逻辑偏移 [1, BN]</span>
+    <span class="hljs-comment">#    注意：tl.rand 要求 offsets 为 int32，offs_n 在常规列宽内安全使用 int32</span>
+    random = tl.rand(row_seeds[:, <span class="hljs-literal">None</span>], offs_n[<span class="hljs-literal">None</span>, :])
+    x_keep = random &gt; p
+
+    <span class="hljs-comment"># 4. 反向缩放并按输出步长写回（乘以预计算的倒数，避免逐元素浮点除法）</span>
+    output = tl.where(x_keep, x * inv_keep_prob, <span class="hljs-number">0.0</span>)
+    y_ptrs = (
+        output_ptr
+        + offs_m[:, <span class="hljs-literal">None</span>].to(tl.int64) * stride_ym
+        + offs_n[<span class="hljs-literal">None</span>, :].to(tl.int64) * stride_yn
+    )
+    tl.store(y_ptrs, output, mask=mask_2d)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">seeded_dropout_2d</span>(<span class="hljs-params">
+    x: torch.Tensor,
+    p: <span class="hljs-built_in">float</span>,
+    seeds: torch.Tensor,
+    out: torch.Tensor | <span class="hljs-literal">None</span> = <span class="hljs-literal">None</span>,
+</span>) -&gt; torch.Tensor:
+    <span class="hljs-keyword">assert</span> x.ndim == <span class="hljs-number">2</span>, <span class="hljs-string">f&quot;Expected 2D matrix, got <span class="hljs-subst">{x.ndim}</span>D&quot;</span>
+    M, N = x.shape
+    <span class="hljs-keyword">assert</span> seeds.ndim == <span class="hljs-number">1</span> <span class="hljs-keyword">and</span> seeds.shape[<span class="hljs-number">0</span>] == M, <span class="hljs-string">&quot;seeds must have shape (M,)&quot;</span>
+    <span class="hljs-keyword">assert</span> <span class="hljs-number">0.0</span> &lt;= p &lt; <span class="hljs-number">1.0</span>, <span class="hljs-string">&quot;p must be in [0, 1)&quot;</span>
+
+    <span class="hljs-keyword">if</span> out <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+        out = torch.empty_like(x)
+    <span class="hljs-keyword">assert</span> out.shape == x.shape
+
+    inv_keep_prob = <span class="hljs-number">1.0</span> / (<span class="hljs-number">1.0</span> - p)
+    BLOCK_SIZE_M = <span class="hljs-number">32</span>
+    BLOCK_SIZE_N = <span class="hljs-number">64</span>
+    grid = (triton.cdiv(M, BLOCK_SIZE_M), triton.cdiv(N, BLOCK_SIZE_N))
+
+    _seeded_dropout_2d[grid](
+        x,
+        out,
+        seeds,
+        M,
+        N,
+        x.stride(<span class="hljs-number">0</span>),
+        x.stride(<span class="hljs-number">1</span>),
+        out.stride(<span class="hljs-number">0</span>),
+        out.stride(<span class="hljs-number">1</span>),
+        seeds.stride(<span class="hljs-number">0</span>),
+        p,
+        inv_keep_prob,
+        BLOCK_SIZE_M=BLOCK_SIZE_M,
+        BLOCK_SIZE_N=BLOCK_SIZE_N,
+    )
+    <span class="hljs-keyword">return</span> out
+
+
+<span class="hljs-comment"># ===== 正确性与非连续步长不变性自测 =====</span>
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    <span class="hljs-comment"># 构造非连续输入（转置 + 切片步长）与非 2 的幂次尺寸，检验边界 Mask 与 Stride 支持</span>
+    base = torch.randn((<span class="hljs-number">150</span>, <span class="hljs-number">100</span>), device=DEVICE)
+    x_noncontig = base.t()[::<span class="hljs-number">2</span>, <span class="hljs-number">1</span>::<span class="hljs-number">3</span>]  <span class="hljs-comment"># 非连续二维视图，shape = (50, 50)</span>
+    <span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> x_noncontig.is_contiguous()
+
+    M, N = x_noncontig.shape
+    <span class="hljs-comment"># 让第 0 行和第 1 行共享相同 seed，验证同种子行产生完全一致的掩码模式</span>
+    seeds = torch.arange(<span class="hljs-number">1000</span>, <span class="hljs-number">1000</span> + M, dtype=torch.int32, device=DEVICE)
+    seeds[<span class="hljs-number">1</span>] = seeds[<span class="hljs-number">0</span>]
+
+    y_noncontig = seeded_dropout_2d(x_noncontig, p=<span class="hljs-number">0.5</span>, seeds=seeds)
+    y_contig = seeded_dropout_2d(x_noncontig.contiguous(), p=<span class="hljs-number">0.5</span>, seeds=seeds)
+
+    <span class="hljs-comment"># 验证 1：非连续视图与连续副本结果严格逐比特一致</span>
+    torch.testing.assert_close(y_noncontig, y_contig, atol=<span class="hljs-number">0.0</span>, rtol=<span class="hljs-number">0.0</span>)
+    <span class="hljs-comment"># 验证 2：seeds[0] == seeds[1] =&gt; 两行零/非零掩码位置完全重合</span>
+    <span class="hljs-keyword">assert</span> torch.equal(y_noncontig[<span class="hljs-number">0</span>] != <span class="hljs-number">0</span>, y_noncontig[<span class="hljs-number">1</span>] != <span class="hljs-number">0</span>)
+    <span class="hljs-comment"># 验证 3：不同种子行掩码相互独立（几乎不可能全等）</span>
+    <span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> torch.equal(y_noncontig[<span class="hljs-number">0</span>] != <span class="hljs-number">0</span>, y_noncontig[<span class="hljs-number">2</span>] != <span class="hljs-number">0</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;All 2D strided row-seeded dropout assertions passed!&quot;</span>)
+</code></pre>
+<h3 id="延伸官方-exercise-3稀疏-johnson-lindenstrauss-变换实现蓝图">延伸：官方 Exercise 3（稀疏 Johnson-Lindenstrauss 变换）实现蓝图</h3>
+<p>对于维度为 $x \in \mathbb{R}^{B \times d}$ 到 $y \in \mathbb{R}^{B \times k}$（$k \ll d$）的稀疏随机投影 $y = x R$，其中 $R \in \mathbb{R}^{d \times k}$ 每个元素以概率 $1 - s$ 为 $0$、以概率 $s/2$ 为 $+\frac{1}{\sqrt{s k}}$、以概率 $s/2$ 为 $-\frac{1}{\sqrt{s k}}$（Achlioptas / Sparse JL 构造）：</p>
+<ul>
+<li>若显式物化 $R$，需耗费 $O(d \cdot k)$ 显存与 HBM 读带宽；</li>
+<li>利用 Triton 的无状态 Philox 生成器，只需参照 Tutorial 03（GEMM）的二维分块外循环（沿 $d$ 维按 <code>BLOCK_SIZE_K</code> 步进），在每个 K-tile 内直接根据全局坐标 <code>offs_k[:, None] * k_dim + offs_n[None, :]</code> 调用 <code>u = tl.rand(seed, r_offsets)</code> <strong>在片上寄存器中即时合成矩阵块 $R_{\text{tile}}$</strong>：
+\[R_{\text{tile}} = \text{where}\!\left(u < \frac{s}{2},\; +\alpha,\; \text{where}(u < s,\; -\alpha,\; 0.0)\right), \quad \alpha = \frac{1}{\sqrt{s k}}\]
+随后直接喂入 <code>acc += tl.dot(x_tile, r_tile)</code>。整个投影矩阵 $R$ <strong>从不落地 HBM</strong>，将显存开销降至 4 字节（仅存单个 <code>seed</code>）！</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>深度推导与工程实战 1：PyTorch Autograd 前反向封装与 <code>tl.rand4x</code> 四倍 ALU 摊销优化</summary><div class="details-body"><h3 id="问题陈述">问题陈述</h3>
+<ol>
+<li>如何将 <code>_seeded_dropout</code> 封装为标准的 <code>torch.autograd.Function</code>，使训练中正向保存的状态仅为一个 Python 整数 <code>seed</code>（零张量显存开销）？</li>
+<li>为什么在 H100/A100 上对大规模张量使用 <code>tl.rand(seed, offsets)</code> 可能无法跑满 HBM 带宽，如何利用 <code>tl.rand4x</code> 将每元素 Philox 整数指令数降低 $4\times$？</li>
+</ol>
+<h3 id="完整解答">完整解答</h3>
+<h4>1. 零显存状态的 <code>torch.autograd.Function</code> 封装</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">SeededDropoutFunction</span>(torch.autograd.Function):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">ctx, x: torch.Tensor, p: <span class="hljs-built_in">float</span>, seed: <span class="hljs-built_in">int</span> | <span class="hljs-literal">None</span> = <span class="hljs-literal">None</span></span>):
+        <span class="hljs-keyword">if</span> p == <span class="hljs-number">0.0</span>:
+            ctx.p = <span class="hljs-number">0.0</span>
+            <span class="hljs-keyword">return</span> x
+        <span class="hljs-keyword">if</span> seed <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+            <span class="hljs-comment"># 从 PyTorch 当前 RNG 抽取一个 32 位整数作为本次调用的唯一无状态种子</span>
+            seed = <span class="hljs-built_in">int</span>(torch.randint(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>**<span class="hljs-number">31</span> - <span class="hljs-number">1</span>, (<span class="hljs-number">1</span>,)).item())
+        ctx.p = p
+        ctx.seed = seed  <span class="hljs-comment"># 仅保存标量，零 GPU 张量引用！</span>
+        <span class="hljs-keyword">return</span> seeded_dropout(x.contiguous(), p=p, seed=seed)
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">backward</span>(<span class="hljs-params">ctx, grad_output: torch.Tensor</span>):
+        <span class="hljs-keyword">if</span> ctx.p == <span class="hljs-number">0.0</span>:
+            <span class="hljs-keyword">return</span> grad_output, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>
+        <span class="hljs-comment"># 复用完全相同的核函数与 ctx.seed，确定性重算掩码并施加于 grad_output</span>
+        grad_input = seeded_dropout(grad_output.contiguous(), p=ctx.p, seed=ctx.seed)
+        <span class="hljs-keyword">return</span> grad_input, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>
+</code></pre>
+<blockquote>
+<p><strong>注意</strong>：<code>ctx.save_for_backward(...)</code> 仅用于保存张量；像 <code>p</code>、<code>seed</code> 这样的标量元数据直接挂在 <code>ctx</code> 属性上即可，反向完成后自动释放，GPU 显存额外占用严格为 <strong>0 Bytes</strong>。</p>
+</blockquote>
+<h4>2. <code>tl.rand4x</code> 向量化四倍吞吐推导</h4>
+<p>回顾 Philox 4×32-10 的底层结构：执行一次 10 轮 Philox 变换本身就会同时产出 <strong>4 个统计独立的 32 位均匀随机数</strong> $(r_0, r_1, r_2, r_3)$。</p>
+<ul>
+<li>调用 <code>tl.rand(seed, offsets)</code> 时，Triton 内部执行了完整的 4 路 Philox 10 轮计算，但最终<strong>丢弃了 $r_1, r_2, r_3$，只返回 $r_0$</strong>，白白浪费了 75% 的整数 ALU 算力！</li>
+<li>改用 <code>r0, r1, r2, r3 = tl.rand4x(seed, base_offsets)</code> 后，每个 Program 处理 <code>4 * BLOCK_SIZE</code> 个连续元素（或按 4 路交错偏移处理 4 块数据），单次 Philox 计算同时驱动 4 个元素的掩码判定与缩放写回：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_seeded_dropout_4x</span>(<span class="hljs-params">
+    x_ptr,
+    output_ptr,
+    n_elements,
+    p,
+    inv_keep_prob,
+    seed,
+    BLOCK_SIZE: tl.constexpr,
+</span>):
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    <span class="hljs-comment"># 每个 Program 覆盖 4 * BLOCK_SIZE 个元素</span>
+    base = pid * (<span class="hljs-number">4</span> * BLOCK_SIZE) + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    off0 = base
+    off1 = base + BLOCK_SIZE
+    off2 = base + <span class="hljs-number">2</span> * BLOCK_SIZE
+    off3 = base + <span class="hljs-number">3</span> * BLOCK_SIZE
+
+    <span class="hljs-comment"># 单次 Philox 4x32-10 生成 4 组独立均匀随机数，ALU 开销直降 4 倍！</span>
+    r0, r1, r2, r3 = tl.rand4x(seed, base)
+
+    <span class="hljs-keyword">for</span> off, r <span class="hljs-keyword">in</span> ((off0, r0), (off1, r1), (off2, r2), (off3, r3)):
+        mask = off &lt; n_elements
+        x = tl.load(x_ptr + off, mask=mask, other=<span class="hljs-number">0.0</span>)
+        y = tl.where(r &gt; p, x * inv_keep_prob, <span class="hljs-number">0.0</span>)
+        tl.store(output_ptr + off, y, mask=mask)
+</code></pre>
+<p><em>（注：上述 Python <code>for</code> 循环在 Triton JIT 编译期会被 <code>static_range</code> 风格完全展开为 4 段无分支的连续访存与计算指令；也可展开写成 4 组显式语句以获得最佳寄存器指令级并行 ILP。）</em></p>
+<p><strong>量化收益</strong>：每元素 INT32 指令数从 $\approx 115$ 降至 $\approx 29$，远低于 H100 的 $40\text{ ops/4B}$ 算存平衡点，确保内核 100% 处于 HBM Memory-Bound 区间。</p>
+</div></details>
+<details class="problem-details"><summary>深度自测题 2：Seed 冲突、梯度检查点与 FlashAttention-2 二维偏移设计</summary><div class="details-body"><h3 id="思考问题">思考问题</h3>
+<ol>
+<li><strong>Seed 冲突陷阱</strong>：假设某工程师在 32 层 Transformer 中，对每一层的 Residual Dropout 都写了 <code>seed = step</code>（以全局训练步数作为 seed），且每层输入张量形状完全相同。这会导致什么统计与训练后果？应当如何修正？</li>
+<li><strong>FlashAttention-2 中的无状态 Dropout</strong>：在 FlashAttention-2 中，注意力分数矩阵 $P \in \mathbb{R}^{B \times H \times S \times S}$ 被切成 $B_r \times B_c$ 的片上小块，前向按 $Q$ 分块外循环（并行化 $Q$ 行块），而反向为了减少原子加，往往按 $K, V$ 分块外循环（并行化 $K, V$ 列块）。<strong>前后向遍历分块的循环顺序和块大小 $(B_r, B_c)$ 甚至都可能不同！</strong> 如何保证前向与反向施加在 $(b, h, i, j)$ 位置上的 Dropout 掩码完全一致？</li>
+</ol>
+<h3 id="完整解析">完整解析</h3>
+<h4>1. Seed 冲突导致的跨层完全相关性</h4>
+<p>如果第 $l_1$ 层和第 $l_2$ 层使用相同的 <code>seed = step</code> 且张量长度相同，那么对于任意元素索引 $i$：</p>
+<p>\[u_i^{(l_1)} = \operatorname{Philox}(\text{step}, i) \equiv \operatorname{Philox}(\text{step}, i) = u_i^{(l_2)} \implies \operatorname{Corr}\!\left(M_i^{(l_1)}, M_i^{(l_2)}\right) = 1\]</p>
+<p>这等价于<strong>所有 32 层在同一训练步中将完全相同的特征通道/隐藏单元同步置零</strong>！在残差网络（$h_{l+1} = h_l + \text{Dropout}(F_l(h_l))$）中，这会造成某些通道整条前向路径完全丢失非线性更新，严重破坏 Dropout 近似指数级子网络集成的正则化假设。</p>
+<p><strong>工程修正方案</strong>（二选一，且需在多卡 DP/TP 间区分 <code>rank</code>）：</p>
+<ul>
+<li><strong>方案 A（独立种子派生）</strong>：为每个 Dropout 调用点分配唯一的 <code>(base_seed, step, layer_id, site_id, rank)</code> 哈希值作为 64-bit <code>seed</code>，或在 CPU/GPU 主流中顺序递增 <code>philox_seed</code>；</li>
+<li><strong>方案 B（固定 Seed + 切分 Offset 空间）</strong>：保持单步内 <code>seed</code> 不变，为第 $k$ 个 Dropout 算子传入互不重叠的起始 <code>base_offset_k</code>（满足 <code>base_offset_{k+1} &gt;= base_offset_k + numel_k</code>）。这正是 PyTorch CUDA <code>PhiloxCudaState</code> 与 <code>curand_init</code> 采用的 <code>subsequence / offset</code> 划分思想。</li>
+</ul>
+<h4>2. FlashAttention-2 跨循环顺序的 2D 全局坐标偏移</h4>
+<p>正因为 <code>tl.rand(seed, offset)</code> 是<strong>无状态纯函数</strong>，掩码值<strong>只取决于 <code>(seed, global_offset)</code>，与线程块大小 $(B_r, B_c)$、Grid 维度、外循环顺序（先 $Q$ 后 $K$ 还是先 $K$ 后 $Q$）完全无关</strong>！</p>
+<p>因此，在 FlashAttention-2 的前向与反向内核中，只要约定统一的 4D→1D 全局逻辑坐标映射：</p>
+<p>\[\text{offset}(b, h, i, j) = \Big(\big((b \cdot H + h) \cdot S + i\big) \cdot S + j\Big)\]</p>
+<p>（或者为每个 <code>(b, h)</code> 头独立派生 <code>seed_bh = seed + b * H + h</code>，再令单头内 2D 偏移为 <code>offs_m[:, None] * S + offs_n[None, :]</code> 以避免 32 位整型溢出），那么：</p>
+<ul>
+<li>前向在 $(B_r^{\text{fwd}} \times B_c^{\text{fwd}})$ 的 SRAM Tile 中计算 <code>tl.rand(seed_bh, offs_m[:, None] * S + offs_n[None, :]) &gt; p</code>；</li>
+<li>反向即便采用完全不同的分块尺寸 $(B_r^{\text{bwd}} \times B_c^{\text{bwd}})$ 与转置的外循环遍历顺序，只要对同一 <code>(b, h, i, j)</code> 传入相同的 <code>seed_bh</code> 与 <code>i * S + j</code>，所重算出的布尔掩码保证<strong>100% 比特级一致</strong>，且全程无需向 HBM 写入 1 比特的 $O(S^2)$ 掩码矩阵！</li>
+</ul>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../03-matrix-multiplication/"><span class="pager-dir">← 上一节 (T03)</span><span class="pager-title">03 矩阵乘法与 L2 Swizzle</span></a>
+        <a class="pager-card next" href="../05-layer-norm/"><span class="pager-dir">下一节 (T05) →</span><span class="pager-title">05 融合 LayerNorm 前反向</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一系统栈定位为什么-dropout-会拖垮大模型显存">一、系统栈定位：为什么 Dropout 会拖垮大模型显存？</a></li><li class="toc-h2"><a href="#二硬件数据通路对比有状态掩码-vs-无状态-philox">二、硬件数据通路对比：有状态掩码 vs 无状态 Philox</a></li><li class="toc-h2"><a href="#三深度推导inverted-dropout-数学一致性与反向传播">三、深度推导：Inverted Dropout 数学一致性与反向传播</a></li><li class="toc-h3"><a href="#31-前向期望与方差保持inverted-dropout">3.1 前向期望与方差保持（Inverted Dropout）</a></li><li class="toc-h3"><a href="#32-反向传播的无状态确定性重放">3.2 反向传播的无状态确定性重放</a></li><li class="toc-h2"><a href="#四深入内核philox-432-10-无状态计数型-prng-剖析">四、深入内核：Philox 4×32-10 无状态计数型 PRNG 剖析</a></li><li class="toc-h3"><a href="#41-为什么经典递归-prng-不适合-gpu">4.1 为什么经典递归 PRNG 不适合 GPU？</a></li><li class="toc-h3"><a href="#42-计数型-prngcbrng与-philox-432-10-数学结构">4.2 计数型 PRNG（CBRNG）与 Philox 4×32-10 数学结构</a></li><li class="toc-h3"><a href="#43-roofline-与算术强度分析为什么寄存器算-philox-几乎免费">4.3 Roofline 与算术强度分析：为什么寄存器算 Philox 几乎“免费”？</a></li><li class="toc-h2"><a href="#五大规模-transformer-训练的显存与带宽收益量化">五、大规模 Transformer 训练的显存与带宽收益量化</a></li><li class="toc-h2"><a href="#六官方代码逐行工程审视与生产级注意事项">六、官方代码逐行工程审视与生产级注意事项</a></li><li class="toc-h2"><a href="#七官方练习完整解答与深度思考题">七、官方练习完整解答与深度思考题</a></li><li class="toc-h3"><a href="#题目回顾官方-exercises-1-amp-2">题目回顾（官方 Exercises 1 &amp;amp; 2）</a></li><li class="toc-h3"><a href="#设计要点拆解">设计要点拆解</a></li><li class="toc-h3"><a href="#完整可运行-triton-实现">完整可运行 Triton 实现</a></li><li class="toc-h3"><a href="#延伸官方-exercise-3稀疏-johnson-lindenstrauss-变换实现蓝图">延伸：官方 Exercise 3（稀疏 Johnson-Lindenstrauss 变换）实现蓝图</a></li><li class="toc-h3"><a href="#问题陈述">问题陈述</a></li><li class="toc-h3"><a href="#完整解答">完整解答</a></li><li class="toc-h3"><a href="#思考问题">思考问题</a></li><li class="toc-h3"><a href="#完整解析">完整解析</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

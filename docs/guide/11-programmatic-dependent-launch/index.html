@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 11：程序化依赖启动（Programmatic Dependent Launch, PDL） · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="Hopper/Blackwell 核间前序 Epilogue 与后序 Prologue 重叠执行、gdc_launch_dependents 与 gdc_wait" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../11-programmatic-dependent-launch/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link active" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T11 · 交互精学版</div>
+        <h1 class="chapter-title">Tutorial 11：程序化依赖启动（Programmatic Dependent Launch, PDL）</h1>
+        <p class="chapter-subtitle">Hopper/Blackwell 核间前序 Epilogue 与后序 Prologue 重叠执行、gdc_launch_dependents 与 gdc_wait</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../11-programmatic-dependent-launch/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在现代 LLM 推理（尤其是小批量 Decode 阶段）与多算子级联执行中，单个内核的运行时间往往被压缩到 $5\text{–}30\ \mu\text{s}$。此时，即使已经通过 CUDA Graph 彻底消除了主机侧 Python/Driver 提交延迟，GPU 硬件内部在<strong>同一 CUDA Stream 上相邻两个内核之间的排空与冷启动气泡（Inter-Kernel Drain &amp; Launch Bubble）</strong>依然会吞噬掉 $10\%\text{–}25\%$ 的有效算力与显存带宽。<strong>程序化依赖启动（Programmatic Dependent Launch，PDL）</strong>正是 NVIDIA 从 Hopper（<code>sm_90</code>）到 Blackwell（<code>sm_100+</code>）引入的硬件级核间流水线原语，用于把前序内核的 Epilogue/尾波排空与后序内核的 Prologue/权重预取严格重叠执行。</p>
+<hr>
+<h2 id="1-全栈定位为什么传统串行流必然存在核间气泡">1. 全栈定位：为什么传统串行流必然存在“核间气泡”？</h2>
+<p>在单条 CUDA Stream 上连续提交两个存在数据依赖的内核 $K_1 \rightarrow K_2$（例如 $K_1$ 输出张量 $Y$，而 $K_2$ 读取 $Y$ 与静态权重 $W$）时，传统硬件执行模型强制遵守<strong>全网格级（Grid-Level）强串行语义</strong>：</p>
+<ol>
+<li><strong>尾波排空（Tail Drain &amp; Wave Quantization）</strong>：即使 $K_1$ 已经完成了 $95\%$ 的 CTA，只要还有哪怕 1 个长尾 CTA 正在执行 Epilogue 写回 HBM，或者还有少数 SM 处于最后半波（Partial Wave）计算中，整个 GPU 上绝大多数已经空闲的 SM 也只能彻底空转。</li>
+<li><strong>核间硬件排空与调度气泡（Inter-Kernel Drain &amp; Launch Overhead）</strong>：前端命令处理器（Front-End / Command Processor）与 GigaThread Engine（硬件 CTA 调度器）必须等到 $K_1$ 的<strong>全部 CTA 100% 退出且写回管线排空确认后</strong>，才能取出 $K_2$ 的网格描述符（Grid Descriptor / QMD）并向各个 SM 分发 $K_2$ 的第一批 CTA。</li>
+<li><strong>后序内核冷启动前导（Prologue Latency）</strong>：$K_2$ 的 CTA 被调度到 SM 后，在真正触碰 $K_1$ 的输出缓冲区 $Y$ 之前，往往需要执行大量<strong>与 $K_1$ 完全无数据依赖的前导工作（Independent Prologue）</strong>——包括 CTA 坐标与偏移计算、TMA 描述符准备、累加器清零，以及<strong>从 HBM 预加载数十 KB 的静态权重矩阵 $W$ 到 SMEM</strong>。在传统模式下，这段独立前导工作被硬生生推迟到了 $K_1$ 彻底死亡之后才开始。</li>
+</ol>
+<p>用端到端延迟公式定量刻画相邻内核 $K_1 \rightarrow K_2$ 的总耗时：</p>
+<p>\[T_{\text{seq}} = T_{\text{main}}^{(1)} + T_{\text{tail+epi}}^{(1)} + T_{\text{drain}} + T_{\text{launch}} + T_{\text{pro}}^{(2)} + T_{\text{main}}^{(2)}\]</p>
+<p>其中：</p>
+<ul>
+<li>$T_{\text{main}}^{(1)}$：$K_1$ 的满载主循环耗时；</li>
+<li>$T_{\text{tail+epi}}^{(1)}$：$K_1$ 最后一个波次的长尾 CTA 与 Epilogue 全局显存写回耗时；</li>
+<li>$T_{\text{drain}} + T_{\text{launch}}$：GPU 前端确认 $K_1$ 网格完全退休、同步 L2 内存一致性以及向 SM 派发 $K_2$ 首批 CTA 的硬件延迟（通常在 $1.5\text{–}3.5\ \mu\text{s}$ 之间）；</li>
+<li>$T_{\text{pro}}^{(2)}$：$K_2$ 读取 $K_1$ 输出之前的独立前导耗时（索引算术 + 静态权重首批 TMA 加载延迟，可达 $1\text{–}4\ \mu\text{s}$）。</li>
+</ul>
+<p>启用 PDL 后，硬件允许将 $T_{\text{launch}} + T_{\text{pro}}^{(2)}$ 与 $T_{\text{tail+epi}}^{(1)}$ 并行重叠，总耗时缩短为：</p>
+<p>\[T_{\text{PDL}} \approx T_{\text{main}}^{(1)} + \max\!\left(T_{\text{tail+epi}}^{(1)},\; T_{\text{launch}} + T_{\text{pro}}^{(2)}\right) + T_{\text{main}}^{(2)}\]</p>
+<p>被消除的核间净节省时间即为：</p>
+<p>\[\Delta T_{\text{saved}} = T_{\text{drain}} + \min\!\left(T_{\text{tail+epi}}^{(1)},\; T_{\text{launch}} + T_{\text{pro}}^{(2)}\right)\]</p>
+<div class="callout"><p><strong>核心架构直觉：PDL 并非“把两个内核融合成一个 Uber-Kernel”</strong></p>
+<p>算子融合（Kernel Fusion，如 Tutorial 02/05/06）试图消除中间张量的 HBM 读写，但往往受限于寄存器压力、共享内存容量、不同分块网格形状（例如 RMSNorm 按行切分 vs. GEMM 按 2D Tile 切分）或软件工程解耦需求（如复用高度调优的 cuBLAS/CUTLASS/Triton GEMM 内核）。PDL 提供了一种<strong>零融合侵入、保留各自最优分块与寄存器分配</strong>的硬件级折中方案：两个内核保持独立编译和独立网格，但由 GigaThread Engine 在硬件层面把 $K_1$ 的 Epilogue 与 $K_2$ 的 Prologue 无缝拼接起来。</p>
+</div>
+<hr>
+<h2 id="2-硬件微架构解析gdc-原语与-gigathread-协同调度">2. 硬件微架构解析：GDC 原语与 GigaThread 协同调度</h2>
+<p>Triton 暴露的 PDL 编程接口由<strong>主机端启动属性</strong>与<strong>设备端两条 PTX 指令</strong>共同构成，三者缺一不可：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">层级</th>
+<th style="text-align:left">Triton 接口</th>
+<th style="text-align:left">底层 CUDA / PTX 映射</th>
+<th style="text-align:left">硬件执行单元与触发条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Host 启动属性</strong></td>
+<td style="text-align:left"><code>kernel[grid](..., launch_pdl=True)</code></td>
+<td style="text-align:left"><code>cudaLaunchAttributeProgrammaticStreamSerialization</code>（置 <code>1</code>）</td>
+<td style="text-align:left">告知 CUDA Driver 与前端调度器（FE）：当前内核允许作为 Secondary Grid 在前序内核尚未完全退出时提前发射 CTA</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Primary 内核信号</strong></td>
+<td style="text-align:left"><code>tl.extra.cuda.gdc_launch_dependents()</code></td>
+<td style="text-align:left">PTX <code>griddepcontrol.launch_dependents;</code></td>
+<td style="text-align:left"><strong>网格级到达计数器</strong>：当 $K_1$ 的<strong>全部 CTA</strong> 都已执行该指令（或已退出）时，GigaThread Engine 解除 $K_2$ 的启动门控，向空闲 SM 派发 $K_2$ 的 CTA</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Secondary 内核屏障</strong></td>
+<td style="text-align:left"><code>tl.extra.cuda.gdc_wait()</code></td>
+<td style="text-align:left">PTX <code>griddepcontrol.wait;</code></td>
+<td style="text-align:left"><strong>CTA 级阻塞屏障</strong>：阻塞当前 Warp/CTA 直到 $K_1$ 的<strong>全部 CTA 100% 退出且所有全局内存写操作可见</strong>，随后放行读取 $K_1$ 输出的指令</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="21-硬件时间轴对比传统串行流-vs-pdl-硬件重叠">2.1 硬件时间轴对比：传统串行流 vs. PDL 硬件重叠</h3>
+<p>下面的微架构时间轴展示了在多 SM GPU（假设 SM <code>0..k</code> 仍在执行 $K_1$ 的长尾 CTA，而 SM <code>k+1..N-1</code> 已完成 $K_1$ 的计算并空闲）上，传统流与 PDL 流在硬件周期上的本质差异：</p>
+<pre><code class="hljs language-text">══════════════════════════════════════════════════════════════════════════════════════
+[A] 传统串行流（No PDL）：强制全网格排空，存在明显 SM 空转与核间气泡
+══════════════════════════════════════════════════════════════════════════════════════
+Time ────────────────────────────────────────────────────────────────────────────────►
+
+SM 0..k     : [══ K1 Main ══][─ K1 Tail &amp; Epilogue ─]··········[ K2 Pro ][══ K2 Main ══]
+SM k+1..N-1 : [══ K1 Main ══]░░░░░░░░░ IDLE ░░░░░░░░░··········[ K2 Pro ][══ K2 Main ══]
+                                                     ▲         ▲
+                                                     │  Drain  │
+                                                     │ +Launch │
+                                                     │  气泡   │
+                                                     └─────────┘
+                                            必须等 K1 全部 CTA 100% 退出，
+                                            K2 才允许开始发射并加载 Prologue/权重
+
+══════════════════════════════════════════════════════════════════════════════════════
+[B] 程序化依赖启动（PDL / GDC）：K1 Epilogue 与 K2 Prologue 在硬件上跨 SM 重叠
+══════════════════════════════════════════════════════════════════════════════════════
+Time ────────────────────────────────────────────────────────────────────────────────►
+
+SM 0..k     : [══ K1 Main ══]●[─ K1 Tail &amp; Epilogue ─]◆[ K2 Pro ][══ K2 Main ══]
+SM k+1..N-1 : [══ K1 Main ══]●[  K2 Pro (地址/静态权重 TMA)  ]▓[══ K2 Main (读 K1 输出) ══]
+                             ▲                        ▲      ▲
+                             │                        │      │
+              (1) 所有 K1 CTA 执行             (2) K1 全部 CTA 退出   (3) gdc_wait() 放行：
+              gdc_launch_dependents()          且全局写入落盘可见      无需额外 fence，直接安全读取
+              GigaThread 立即向空闲 SM                                 K1 写入的全局输出缓冲区
+              发射 K2 的 CTA（●）                                     （▓ 为极短等待或零等待）
+</code></pre>
+<p>图例说明：</p>
+<ul>
+<li><code>●</code>：<code>K1</code> 全部 CTA 触发 <code>griddepcontrol.launch_dependents</code>（或已完成退休），解锁硬件调度器对 <code>K2</code> 的提前派发。</li>
+<li><code>◆</code>：<code>K1</code> 最后一个 CTA 完成 Epilogue 写回并彻底退出；此时 SM <code>0..k</code> 释放资源，接纳 <code>K2</code> 剩余波次的 CTA。</li>
+<li><code>▓</code>：<code>K2</code> 中的 <code>griddepcontrol.wait</code>。对于已在空闲 SM 上提前跑完 Prologue（例如完成静态权重 $W$ 的首批 TMA 加载）的 <code>K2</code> CTA，若此时 <code>K1</code> 尚未完全退休，则在该指令处短暂阻塞；一旦 <code>K1</code> 退休，硬件立即解除阻塞，允许 <code>K2</code> 紧接着读取 <code>K1</code> 的输出缓冲区。</li>
+</ul>
+<div class="callout"><p><strong>关键微架构约束：SM 共驻（Co-Residency）资源瓶颈</strong></p>
+<p><code>gdc_launch_dependents()</code> 只是一个<strong>调度许可（Hint）</strong>，而非强制抢占！GigaThread Engine 只有在芯片上存在<strong>空闲的硬件资源</strong>（足够的可用寄存器文件、共享内存容量、Warp 槽位和 CTA 槽位）时，才能把 $K_2$ 的 CTA 发射到 SM 上。</p>
+<p>这意味着：如果 $K_1$ 是一个<strong>高占用率（100% Occupancy）的持久内核（Persistent Kernel）</strong>，在全部 132 个 SM 上把寄存器或 SMEM 吃满直到最后一步才统一退出，那么即便 $K_1$ 提前调用了 <code>gdc_launch_dependents()</code>，由于芯片上没有任何空闲 SM 槽位，<strong>$K_2$ 的 CTA 仍然必须等到 $K_1$ 的第一批 CTA 真正退休腾出资源后才能落地</strong>。反之，如果 $K_1$ 存在非满波次尾部（如 $160$ 个 CTA 运行在 $132$ 个 SM 上，第二波仅占 $28$ 个 SM，其余 $104$ 个 SM 空闲）或轻资源开销（如 RMSNorm / RoPE），PDL 就能立刻把 $K_2$ 铺满那 $104$ 个空闲 SM！</p>
+</div>
+<hr>
+<h2 id="3-内存一致性模型可见性保证与编程陷阱">3. 内存一致性模型、可见性保证与编程陷阱</h2>
+<p>PDL 将原本由硬件在内核边界隐式完成的同步拆解为<strong>发射解耦（<code>launch_dependents</code>）</strong>与<strong>内存可见性汇合（<code>wait</code>）</strong>两个独立阶段。理解 PTX <code>griddepcontrol</code> 的精确内存模型是避免隐蔽数据竞争（Data Race）的关键：</p>
+<h3 id="31-gdcwait-的精确内存可见性语义">3.1 <code>gdc_wait()</code> 的精确内存可见性语义</h3>
+<p>根据 PTX ISA 规范与 CUDA C++ 编程指南：</p>
+<ul>
+<li><strong><code>gdc_launch_dependents()</code> 零内存序保证</strong>：执行 <code>griddepcontrol.launch_dependents</code> 仅向硬件调度器递增网格就绪状态，<strong>不会</strong>刷新 L1/L2 缓存，<strong>不会</strong>保证之前发出的 <code>tl.store</code> 已经到达全局内存，也<strong>不建立</strong>任何 Happens-Before 内存序关系。</li>
+<li><strong><code>gdc_wait()</code> 完整的全局内存可见性保证</strong>：当 Secondary 内核中的某个线程执行 <code>griddepcontrol.wait</code> 并越过该指令时，硬件保证：
+<ol>
+<li>Primary 内核（$K_1$）的<strong>所有 CTA 已 100% 完成执行并退出</strong>；</li>
+<li>Primary 内核在退出前发出的<strong>所有全局内存（Global Memory）读写操作已全部完成且对 Secondary 内核全局可见</strong>（包括 L1/L2 缓存一致性落盘与失效同步）。</li>
+<li><strong>无需额外插入设备级内存栅栏（Device Fence）</strong>：程序员<strong>不需要</strong>在 $K_1$ 末尾调用 <code>__threadfence()</code> / <code>fence.gpu</code>，也<strong>不需要</strong>在 $K_2$ 中 <code>gdc_wait()</code> 之后再手动插入任何内存屏障，直接执行 <code>tl.load</code> 或 TMA 加载即可安全读取 $K_1$ 的输出张量。</li>
+</ol>
+</li>
+</ul>
+<h3 id="32-原语语义对比表">3.2 原语语义对比表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left"><code>gdc_launch_dependents()</code></th>
+<th style="text-align:left"><code>gdc_wait()</code></th>
+<th style="text-align:left">传统 Stream 核间边界（无 PDL）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>调用方</strong></td>
+<td style="text-align:left">Primary 内核（$K_1$）</td>
+<td style="text-align:left">Secondary 内核（$K_2$）</td>
+<td style="text-align:left">硬件自动在 $K_1 \to K_2$ 间强制插入</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>阻塞当前 Warp？</strong></td>
+<td style="text-align:left">否（非阻塞 Hint）</td>
+<td style="text-align:left">是（直至 $K_1$ 全网格退休）</td>
+<td style="text-align:left">不适用（$K_2$ 尚未启动）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>触发全局内存可见性？</strong></td>
+<td style="text-align:left"><strong>否</strong></td>
+<td style="text-align:left"><strong>是</strong>（无需额外 fence）</td>
+<td style="text-align:left">是（全网格排空后可见）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>触发条件</strong></td>
+<td style="text-align:left">$K_1$ 所有 CTA 均调用该指令或已退出</td>
+<td style="text-align:left">$K_1$ 所有 CTA 均已退出且写回完成</td>
+<td style="text-align:left">$K_1$ 所有 CTA 均已退出且写回完成</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>缺省省略后果</strong></td>
+<td style="text-align:left">退化为等 $K_1$ 全部退出才发射 $K_2$（性能退化，结果正确）</td>
+<td style="text-align:left"><strong>严重数据竞争（Undefined Behavior）</strong>，可能读到 $K_1$ 未写完的脏数据</td>
+<td style="text-align:left">无风险，但损失核间重叠收益</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="33-工程开发中的四大高频陷阱">3.3 工程开发中的四大高频陷阱</h3>
+<ol>
+<li><strong>RAW（Read-After-Write）竞争</strong>：在 $K_2$ 中把读取 $K_1$ 输出缓冲区的 <code>tl.load</code> 或异步 TMA 拷贝写在了 <code>gdc_wait()</code> 之前。由于 $K_2$ 与 $K_1$ 的 Epilogue 并发运行，这将读取到陈旧或撕裂的数据。</li>
+<li><strong>WAR（Write-After-Read）竞争（极易忽视！）</strong>：假设 $K_1$ 读取缓冲区 <code>A</code> 并写入 <code>B</code>，而 $K_2$ 在原地（in-place）复用并覆写缓冲区 <code>A</code>（例如激活显存池复用的临时 Tensor）。如果 $K_2$ 在 <code>gdc_wait()</code> 之前就向 <code>A</code> 写入初始化数据（如清零），就会直接破坏仍在执行尾波的 $K_1$ 正在读取的 <code>A</code>！<strong>结论：在 <code>gdc_wait()</code> 之前，$K_2$ 只能读取与 $K_1$ 无写依赖的只读数据（如模型静态权重、位置编码表），且绝不能覆写 $K_1$ 仍在使用的任何内存区域。</strong></li>
+<li><strong>仅配置了单边 PDL 标志</strong>：
+<ul>
+<li>若只设置了 <code>USE_GDC=True</code> 而忘记传 <code>launch_pdl=True</code>：CUDA Driver 不会附加 <code>cudaLaunchAttributeProgrammaticStreamSerialization</code>，硬件仍按传统强串行模式发射 $K_2$，此时 $K_2$ 里的 <code>gdc_wait()</code> 虽不会出错（因为 $K_1$ 已经退出，立刻通过），但<strong>完全没有任何加速效果</strong>。</li>
+<li>若在 $K_2$ 传了 <code>launch_pdl=True</code> 却没有在内核中调用 <code>gdc_wait()</code>：<strong>极度危险！</strong>只要 $K_1$ 发出了 <code>gdc_launch_dependents()</code>（或哪怕在允许 PDL 的链路中提前发射），$K_2$ 就会在 $K_1$ 尚未写完输出时直接读取全局内存导致静默数值错误。</li>
+</ul>
+</li>
+<li><strong>分支发散与遗漏调用</strong>：如果在 $K_1$ 中仅让部分 CTA 调用 <code>gdc_launch_dependents()</code>（例如 <code>if pid == 0:</code>），硬件并不会死锁（因为未调用该指令的 CTA 在最终退出时同样满足到达条件），但 $K_2$ 的启动会被拖延到所有未调用该指令的 CTA 完全退出为止，直接导致 PDL 失效。务必确保 $K_1$ 的<strong>所有 CTA 在统一控制流（Uniform Control Flow）中尽早调用</strong> <code>gdc_launch_dependents()</code>。</li>
+</ol>
+<hr>
+<h2 id="4-逐行剖析官方教程代码addkernel-与-dobenchcudagraph-的深层机制">4. 逐行剖析官方教程代码：<code>add_kernel</code> 与 <code>do_bench_cudagraph</code> 的深层机制</h2>
+<p>回到官方教程 <code>11-programmatic-dependent-launch.py</code>，这段看似只有 20 行的向量加法内核实际上藏着三个极具启发性的系统工程细节：</p>
+<h3 id="41-为什么-addkernel-同时包含-gdcwait-和-gdclaunchdependents">4.1 为什么 <code>add_kernel</code> 同时包含 <code>gdc_wait()</code> 和 <code>gdc_launch_dependents()</code>？</h3>
+<p>观察 <code>add_kernel</code> 的三段式结构：</p>
+<pre><code class="hljs language-python">    <span class="hljs-comment"># [阶段 1：Independent Prologue] 仅依赖标量参数与 Program ID，与前序内核零数据依赖</span>
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    mask = offsets &lt; n_elements
+
+    <span class="hljs-keyword">if</span> USE_GDC:
+        <span class="hljs-comment"># [阶段 2：Synchronization Gate] 拦截全局读取，确保前序内核对 x / y 的写入全部可见</span>
+        tl.extra.cuda.gdc_wait()
+
+    <span class="hljs-comment"># [阶段 3：Main Load] 发起对输入向量的全局加载</span>
+    x = tl.load(x_ptr + offsets, mask=mask)
+    y = tl.load(y_ptr + offsets, mask=mask)
+
+    <span class="hljs-keyword">if</span> USE_GDC:
+        <span class="hljs-comment"># [阶段 4：Early Launch Trigger] 一旦读取阶段安排就绪，提示调度器发射下一轮内核</span>
+        tl.extra.cuda.gdc_launch_dependents()
+
+    <span class="hljs-comment"># [阶段 5：Compute &amp; Epilogue Store] 浮点加法与 HBM 写回，与下一轮内核的阶段 1 重叠</span>
+    output = x + y
+    tl.store(output_ptr + offsets, output, mask=mask)
+</code></pre>
+<p>在基准测试循环中，同一个 <code>add_kernel</code> 被背靠背连续发射上百次：<code>add_kernel[0] -&gt; add_kernel[1] -&gt; add_kernel[2] -&gt; ...</code>。因此，任意第 $t$ 次迭代的内核都同时扮演<strong>双重角色</strong>：</p>
+<ul>
+<li>相对于第 $t-1$ 次迭代，它是 <strong>Secondary Kernel</strong>，利用 <code>gdc_wait()</code> 保护自身阶段 3 的 <code>tl.load</code>；</li>
+<li>相对于第 $t+1$ 次迭代，它是 <strong>Primary Kernel</strong>，利用 <code>gdc_launch_dependents()</code> 允许第 $t+1$ 次迭代的 CTA 在自身执行阶段 5（<code>x + y</code> 与 <code>tl.store</code> 写回排空）期间提前启动并执行阶段 1。</li>
+</ul>
+<h3 id="42-为什么基准测试必须使用-dobenchcudagraph-而非普通-dobench">4.2 为什么基准测试必须使用 <code>do_bench_cudagraph</code> 而非普通 <code>do_bench</code>？</h3>
+<p>注意脚本第 104 行：</p>
+<pre><code class="hljs language-python">ms, min_ms, max_ms = triton.testing.do_bench_cudagraph(fn, quantiles=quantiles, rep=<span class="hljs-number">100</span>)
+</code></pre>
+<p>如果改用普通的 <code>triton.testing.do_bench(fn)</code>（主机 CPU 逐次通过 PyTorch/Triton 启动单个内核）：</p>
+<ol>
+<li>每次 Python 侧内核发射会产生 $5\text{–}15\ \mu\text{s}$ 的 Host Launch 延迟；如果内核本身较短，GPU 命令队列会被 CPU 饿死，根本不存在两个连续内核在 GPU 前端排队等待的情况，PDL 毫无用武之地；</li>
+<li><code>do_bench_cudagraph</code> 会将 <code>fn()</code> 连续捕获为一个包含多次紧邻发射节点的 <strong>CUDA Graph</strong> 并在单条流上回放，确保 GPU 前端命令队列始终处于满载的 <code>K -&gt; K -&gt; K</code> 背靠背链接状态，从而纯粹地测出 PDL 消除设备端核间气泡的真实能力。</li>
+</ol>
+<h3 id="43-为什么官方教程在大尺寸向量加法上收益有限而在小批量-llm-decode-上收益巨大">4.3 为什么官方教程在大尺寸向量加法上收益有限，而在小批量 LLM Decode 上收益巨大？</h3>
+<p>官方教程的 <code>size</code> 范围为 $2^{23}$ 至 $2^{27}$ 个 FP32 元素：</p>
+<ul>
+<li>在 $N = 2^{27} \approx 1.34 \times 10^8$ 时，单个向量占 $512\text{ MB}$，每次 <code>add_kernel</code> 读写总流量高达 $3 \times 512\text{ MB} = 1.536\text{ GB}$。</li>
+<li>在 H100 SXM（实测持续显存带宽约 $3000\text{ GB/s}$）上，单次内核执行时间长达：
+\[T_{\text{vec\_add}} \approx \frac{1.536\text{ GB}}{3000\text{ GB/s}} \approx 512\ \mu\text{s}\]</li>
+<li>而向量加法的 Prologue（仅 4 条整数/掩码指令）加核间启动气泡仅约 $2\text{–}3\ \mu\text{s}$，占比不到 $0.6\%$！官方脚本选用 <code>add_kernel</code> 主要是为了以<strong>最简代码演示 PDL 的完整语法、内存序语义与 API 约定</strong>，而非展示 PDL 的极限加速场景。</li>
+</ul>
+<hr>
+<h2 id="5-工业界实战pdl-在-llm-decode-流水线中的爆发场景">5. 工业界实战：PDL 在 LLM Decode 流水线中的爆发场景</h2>
+<p>PDL 真正大放异彩的战场是 <strong>Hopper/Blackwell 上的小批量 LLM 自回归解码（Decode）与 MoE 推理链</strong>。以典型的 Transformer Decoder Layer 片段为例：</p>
+<pre><code class="hljs language-text">RMSNorm (写 X_norm) ──▶ QKV GEMM (读 X_norm, 读静态权重 W_QKV) ──▶ RoPE + KV Cache Update ──▶ FlashDecoding
+</code></pre>
+<p>逐一拆解 <code>RMSNorm -&gt; QKV GEMM</code> 在 <code>batch_size = 8</code>, <code>hidden_dim = 4096</code>, <code>qkv_dim = 6144</code>（FP16/BF16）下的微架构特征：</p>
+<ol>
+<li><strong>Primary 内核（<code>RMSNorm</code>）</strong>：
+<ul>
+<li>Grid 大小仅为 <code>batch_size = 8</code> 个 CTA！在拥有 132 个 SM 的 H100 上，<strong>超过 93% 的 SM（124 个 SM）在 <code>RMSNorm</code> 执行期间完全处于空闲状态</strong>！</li>
+<li><code>RMSNorm</code> 计算完均值方差归一化并准备把 <code>X_norm</code> 写回 HBM 之前（或写回前导阶段），调用 <code>gdc_launch_dependents()</code>。</li>
+</ul>
+</li>
+<li><strong>Secondary 内核（<code>QKV GEMM</code>）</strong>：
+<ul>
+<li>收到 PDL 信号后，GigaThread Engine 立刻把 <code>QKV GEMM</code> 的 CTA 派发到那 124 个空闲 SM 上！</li>
+<li><strong>极具价值的独立 Prologue</strong>：<code>QKV GEMM</code> 的每个 CTA 需要从 HBM 加载静态权重矩阵 $W_{\text{QKV}}$ 的 Tile（例如通过 Hopper TMA 异步加载到 SMEM）。<strong>权重 $W_{\text{QKV}}$ 在推理期间完全只读，根本不依赖 <code>RMSNorm</code> 的输出 <code>X_norm</code>！</strong></li>
+<li>因此，<code>QKV GEMM</code> 在 <code>gdc_wait()</code> 之前即可提前发射首批 $W_{\text{QKV}}$ Tile 的 TMA 加载指令（隐藏长达 $500\text{–}800$ 周期的 HBM 首次访存延迟），随后仅在发起 <code>X_norm</code> 激活 Tile 加载之前执行 <code>gdc_wait()</code>！</li>
+<li>等到 <code>RMSNorm</code> 的 8 个 CTA 写完 <code>X_norm</code> 并退出时，<code>QKV GEMM</code> 的首批权重已经安静地躺在 SMEM 中，Tensor Core 瞬间满速启动！</li>
+</ul>
+</li>
+</ol>
+<p>同理，在 <strong>MoE 路由（TopK / Token Permute）$\rightarrow$ Grouped GEMM（Tutorial 08）</strong> 以及 <strong>GEMM $\rightarrow$ 激活/量化 $\rightarrow$ 下游 GEMM（Tutorial 09/10）</strong> 链路中，只要上游内核存在尾部空闲 SM 且下游内核存在可提前执行的静态权重加载或描述符初始化，PDL 往往能带来 <strong>$8\%\text{–}20\%$ 的端到端推理延迟降低</strong>（如 TensorRT-LLM、FlashInfer、vLLM 在 Hopper/Blackwell 上已将 PDL 广泛集成到 <code>RMSNorm + FP8/FP4 GEMM</code> 与 <code>AllReduce + RMSNorm</code> 算子链中）。</p>
+<h3 id="适用边界速查表">适用边界速查表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">场景特征</th>
+<th style="text-align:center">PDL 收益</th>
+<th style="text-align:left">底层微架构原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>小 Grid 上游 $\to$ 重权重 Prologue 下游</strong>（如 <code>RMSNorm -&gt; QKV GEMM</code>）</td>
+<td style="text-align:center"><strong>极高（10%–25%）</strong></td>
+<td style="text-align:left">上游留出大量空闲 SM，下游可在 <code>gdc_wait()</code> 前完整隐藏静态权重首批 HBM/TMA 加载与启动气泡</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>短耗时算子链（单内核 $5\text{–}20\ \mu\text{s}$）+ CUDA Graph</strong></td>
+<td style="text-align:center"><strong>显著（5%–15%）</strong></td>
+<td style="text-align:left">核间 $2\text{–}3\ \mu\text{s}$ 排空/启动气泡占比高，PDL 直接削平气泡</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>大网格满载长耗时内核（单内核 $>300\ \mu\text{s}$）</strong></td>
+<td style="text-align:center"><strong>极小（&lt;1%）</strong></td>
+<td style="text-align:left">核间重叠窗口占总运行时间比例可忽略，且满载期间无空闲 SM 可供共驻</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>未使用 CUDA Graph（Host Launch Bound）</strong></td>
+<td style="text-align:center"><strong>几乎为零</strong></td>
+<td style="text-align:left">CPU 侧提交间隙大于 GPU 执行耗时，GPU 命令队列根本来不及堆积相邻内核</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>100% SM 占用的 Persistent Kernel 上游</strong></td>
+<td style="text-align:center"><strong>受限</strong></td>
+<td style="text-align:left">必须等到上游首批持久 CTA 退场释放 SM 资源后，下游 CTA 才能实际发射</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="6-深度推导与自测思考题">6. 深度推导与自测思考题</h2>
+<details class="problem-details"><summary>思考题 1：定量对比 PDL 在 <code>RMSNorm -&gt; QKV GEMM</code>（Decode）与大尺寸向量加法中的加速比上限</summary><div class="details-body"><p><strong>题目</strong>：
+在 NVIDIA H100 SXM（132 个 SM，实测有效 HBM 带宽 $B = 3000\text{ GB/s}$）上，假设内核通过 CUDA Graph 背靠背提交，无 PDL 时的核间排空与启动总开销为 $T_{\text{drain}} + T_{\text{launch}} = 2.5\ \mu\text{s}$（其中硬件排空 $T_{\text{drain}} = 1.5\ \mu\text{s}$，CTA 派发延迟 $T_{\text{launch}} = 1.0\ \mu\text{s}$）。请分别定量估算以下两种场景启用 PDL 后的理论延迟降幅：</p>
+<ol>
+<li><strong>场景 A（官方教程大尺寸向量加法）</strong>：$N = 2^{27}$ FP32 元素，单次 <code>add_kernel</code> 的 Epilogue 尾波耗时 $T_{\text{tail+epi}}^{(1)} = 1.2\ \mu\text{s}$，Prologue 地址计算 $T_{\text{pro}}^{(2)} = 0.2\ \mu\text{s}$。</li>
+<li><strong>场景 B（LLM Decode <code>RMSNorm -&gt; QKV GEMM</code>）</strong>：<code>batch = 8</code>, <code>K = 4096</code>, <code>N = 6144</code>（FP16，2 字节）。其中：
+<ul>
+<li><code>RMSNorm</code> 耗时 $T_{\text{norm}} = 4.5\ \mu\text{s}$，其中最后 $T_{\text{tail+epi}}^{(1)} = 2.0\ \mu\text{s}$ 用于写回 <code>X_norm</code>；</li>
+<li><code>QKV GEMM</code> 为典型的 Memory-Bound（$M = 8$ 远小于计算拐点），仅计算权重读取量 $W_{\text{QKV}} \in \mathbb{R}^{4096 \times 6144}$，其中首批权重 Tile 的独立 TMA Prologue 加载耗时 $T_{\text{pro}}^{(2)} = 1.8\ \mu\text{s}$。</li>
+</ul>
+</li>
+</ol>
+<p><strong>解析与完整推导</strong>：</p>
+<ol>
+<li>
+<p><strong>场景 A（$N = 2^{27}$ FP32 向量加法）</strong>：</p>
+<ul>
+<li>总访存字节数：
+\[\text{Bytes}_A = 3 \times 2^{27} \times 4\text{ B} = 1{,}610{,}612{,}736\text{ B} \approx 1.611\text{ GB}\]</li>
+<li>主体计算与访存耗时：
+\[T_{\text{body}, A} = \frac{1.611\text{ GB}}{3000\text{ GB/s}} \approx 537.0\ \mu\text{s}\]</li>
+<li>传统串行模式下每步总耗时（含核间气泡）：
+\[T_{\text{seq}, A} = 537.0 + 2.5 = 539.5\ \mu\text{s}\]</li>
+<li>启用 PDL 后，节省时间为 $\Delta T_A = T_{\text{drain}} + \min(T_{\text{tail+epi}}^{(1)}, T_{\text{launch}} + T_{\text{pro}}^{(2)}) = 1.5 + \min(1.2, 1.0 + 0.2) = 2.7\ \mu\text{s}$（上限受限于原核间气泡与重叠窗口）：
+\[\text{Speedup}_A \approx \frac{2.7}{539.5} \approx 0.50\%\]</li>
+<li>结论：在大尺寸向量加法中，由于主体 HBM 传输长达 $537\ \mu\text{s}$，核间气泡本身占比极小，PDL 仅能体现约 $0.5\%$ 的微弱带宽提升。</li>
+</ul>
+</li>
+<li>
+<p><strong>场景 B（LLM Decode <code>RMSNorm -&gt; QKV GEMM</code>）</strong>：</p>
+<ul>
+<li><code>QKV GEMM</code> 静态权重总字节数（$M=8$ 时激活字节数可忽略不计）：
+\[\text{Bytes}_W = 4096 \times 6144 \times 2\text{ B} = 50{,}331{,}648\text{ B} \approx 50.33\text{ MB}\]</li>
+<li><code>QKV GEMM</code> 总显存读取耗时：
+\[T_{\text{gemm}} = \frac{50.33\text{ MB}}{3000\text{ GB/s}} \approx 16.78\ \mu\text{s}\]</li>
+<li>其中 $T_{\text{pro}}^{(2)} = 1.8\ \mu\text{s}$ 为首批权重预取 Prologue，其余 $T_{\text{main}}^{(2)} = 16.78 - 1.8 = 14.98\ \mu\text{s}$。</li>
+<li><strong>传统串行总耗时</strong>：
+\[T_{\text{seq}, B} = T_{\text{norm}} + (T_{\text{drain}} + T_{\text{launch}}) + T_{\text{gemm}} = 4.5 + 2.5 + 16.78 = 23.78\ \mu\text{s}\]</li>
+<li><strong>启用 PDL 后的总耗时</strong>：
+<code>RMSNorm</code> 仅占用 8 个 SM，剩余 124 个 SM 处于空闲状态。在 <code>RMSNorm</code> 进入最后 $2.0\ \mu\text{s}$ 写回前触发 <code>gdc_launch_dependents()</code>，<code>QKV GEMM</code> 的启动延迟（$1.0\ \mu\text{s}$）+ 首批权重加载（$1.8\ \mu\text{s}$）共 $2.8\ \mu\text{s}$，与 <code>RMSNorm</code> 的 $2.0\ \mu\text{s}$ 写回阶段并行重叠（同时完全消除 $1.5\ \mu\text{s}$ 的排空气泡）：
+\[T_{\text{PDL}, B} = (4.5 - 2.0) + \max(2.0,\; 1.0 + 1.8) + 14.98 = 2.5 + 2.8 + 14.98 = 20.28\ \mu\text{s}\]</li>
+<li><strong>净节省时间与端到端提速</strong>：
+\[\Delta T_B = 23.78 - 20.28 = 3.50\ \mu\text{s}, \qquad \text{Latency Reduction} = \frac{3.50}{23.78} \approx 14.7\%\]</li>
+<li>结论：同样是 $3.5\ \mu\text{s}$ 的绝对重叠收益，在低延迟 Decode 链路中直接转化为接近 <strong>15% 的端到端延迟压缩</strong>（且等价于大幅提升 Token/s 吞吐）！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 2：诊断两类隐蔽的 PDL 工程 Bug（WAR 竞争与持久内核共驻阻塞）</summary><div class="details-body"><p><strong>题目</strong>：
+某工程师将 PDL 引入自定义 Triton 推理流水线时，写出了以下两段代码，请分别指出其中潜藏的<strong>硬件级正确性 Bug 或性能退化根因</strong>，并给出修复方案。</p>
+<p><strong>片段 1（原地残差归一化 $\to$ 线性投影前处理）</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel2_preprocess</span>(<span class="hljs-params">x_norm_ptr, scratch_ptr, w_ptr, out_ptr, N, BLOCK: tl.constexpr</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    offs = pid * BLOCK + tl.arange(<span class="hljs-number">0</span>, BLOCK)
+    <span class="hljs-comment"># 预加载只读静态权重 w（独立于 kernel1）</span>
+    w = tl.load(w_ptr + offs)
+    <span class="hljs-comment"># 提前把 kernel1 用完的临时缓冲区 scratch_ptr 清零，准备复用！</span>
+    tl.store(scratch_ptr + offs, tl.zeros((BLOCK,), dtype=tl.float32))
+    <span class="hljs-comment"># 等待 kernel1 写完 x_norm_ptr</span>
+    tl.extra.cuda.gdc_wait()
+    x = tl.load(x_norm_ptr + offs)
+    tl.store(out_ptr + offs, x * w)
+</code></pre>
+<p><strong>片段 2（持久 GEMM 上游提前发射信号）</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_gemm_pdl</span>(<span class="hljs-params">..., NUM_SMS: tl.constexpr</span>):
+    start_pid = tl.program_id(<span class="hljs-number">0</span>)  <span class="hljs-comment"># grid = (NUM_SMS,)，每个 SM 驻留 1 个重型 CTA（消耗 200KB SMEM）</span>
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(start_pid, num_tiles, NUM_SMS):
+        acc = compute_tile(tile_id)
+        <span class="hljs-keyword">if</span> tile_id == num_tiles - <span class="hljs-number">1</span>:
+            tl.extra.cuda.gdc_launch_dependents()
+        store_tile(tile_id, acc)
+</code></pre>
+<p><strong>解析与修复方案</strong>：</p>
+<ol>
+<li>
+<p><strong>片段 1 诊断——严重的 WAR（Write-After-Read）数据竞争</strong>：</p>
+<ul>
+<li><strong>根因</strong>：<code>kernel2_preprocess</code> 在 <code>gdc_wait()</code> 之前对 <code>scratch_ptr</code> 执行了 <code>tl.store(..., 0)</code>。如果前序 <code>kernel1</code> 的某些长尾 CTA 仍在读取 <code>scratch_ptr</code>（或仍在向 <code>scratch_ptr</code> 写中间归约值），<code>kernel2</code> 的提前清零将与 <code>kernel1</code> 的访存发生并发冲突，导致 <code>kernel1</code> 算出错误结果并污染 <code>x_norm_ptr</code>！</li>
+<li><strong>进一步说明</strong>：<code>gdc_wait()</code> 不仅保护 <code>kernel2</code> 对 <code>kernel1</code> 输出的<strong>读</strong>（RAW），同样保护 <code>kernel2</code> 对 <code>kernel1</code> 任何在用缓冲区的<strong>写</strong>（WAR / WAW）。</li>
+<li><strong>修复</strong>：<code>tl.load(w_ptr + offs)</code>（读取纯静态只读权重）可以保留在 <code>gdc_wait()</code> 之前，但 <code>tl.store(scratch_ptr + offs, ...)</code> <strong>必须移到 <code>tl.extra.cuda.gdc_wait()</code> 之后</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>片段 2 诊断——两处并发性能退化（分支遗漏 + SM 资源耗尽）</strong>：</p>
+<ul>
+<li><strong>Bug A（仅单个 CTA 触发 <code>gdc_launch_dependents()</code>）</strong>：代码写了 <code>if tile_id == num_tiles - 1:</code>，只有处理最后一个 Tile 的那 <strong>1 个 CTA</strong> 调用了 <code>gdc_launch_dependents()</code>，其余 <code>NUM_SMS - 1</code> 个 CTA 从未调用过该指令！硬件要求<strong>全部 CTA</strong> 都发出 <code>gdc_launch_dependents()</code> 或退出后才解锁下游内核，因此该信号几乎完全无效。
+<ul>
+<li><strong>修复</strong>：每个持久 CTA 应当在进入自己负责的<strong>最后一个 Tile 的 Epilogue 之前</strong>调用 <code>gdc_launch_dependents()</code>，即判断条件应为 <code>if tile_id + NUM_SMS &gt;= num_tiles:</code>（每个 CTA 必定且仅执行一次）。</li>
+</ul>
+</li>
+<li><strong>Bug B（持久 CTA 占满 200 KB SMEM 导致零共驻空间）</strong>：在 H100（单 SM 最大 SMEM 228 KB）上，若持久 GEMM 的每个 CTA 占用 200 KB SMEM 且启动 <code>grid = (132,)</code> 铺满所有 132 个 SM，即使全部 132 个 CTA 都及时调用了 <code>gdc_launch_dependents()</code>，由于芯片上所有 SM 仅剩 28 KB SMEM，若下游内核需要 $>28\text{ KB}$ SMEM，GigaThread 仍无法将其提前派发，只能等最早结束最后一个 Tile 的那批持久 CTA 真正退出释放 SMEM 后，下游 CTA 才开始逐步填补空位（即仅实现“尾波交错”而非全芯片提前发射）。工程中常将上游 Persistent Grid 留出少量 SM 余量（或在尾波自然退场时借助 PDL 消除波间排空气泡）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../10-block-scaled-matmul/"><span class="pager-dir">← 上一节 (T10)</span><span class="pager-title">10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+        <a class="pager-card next" href="../gluon-01-intro/"><span class="pager-dir">下一节 (G01) →</span><span class="pager-title">G01 Gluon 底层方言导论</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-全栈定位为什么传统串行流必然存在核间气泡">1. 全栈定位：为什么传统串行流必然存在“核间气泡”？</a></li><li class="toc-h2"><a href="#2-硬件微架构解析gdc-原语与-gigathread-协同调度">2. 硬件微架构解析：GDC 原语与 GigaThread 协同调度</a></li><li class="toc-h3"><a href="#21-硬件时间轴对比传统串行流-vs-pdl-硬件重叠">2.1 硬件时间轴对比：传统串行流 vs. PDL 硬件重叠</a></li><li class="toc-h2"><a href="#3-内存一致性模型可见性保证与编程陷阱">3. 内存一致性模型、可见性保证与编程陷阱</a></li><li class="toc-h3"><a href="#31-gdcwait-的精确内存可见性语义">3.1 gdc_wait() 的精确内存可见性语义</a></li><li class="toc-h3"><a href="#32-原语语义对比表">3.2 原语语义对比表</a></li><li class="toc-h3"><a href="#33-工程开发中的四大高频陷阱">3.3 工程开发中的四大高频陷阱</a></li><li class="toc-h2"><a href="#4-逐行剖析官方教程代码addkernel-与-dobenchcudagraph-的深层机制">4. 逐行剖析官方教程代码：add_kernel 与 do_bench_cudagraph 的深层机制</a></li><li class="toc-h3"><a href="#41-为什么-addkernel-同时包含-gdcwait-和-gdclaunchdependents">4.1 为什么 add_kernel 同时包含 gdc_wait() 和 gdc_launch_dependents()？</a></li><li class="toc-h3"><a href="#42-为什么基准测试必须使用-dobenchcudagraph-而非普通-dobench">4.2 为什么基准测试必须使用 do_bench_cudagraph 而非普通 do_bench？</a></li><li class="toc-h3"><a href="#43-为什么官方教程在大尺寸向量加法上收益有限而在小批量-llm-decode-上收益巨大">4.3 为什么官方教程在大尺寸向量加法上收益有限，而在小批量 LLM Decode 上收益巨大？</a></li><li class="toc-h2"><a href="#5-工业界实战pdl-在-llm-decode-流水线中的爆发场景">5. 工业界实战：PDL 在 LLM Decode 流水线中的爆发场景</a></li><li class="toc-h3"><a href="#适用边界速查表">适用边界速查表</a></li><li class="toc-h2"><a href="#6-深度推导与自测思考题">6. 深度推导与自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

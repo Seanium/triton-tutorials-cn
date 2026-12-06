@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 10：块缩放矩阵乘法（Block-Scaled Matmul：MXFP8 / MXFP4 / NVFP4） · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="Blackwell 第五代张量核硬件微缩放协议、Scale Tensor 5D 重排布局与 tl.dot_scaled 实战" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/10-block-scaled-matmul/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link active" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T10 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 10：块缩放矩阵乘法（Block-Scaled Matmul：MXFP8 / MXFP4 / NVFP4）</h1>
+        <p class="chapter-subtitle">Blackwell 第五代张量核硬件微缩放协议、Scale Tensor 5D 重排布局与 tl.dot_scaled 实战</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/10-block-scaled-matmul/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本篇为 Triton 官方教程 <code>10-block-scaled-matmul.py</code> 的完整中文精译与源码逐段解析版。教程展示了在 NVIDIA Blackwell（Compute Capability 10+）第五代张量核与 AMD CDNA4（<code>gfx950</code>）矩阵核上，使用 Triton 实现通用块缩放矩阵乘法（Block-Scaled Matrix Multiplication）的完整工程范式，覆盖 OCP 微缩放协议（<code>MXFP4</code>、<code>MXFP8</code>）、NVIDIA <code>NVFP4</code> 格式及 <code>MXFP8 × MXFP4</code> 混合精度计算，并完整保留官方全部 770 行可执行源码。</p>
+<h2 id="教程概述与运行方式">教程概述与运行方式</h2>
+<p>本教程演示了一个面向 FP4 与 FP8 数据格式的通用块缩放矩阵乘法（Block-Scaled Matrix Multiplication）Triton 实现，同时兼容 NVIDIA 与 AMD GPU：</p>
+<ul>
+<li><strong>支持格式</strong>：在 NVIDIA GPU 上支持 OCP 微缩放格式（OCP Microscaling Formats）中的 <code>mxfp4</code> 与 <code>mxfp8</code>、NVIDIA 的 <code>nvfp4</code> 以及混合精度 <code>mixed</code>（源码中已包含 <code>e4m3 × e2m1</code> 分支）；在 AMD GPU 上支持 <code>mxfp4</code>。</li>
+<li><strong>硬件加速</strong>：在 NVIDIA 计算能力 10（Compute Capability 10，Blackwell 架构）及后续架构 GPU 上由<strong>第五代张量核（Fifth-Generation Tensor Cores, <code>tcgen05</code>）</strong>硬件加速；在 AMD GPU 上由 <strong>CDNA4 矩阵核（Scaled MFMA）</strong>硬件加速。</li>
+<li><strong>命令行接口</strong>：用户可通过 <code>--format</code> 参数选择不同格式运行正确性验证，并通过指定矩阵维度与迭代步长进行 Proton 性能基准测试：</li>
+</ul>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># FP4</span>
+python 10-block-scaled-matmul.py --format nvfp4
+python 10-block-scaled-matmul.py --format mxfp4 --K_range 512 8192 --bench
+
+<span class="hljs-comment"># FP8</span>
+python 10-block-scaled-matmul.py --format mxfp8 --K_range 8192 16384 --K_step 2048 --bench
+
+<span class="hljs-comment"># 开启 Cluster Launch Control (CLC) 的 FP4</span>
+python 10-block-scaled-matmul.py --format nvfp4 --clc
+</code></pre>
+<blockquote>
+<p><strong>注（官方说明）</strong>：官方文件头注释提到“后续更新计划支持混合精度块缩放矩阵乘法”；在当前上游最新代码中，<code>--format mixed</code>（LHS 为 <code>mxfp8</code> 的 <code>e4m3</code>，RHS 为 <code>mxfp4</code> 的 <code>e2m1</code>）已经集成进 NVIDIA 内核与初始化流程。</p>
+</blockquote>
+<hr>
+<h2 id="背景知识缩放因子预重排scale-preshuffling">背景知识：缩放因子预重排（Scale Preshuffling）</h2>
+<h3 id="nvidia-gpu-上的缩放因子预重排">NVIDIA GPU 上的缩放因子预重排</h3>
+<p>支持 PTX 8.7 及更高版本的 CUDA 设备可以使用硬件原生的块缩放矩阵乘法指令（<code>tcgen05.mma</code>）。为了在张量核 MMA 的高速内层循环中以最低延迟访问这些缩放因子（Scale Factors），必须确保分块缩放因子按照硬件访问模式存储在连续的内存布局中。</p>
+<p>块缩放矩阵乘法张量核指令计算如下乘积：</p>
+<p>\[
+C = (A \cdot \text{scale}_a) \,@\, (B \cdot \text{scale}_b)
+\]</p>
+<p>其中 $\text{scale}_a$ 与 $\text{scale}_b$ 分别为矩阵 $A$ 与矩阵 $B$ 的分块缩放因子。在块缩放矩阵乘法下，每个缩放因子会被广播并乘以矩阵 $A$ 和 $B$ 中的一个元素向量（通常沿各自的 $K$ 轴方向）。单个缩放因子所广播覆盖的 $A$ 或 $B$ 元素个数称为<strong>向量大小（Vector Size, <code>VEC_SIZE</code>）</strong>：对于 OCP <code>MXFP8</code>/<code>MXFP4</code> 为 <code>32</code>，对于 NVIDIA <code>NVFP4</code> 为 <code>16</code>。</p>
+<p>在线性行主序（Linear Row-Major）布局下，全局内存中的缩放因子张量形状为式 $[1]$：</p>
+<p>\[
+\text{scale}_a: \left(M,\; \frac{K}{\text{VEC\_SIZE}}\right), \qquad \text{scale}_b: \left(N,\; \frac{K}{\text{VEC\_SIZE}}\right) \tag{1}
+\]</p>
+<p>然而，为了避免非连续内存访问，将缩放因子存储为<strong>打包块布局（Packed Block Layout）</strong>会显著提升效率。对于左操作数矩阵（LHS）$A$，该 5D 布局由式 $[2]$ 给出：</p>
+<p>\[
+\left(\frac{M}{32 \times 4},\; \frac{K}{\text{VEC\_SIZE} \times 4},\; 32,\; 4,\; 4\right) \tag{2}
+\]</p>
+<p>通过这种布局，在沿 $K$ 分块迭代的高速内层循环中，针对矩阵 $A$ 的每一个 <code>BLOCK_M × BLOCK_K</code> 子块（Subtile），张量核 MMA 指令都可以沿 $M$ 轴连续访问一整块 128 行的缩放因子。</p>
+<p>为了符合 Triton 语言中 <code>tl.dot_scaled</code> 的语义约定，缩放因子在主机/初始化阶段先按上述 5D 布局 $[2]$ 准备好，然后在核函数内被<strong>逻辑转置并重塑（Logically Transposed and Reshaped）</strong>为 <code>tl.dot_scaled</code> 所期望的 2D 布局 $[1]$（编译器会识别这一静态布局变换并将其折叠为硬件原生加载路径）。</p>
+<p>关于缩放因子硬件布局的更详细规范，可参考 NVIDIA 官方文档：</p>
+<ol>
+<li>PTX ISA 规范：<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-scale-factor-a-layout-1x">tcgen05 MMA Scale Factor A Layout 1x</a></li>
+<li>cuBLAS 文档：<a href="https://docs.nvidia.com/cuda/cublas/#d-block-scaling-factors-layout">Block Scaling Factors Layout</a></li>
+</ol>
+<h3 id="amd-gpu-上的缩放因子预重排">AMD GPU 上的缩放因子预重排</h3>
+<p>与 NVIDIA GPU 类似，采用 CDNA4 架构（<code>gfx950</code>）的 AMD GPU 通过缩放 MFMA 指令（Scaled MFMA Instructions）原生支持块缩放矩阵乘法。由于 CDNA4 仅支持 OCP 微缩放格式，每个缩放因子均为 8 位数值（<code>UE8M0</code>），对应缩放 $A$ 或 $B$ 操作数张量中的 32 个元素。</p>
+<p>缩放因子存储为 8 位张量。由于 MFMA 属于 Warp（Wavefront）级指令，每个线程需要向 MFMA 指令提供固定集合的操作数。以形状为 <code>16×16×128</code> 的 MFMA 指令为例：</p>
+<ul>
+<li>沿 $K$ 维度由 <strong>4 个线程</strong>共同贡献元素；</li>
+<li>沿 $M$ 或 $N$ 维度由 <strong>16 个线程</strong>共同贡献元素。</li>
+</ul>
+<p>从缩放张量的视角来看，即便 $K$ 维度在共享内存（LDS）中连续存储，由于不同线程间的数据交错，单个线程在 $K$ 维度上看到的自身所需缩放元素仍然是跨步（Strided）的。这种跨步访问限制了使用向量化内存指令加载缩放因子的能力。</p>
+<p>因此，在 AMD CDNA4 上重组缩放张量的目标是：</p>
+<ol>
+<li><strong>单线程内连续</strong>：每个线程将 4 次 MFMA 运算所需的 4 个缩放因子值存储在连续内存位置中；</li>
+<li><strong>相邻线程间合并</strong>：连续编号的线程访问连续的内存地址，从而在绕过 LDS（Shared Memory）直接加载时改善全局内存合并访存（Global Memory Coalescing），这对“细长形（Skinny）”矩阵乘法尤为有利。</li>
+</ol>
+<p>教程考虑两种 MFMA 非 $K$ 维度规格：<code>mfma_nonkdim = 16</code> 与 <code>mfma_nonkdim = 32</code>。在两种情形下，预重排的最小分块尺寸均为 <code>32×32×256</code>。例如，对于 <code>32×256</code> 的操作数子块，对应的缩放张量形状为 <code>32×8</code>（因为每个缩放因子覆盖沿 $K$ 方向的 32 个元素）。每个线程在每次 MFMA 操作中持有一个缩放因子，我们将 4 次不同 MFMA 操作对应的 4 个缩放因子紧邻打包在内存中：</p>
+<ul>
+<li><strong>情形 1：<code>mfma_scaled_16x16x128</code></strong>（打包顺序：<code>mfma_op_0, mfma_op_2, mfma_op_1, mfma_op_3</code>）：</li>
+</ul>
+<pre><code class="hljs language-text">           K = 128       K = 128
+       +------------+ +------------+
+   M=16|  MFMA op 0 | |  MFMA op 1 |
+       +------------+ +------------+
+   M=16|  MFMA op 2 | |  MFMA op 3 |
+       +------------+ +------------+
+</code></pre>
+<ul>
+<li><strong>情形 2：<code>mfma_scaled_32x32x64</code></strong>（打包顺序：<code>mfma_op_0, mfma_op_1, mfma_op_2, mfma_op_3</code>）：</li>
+</ul>
+<pre><code class="hljs language-text">           K=64     K=64     K=64     K=64
+       +--------+ +--------+ +--------+ +--------+
+   M=32| op 0   | | op 1   | | op 2   | | op 3   |
+       +--------+ +--------+ +--------+ +--------+
+</code></pre>
+<hr>
+<h2 id="依赖导入后端能力探测与-profiling-元数据">依赖导入、后端能力探测与 Profiling 元数据</h2>
+<p>代码首先导入 <code>torch</code>、<code>triton</code>、<code>triton.language</code>、<code>triton.profiler as proton</code>，以及 Triton 提供的两个关键工具模块：</p>
+<ul>
+<li><code>TensorDescriptor</code>：用于构造 TMA（Tensor Memory Accelerator）硬件张量描述符，负责高维张量与缩放因子块的异步加载及越界自动补零；</li>
+<li><code>MXFP4Tensor</code>、<code>MXScaleTensor</code>、<code>fp8e8m0_to_float32</code>：来自 <code>triton.tools.mxfp</code>，用于生成 OCP 微缩放随机测试张量、将 FP4 按每字节 2 元素打包（<code>to_packed_tensor</code>）以及进行 <code>UE8M0</code> 缩放因子转换。</li>
+</ul>
+<p>后端检测函数区分 NVIDIA SM100/SM110（含计算能力 <code>(10, 7)</code> 的 Rubin 架构判断 <code>is_rubin()</code>）与 AMD CDNA4（<code>gfx950</code>），并在支持的 NVIDIA 平台上通过 <code>nvidia.cublas.CublasLt</code> 初始化 32 MB 工作空间以运行 cuBLASLt 块缩放矩阵乘基线对比。<code>_matmul_launch_metadata</code> 为 Proton 分析器注入核函数名称后缀（<code>_mxfp8</code>、<code>_mixed</code>、<code>_nvfp4</code>、<code>_mxfp4</code>）以及精确浮点运算量 <code>2.0 * M * N * K</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> argparse
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+<span class="hljs-keyword">import</span> triton.profiler <span class="hljs-keyword">as</span> proton
+<span class="hljs-keyword">from</span> triton.tools.tensor_descriptor <span class="hljs-keyword">import</span> TensorDescriptor
+<span class="hljs-keyword">from</span> triton.tools.mxfp <span class="hljs-keyword">import</span> MXFP4Tensor, MXScaleTensor, fp8e8m0_to_float32
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_cuda</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;cuda&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hip_cdna4</span>():
+    target = triton.runtime.driver.active.get_current_target()
+    <span class="hljs-keyword">return</span> target <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">and</span> target.backend == <span class="hljs-string">&#x27;hip&#x27;</span> <span class="hljs-keyword">and</span> target.arch == <span class="hljs-string">&#x27;gfx950&#x27;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">supports_block_scaling</span>():
+    <span class="hljs-keyword">return</span> (is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] <span class="hljs-keyword">in</span> [<span class="hljs-number">10</span>, <span class="hljs-number">11</span>]) <span class="hljs-keyword">or</span> is_hip_cdna4()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_rubin</span>():
+    <span class="hljs-keyword">return</span> torch.cuda.get_device_capability() == (<span class="hljs-number">10</span>, <span class="hljs-number">7</span>)
+
+
+<span class="hljs-keyword">if</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] <span class="hljs-keyword">in</span> [<span class="hljs-number">10</span>, <span class="hljs-number">11</span>]:
+    <span class="hljs-keyword">from</span> triton._C.libtriton <span class="hljs-keyword">import</span> nvidia
+    cublas_workspace = torch.empty(<span class="hljs-number">32</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.uint8)
+    cublas = nvidia.cublas.CublasLt(cublas_workspace)
+<span class="hljs-keyword">else</span>:
+    cublas = <span class="hljs-literal">None</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_matmul_launch_metadata</span>(<span class="hljs-params">grid, kernel, args</span>):
+    ret = {}
+    M, N, K = args[<span class="hljs-string">&quot;M&quot;</span>], args[<span class="hljs-string">&quot;N&quot;</span>], args[<span class="hljs-string">&quot;K&quot;</span>]
+    kernel_name = kernel.name
+    <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;ELEM_PER_BYTE_A&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;ELEM_PER_BYTE_B&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;VEC_SIZE&quot;</span> <span class="hljs-keyword">in</span> args:
+        <span class="hljs-keyword">if</span> args[<span class="hljs-string">&quot;ELEM_PER_BYTE_A&quot;</span>] == <span class="hljs-number">1</span> <span class="hljs-keyword">and</span> args[<span class="hljs-string">&quot;ELEM_PER_BYTE_B&quot;</span>] == <span class="hljs-number">1</span>:
+            kernel_name += <span class="hljs-string">&quot;_mxfp8&quot;</span>
+        <span class="hljs-keyword">elif</span> args[<span class="hljs-string">&quot;ELEM_PER_BYTE_A&quot;</span>] == <span class="hljs-number">1</span> <span class="hljs-keyword">and</span> args[<span class="hljs-string">&quot;ELEM_PER_BYTE_B&quot;</span>] == <span class="hljs-number">2</span>:
+            kernel_name += <span class="hljs-string">&quot;_mixed&quot;</span>
+        <span class="hljs-keyword">elif</span> args[<span class="hljs-string">&quot;ELEM_PER_BYTE_A&quot;</span>] == <span class="hljs-number">2</span> <span class="hljs-keyword">and</span> args[<span class="hljs-string">&quot;ELEM_PER_BYTE_B&quot;</span>] == <span class="hljs-number">2</span>:
+            <span class="hljs-keyword">if</span> args[<span class="hljs-string">&quot;VEC_SIZE&quot;</span>] == <span class="hljs-number">16</span>:
+                kernel_name += <span class="hljs-string">&quot;_nvfp4&quot;</span>
+            <span class="hljs-keyword">elif</span> args[<span class="hljs-string">&quot;VEC_SIZE&quot;</span>] == <span class="hljs-number">32</span>:
+                kernel_name += <span class="hljs-string">&quot;_mxfp4&quot;</span>
+    ret[<span class="hljs-string">&quot;name&quot;</span>] = <span class="hljs-string">f&quot;<span class="hljs-subst">{kernel_name}</span> [M=<span class="hljs-subst">{M}</span>, N=<span class="hljs-subst">{N}</span>, K=<span class="hljs-subst">{K}</span>]&quot;</span>
+    ret[<span class="hljs-string">&quot;flops&quot;</span>] = <span class="hljs-number">2.0</span> * M * N * K
+    <span class="hljs-keyword">return</span> ret
+</code></pre>
+<hr>
+<h2 id="nvidia-blackwell-块缩放矩阵乘内核与启动封装">NVIDIA Blackwell 块缩放矩阵乘内核与启动封装</h2>
+<p><code>block_scaled_matmul_kernel</code> 是针对 NVIDIA SM100+ 的核心 Triton 内核，其关键设计包括：</p>
+<ol>
+<li><strong>全 TMA 描述符访存</strong>：输入数据 <code>a_desc</code>/<code>b_desc</code>、5D 缩放因子 <code>a_scale_desc</code>/<code>b_scale_desc</code> 与输出 <code>c_desc</code> 全部经由 <code>TensorDescriptor</code> 执行异步加载与存储。</li>
+<li><strong>缩放因子 5D 逻辑反重排</strong>：每次迭代从 5D TMA 描述符 <code>[1, rep_m, rep_k, 2, 256]</code> 加载出缩放块后，通过 <code>.reshape(rep_m, rep_k, 32, 4, 4).trans(0, 3, 2, 1, 4).reshape(BLOCK_M, BLOCK_K // VEC_SIZE)</code> 将其逻辑映射回 <code>tl.dot_scaled</code> 所需的二维 <code>(BLOCK_M, BLOCK_K // VEC_SIZE)</code> 视图。</li>
+<li><strong><code>tl.dot_scaled</code> 多精度分发</strong>：根据编译期常量 <code>ELEM_PER_BYTE_A</code> 与 <code>ELEM_PER_BYTE_B</code>，分别调用：
+<ul>
+<li>混合精度（<code>MXFP8 × MXFP4</code>）：<code>tl.dot_scaled(a, scale_a, &quot;e4m3&quot;, b.T, scale_b, &quot;e2m1&quot;, accumulator)</code>；</li>
+<li>纯 FP4（<code>NVFP4</code> / <code>MXFP4</code>）：<code>tl.dot_scaled(a, scale_a, &quot;e2m1&quot;, b.T, scale_b, &quot;e2m1&quot;, accumulator)</code>；</li>
+<li>纯 FP8（<code>MXFP8</code>）：<code>tl.dot_scaled(a, scale_a, &quot;e4m3&quot;, b.T, scale_b, &quot;e4m3&quot;, accumulator)</code>。</li>
+</ul>
+</li>
+<li><strong>软件流水线与 CLC 调度</strong>：外层封装 <code>block_scaled_matmul</code> 接受 <code>clc=False</code> 参数；当启用 Cluster Launch Control（<code>--clc</code>）时，流水线级数被限制为 <code>min(num_stages, 3)</code>。同时内层循环通过 <code>disallow_acc_multi_buffer</code> 控制 TMEM 累加器是否多缓冲。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit(<span class="hljs-params">launch_metadata=_matmul_launch_metadata</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">block_scaled_matmul_kernel</span>(<span class="hljs-params">  <span class="hljs-comment">#</span>
+        a_desc,  <span class="hljs-comment">#</span>
+        a_scale_desc,  <span class="hljs-comment">#</span>
+        b_desc,  <span class="hljs-comment">#</span>
+        b_scale_desc,  <span class="hljs-comment">#</span>
+        c_desc,  <span class="hljs-comment">#</span>
+        M: tl.constexpr,  <span class="hljs-comment">#</span>
+        N: tl.constexpr,  <span class="hljs-comment">#</span>
+        K: tl.constexpr,  <span class="hljs-comment">#</span>
+        output_type: tl.constexpr,  <span class="hljs-comment">#</span>
+        ELEM_PER_BYTE_A: tl.constexpr,  <span class="hljs-comment">#</span>
+        ELEM_PER_BYTE_B: tl.constexpr,  <span class="hljs-comment">#</span>
+        VEC_SIZE: tl.constexpr,  <span class="hljs-comment">#</span>
+        BLOCK_M: tl.constexpr,  <span class="hljs-comment">#</span>
+        BLOCK_N: tl.constexpr,  <span class="hljs-comment">#</span>
+        BLOCK_K: tl.constexpr,  <span class="hljs-comment">#</span>
+        rep_m: tl.constexpr,  <span class="hljs-comment">#</span>
+        rep_n: tl.constexpr,  <span class="hljs-comment">#</span>
+        rep_k: tl.constexpr,  <span class="hljs-comment">#</span>
+        NUM_STAGES: tl.constexpr,  <span class="hljs-comment">#</span>
+        disallow_acc_multi_buffer: tl.constexpr,  <span class="hljs-comment">#</span>
+</span>):  <span class="hljs-comment">#</span>
+    <span class="hljs-keyword">if</span> output_type == <span class="hljs-number">0</span>:
+        output_dtype = tl.float32
+    <span class="hljs-keyword">elif</span> output_type == <span class="hljs-number">1</span>:
+        output_dtype = tl.float16
+    <span class="hljs-keyword">elif</span> output_type == <span class="hljs-number">2</span>:
+        output_dtype = tl.float8e4nv
+
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    num_pid_m = tl.cdiv(M, BLOCK_M)
+    pid_m = pid % num_pid_m
+    pid_n = pid // num_pid_m
+    offs_am = pid_m * BLOCK_M
+    offs_bn = pid_n * BLOCK_N
+    offs_k_a = <span class="hljs-number">0</span>
+    offs_k_b = <span class="hljs-number">0</span>
+    offs_scale_m = pid_m * rep_m
+    offs_scale_n = pid_n * rep_n
+    offs_scale_k = <span class="hljs-number">0</span>
+
+    MIXED_PREC: tl.constexpr = ELEM_PER_BYTE_A == <span class="hljs-number">1</span> <span class="hljs-keyword">and</span> ELEM_PER_BYTE_B == <span class="hljs-number">2</span>
+
+    accumulator = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, tl.cdiv(K, BLOCK_K), num_stages=NUM_STAGES,
+                      disallow_acc_multi_buffer=disallow_acc_multi_buffer):
+        a = a_desc.load([offs_am, offs_k_a])
+        b = b_desc.load([offs_bn, offs_k_b])
+        scale_a = a_scale_desc.load([<span class="hljs-number">0</span>, offs_scale_m, offs_scale_k, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>])
+        scale_b = b_scale_desc.load([<span class="hljs-number">0</span>, offs_scale_n, offs_scale_k, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>])
+
+        scale_a = scale_a.reshape(rep_m, rep_k, <span class="hljs-number">32</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>).trans(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>).reshape(BLOCK_M, BLOCK_K // VEC_SIZE)
+        scale_b = scale_b.reshape(rep_n, rep_k, <span class="hljs-number">32</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>).trans(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>).reshape(BLOCK_N, BLOCK_K // VEC_SIZE)
+
+        <span class="hljs-keyword">if</span> MIXED_PREC:
+            accumulator = tl.dot_scaled(a, scale_a, <span class="hljs-string">&quot;e4m3&quot;</span>, b.T, scale_b, <span class="hljs-string">&quot;e2m1&quot;</span>, accumulator)
+        <span class="hljs-keyword">elif</span> ELEM_PER_BYTE_A == <span class="hljs-number">2</span> <span class="hljs-keyword">and</span> ELEM_PER_BYTE_B == <span class="hljs-number">2</span>:
+            accumulator = tl.dot_scaled(a, scale_a, <span class="hljs-string">&quot;e2m1&quot;</span>, b.T, scale_b, <span class="hljs-string">&quot;e2m1&quot;</span>, accumulator)
+        <span class="hljs-keyword">else</span>:
+            accumulator = tl.dot_scaled(a, scale_a, <span class="hljs-string">&quot;e4m3&quot;</span>, b.T, scale_b, <span class="hljs-string">&quot;e4m3&quot;</span>, accumulator)
+
+        offs_k_a += BLOCK_K // ELEM_PER_BYTE_A
+        offs_k_b += BLOCK_K // ELEM_PER_BYTE_B
+        offs_scale_k += rep_k
+
+    c_desc.store([offs_am, offs_bn], accumulator.to(output_dtype))
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">block_scaled_matmul</span>(<span class="hljs-params">a_desc, a_scale_desc, b_desc, b_scale_desc, dtype_dst, M, N, K, rep_m, rep_n, rep_k, configs,
+                        clc=<span class="hljs-literal">False</span></span>):
+    output = torch.empty((M, N), dtype=dtype_dst, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    <span class="hljs-keyword">if</span> dtype_dst == torch.float32:
+        dtype_dst = <span class="hljs-number">0</span>
+    <span class="hljs-keyword">elif</span> dtype_dst == torch.float16:
+        dtype_dst = <span class="hljs-number">1</span>
+    <span class="hljs-keyword">elif</span> dtype_dst == torch.float8_e4m3fn:
+        dtype_dst = <span class="hljs-number">2</span>
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">raise</span> ValueError(<span class="hljs-string">f&quot;Unsupported dtype: <span class="hljs-subst">{dtype_dst}</span>&quot;</span>)
+
+    BLOCK_M = configs[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>]
+    BLOCK_N = configs[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>]
+    c_desc = TensorDescriptor.from_tensor(output, [BLOCK_M, BLOCK_N])
+
+    grid = (triton.cdiv(M, BLOCK_M) * triton.cdiv(N, BLOCK_N), <span class="hljs-number">1</span>)
+    num_stages = configs[<span class="hljs-string">&quot;num_stages&quot;</span>]
+    <span class="hljs-keyword">if</span> clc:
+        num_stages = <span class="hljs-built_in">min</span>(num_stages, <span class="hljs-number">3</span>)
+    block_scaled_matmul_kernel[grid](
+        a_desc,
+        a_scale_desc,
+        b_desc,
+        b_scale_desc,
+        c_desc,
+        M,
+        N,
+        K,
+        dtype_dst,
+        configs[<span class="hljs-string">&quot;ELEM_PER_BYTE_A&quot;</span>],
+        configs[<span class="hljs-string">&quot;ELEM_PER_BYTE_B&quot;</span>],
+        configs[<span class="hljs-string">&quot;VEC_SIZE&quot;</span>],
+        configs[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>],
+        configs[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>],
+        configs[<span class="hljs-string">&quot;BLOCK_SIZE_K&quot;</span>],
+        rep_m,
+        rep_n,
+        rep_k,
+        num_stages,
+        disallow_acc_multi_buffer=configs[<span class="hljs-string">&quot;disallow_acc_multi_buffer&quot;</span>],
+        clc=clc,
+    )
+    <span class="hljs-keyword">return</span> output
+</code></pre>
+<hr>
+<h2 id="cublas-基线封装与-nvidia-张量缩放因子初始化">cuBLAS 基线封装与 NVIDIA 张量/缩放因子初始化</h2>
+<h3 id="cublaslt-块缩放矩阵乘基线">cuBLASLt 块缩放矩阵乘基线</h3>
+<p><code>cublas_block_scaled_matmul</code> 封装了 NVIDIA cuBLASLt 提供的原生块缩放矩阵乘法接口（截至 CUDA 13.1 支持 <code>mxfp8</code> 与 <code>nvfp4</code>）：</p>
+<ul>
+<li>对于 <code>mxfp8</code>：$A$ 形状为 <code>(M, K)</code>、$B$ 形状为 <code>(N, K)</code>，均为 <code>FP8 E4M3</code>；缩放因子为展平的 <code>E8M0</code> 张量；输出为 <code>FP16</code> 的 <code>(M, N)</code> 矩阵。</li>
+<li>对于 <code>nvfp4</code>：$A$ 形状为 <code>(M, K // 2)</code>、$B$ 形状为 <code>(N, K // 2)</code>，类型为 <code>uint8</code>（每字节打包 2 个 FP4 元素）；缩放因子为 cuBLAS 布局的 <code>FP8 E4M3</code>（逻辑维度 <code>(M, K // 16)</code> 与 <code>(N, K // 16)</code>）；输出为 <code>FP16</code> 的 <code>(M, N)</code> 矩阵。</li>
+</ul>
+<h3 id="数据5d-tma-缩放描述符与参考解构造">数据、5D TMA 缩放描述符与参考解构造</h3>
+<p><code>initialize_block_scaled</code> 完成了四个核心准备工作：</p>
+<ol>
+<li><strong>右操作数（RHS）列主序约束</strong>：类似于 Hopper 的 <code>wgmma</code> 对称 FP8 指令，Blackwell 的 <code>tcgen05.mma</code> 在使用 FP4 操作数时要求 RHS 为列主序（Col-Major）布局。为了满足 <code>tl.dot_scaled</code> 期望的 <code>(M, K) × (K, N)</code> 语义，代码先以 <code>(N, K)</code> 生成 <code>b_ref</code> 并沿 $K$ 维打包为 FP4，再在核函数内对其进行逻辑转置 <code>b.T</code>。若其中一个操作数为 FP8，与 Hopper 不同，Blackwell 同时支持行主序与列主序的 RHS；在混合精度下，FP4 RHS 虽可采用行主序或列主序，但出于性能考量推荐使用列主序，且若如本教程般使用 TMA 加载 FP4 RHS，则<strong>必须</strong>为列主序。</li>
+<li><strong>缩放因子类型选择</strong>：<code>nvfp4</code> 使用 <code>torch.float8_e4m3fn</code>；<code>mxfp4</code>、<code>mxfp8</code> 与 <code>mixed</code> 使用 <code>MXScaleTensor</code>（底层 <code>uint8</code> 编码的 <code>UE8M0</code>）。</li>
+<li><strong>5D TMA 缩放描述符优化</strong>：原始 4D 形状 <code>[M // 128, K // VEC_SIZE // 4, 32, 16]</code> 被重塑为 5D <code>[1, M // 128, K // VEC_SIZE // 4, 2, 256]</code>，对应的 TMA Block 形状为 <code>[1, rep_m, rep_k, 2, 256]</code>。将内层 <code>32 × 16</code> 合并重构为 <code>2 × 256</code>（同样为 512 字节）后，TMA 引擎可发出更宽的访存事务以充分复用 L2 缓存，避免像 <code>32×16×u8</code> 那样产生大量细碎的 16 字节消息。</li>
+<li><strong>高精度参考解验证</strong>：当 <code>compute_reference=True</code> 时，利用 <code>unpack_scale</code> 将打包布局反解回二维，沿 $K$ 维用 <code>repeat_interleave(VEC_SIZE, dim=1)</code> 广播缩放因子，在 <code>float32</code> 下计算黄金参考矩阵 <code>torch.matmul(a_ref * a_scale_ref, b_ref * b_scale_ref)</code>。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">cublas_block_scaled_matmul</span>(<span class="hljs-params">a, a_scale, b, b_scale, block_scale_type=<span class="hljs-string">&quot;mxfp8&quot;</span></span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    cuBLAS block-scaled matmul baseline.
+
+    Args:
+        a: Input matrix A
+            - For mxfp8: (M, K) in FP8 E4M3
+            - For nvfp4: (M, K//2) in uint8 packed FP4 (2 elements per byte)
+        a_scale: Scale factors for A
+            - For mxfp8: E8M0 scales (flattened)
+            - For nvfp4: FP8 E4M3 scales in cublas layout (M, K//16)
+        b: Input matrix B
+            - For mxfp8: (N, K) in FP8 E4M3
+            - For nvfp4: (N, K//2) in uint8 packed FP4 (2 elements per byte)
+        b_scale: Scale factors for B
+            - For mxfp8: E8M0 scales (flattened)
+            - For nvfp4: FP8 E4M3 scales in cublas layout (N, K//16)
+        block_scale_type: Format type (&quot;mxfp8&quot; or &quot;nvfp4&quot;)
+
+    Returns:
+        output: Result matrix (M, N) in FP16
+    &quot;&quot;&quot;</span>
+    M, K_a = a.shape
+    N, K_b = b.shape
+
+    <span class="hljs-keyword">if</span> block_scale_type == <span class="hljs-string">&quot;mxfp8&quot;</span>:
+        <span class="hljs-keyword">assert</span> K_a == K_b, <span class="hljs-string">&quot;K dimensions must match&quot;</span>
+        <span class="hljs-keyword">assert</span> a.dtype == torch.float8_e4m3fn, <span class="hljs-string">&quot;Only FP8 E4M3 inputs supported for mxfp8&quot;</span>
+        <span class="hljs-keyword">assert</span> b.dtype == torch.float8_e4m3fn, <span class="hljs-string">&quot;Only FP8 E4M3 inputs supported for mxfp8&quot;</span>
+        <span class="hljs-comment"># MXFP8 cuBLAS outputs FP16</span>
+        output = torch.empty((M, N), dtype=torch.float16, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+        cublas.block_scaled_matmul_mxfp8(a, b, output, a_scale, b_scale)
+    <span class="hljs-keyword">elif</span> block_scale_type == <span class="hljs-string">&quot;nvfp4&quot;</span>:
+        <span class="hljs-comment"># For packed FP4, K_a and K_b are in bytes (K = K_a * 2 in elements)</span>
+        <span class="hljs-keyword">assert</span> K_a == K_b, <span class="hljs-string">&quot;K dimensions must match&quot;</span>
+        <span class="hljs-keyword">assert</span> a.dtype == torch.uint8, <span class="hljs-string">&quot;Only uint8 packed FP4 inputs supported for nvfp4&quot;</span>
+        <span class="hljs-keyword">assert</span> b.dtype == torch.uint8, <span class="hljs-string">&quot;Only uint8 packed FP4 inputs supported for nvfp4&quot;</span>
+        <span class="hljs-comment"># NVFP4 cuBLAS outputs FP16</span>
+        output = torch.empty((M, N), dtype=torch.float16, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+        cublas.block_scaled_matmul_nvfp4(a, b, output, a_scale, b_scale)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">raise</span> ValueError(<span class="hljs-string">f&quot;Unsupported block_scale_type: <span class="hljs-subst">{block_scale_type}</span>&quot;</span>)
+
+    <span class="hljs-keyword">return</span> output
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize_block_scaled</span>(<span class="hljs-params">M, N, K, block_scale_type=<span class="hljs-string">&quot;nvfp4&quot;</span>, compute_reference=<span class="hljs-literal">False</span></span>):
+    BLOCK_M = <span class="hljs-number">128</span>
+    BLOCK_N = <span class="hljs-number">256</span>
+    BLOCK_K = <span class="hljs-number">256</span> <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> block_scale_type <span class="hljs-keyword">else</span> <span class="hljs-number">128</span>
+    VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> block_scale_type == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+    <span class="hljs-keyword">assert</span> block_scale_type <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;nvfp4&quot;</span>, <span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mixed&quot;</span>], <span class="hljs-string">f&quot;Invalid block scale type: <span class="hljs-subst">{block_scale_type}</span>&quot;</span>
+    ELEM_PER_BYTE_A = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> block_scale_type <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    ELEM_PER_BYTE_B = <span class="hljs-number">1</span> <span class="hljs-keyword">if</span> block_scale_type == <span class="hljs-string">&quot;mxfp8&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">2</span>
+
+    device = <span class="hljs-string">&quot;cuda&quot;</span>
+    a_ref = MXFP4Tensor(size=(M, K), device=device).random()
+    <span class="hljs-comment"># Similar to Hopper&#x27;s wgmma symmetric fp8 instruction, the RHS is expected</span>
+    <span class="hljs-comment"># to be in col-major layout for Blackwell&#x27;s tcgen05.mma when using fp4 operands.</span>
+    <span class="hljs-comment"># To conform to the expected semantics of tl.dot_scaled, (M, K) x (K, N),</span>
+    <span class="hljs-comment"># the data is generated in col-major layout, packed along K for fp4, and then</span>
+    <span class="hljs-comment"># logically transposed. Note that if one operand is of fp8 precision, unlike Hopper,</span>
+    <span class="hljs-comment"># Blackwell supports both row-major and col-major layouts for the RHS matrix.</span>
+    <span class="hljs-comment"># For the mixed-precision case, the fp4 RHS can be either in row or col-major layout.</span>
+    <span class="hljs-comment"># But for performance reason, it is recommended to use col-major layout. If TMA is used</span>
+    <span class="hljs-comment"># for the fp4 RHS operand load in mixed-precision dot, as in this tutorial, it must be</span>
+    <span class="hljs-comment"># in col-major layout.</span>
+    b_ref = MXFP4Tensor(size=(N, K), device=device).random()
+    <span class="hljs-keyword">if</span> block_scale_type <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mixed&quot;</span>]:
+        a_ref = a_ref.to(torch.float32)
+        a = a_ref.to(torch.float8_e4m3fn)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-comment"># Pack two fp4 elements per byte along K</span>
+        a = a_ref.to_packed_tensor(dim=<span class="hljs-number">1</span>)
+
+    <span class="hljs-keyword">if</span> block_scale_type == <span class="hljs-string">&quot;mxfp8&quot;</span>:
+        b_ref = b_ref.to(torch.float32)
+        b = b_ref.to(torch.float8_e4m3fn)
+    <span class="hljs-keyword">else</span>:
+        b = b_ref.to_packed_tensor(dim=<span class="hljs-number">1</span>)
+
+    b_ref = b_ref.to(torch.float32).T
+
+    a_desc = TensorDescriptor.from_tensor(a, [BLOCK_M, BLOCK_K // ELEM_PER_BYTE_A])
+    b_desc = TensorDescriptor.from_tensor(b, [BLOCK_N, BLOCK_K // ELEM_PER_BYTE_B])
+
+    a_scale_shape = [M // <span class="hljs-number">128</span>, K // VEC_SIZE // <span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">16</span>]
+    b_scale_shape = [N // <span class="hljs-number">128</span>, K // VEC_SIZE // <span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">16</span>]
+    epsilon = <span class="hljs-number">1e-8</span>
+    a_scale = torch.rand(a_scale_shape, device=device) + epsilon
+    b_scale = torch.rand(b_scale_shape, device=device) + epsilon
+
+    <span class="hljs-comment"># Store original scales for cublas nvfp4 before any layout conversion.</span>
+    <span class="hljs-comment"># For cublas nvfp4, the scales are in the original 4D layout.</span>
+    a_scale_orig = a_scale.clone()
+    b_scale_orig = b_scale.clone()
+
+    <span class="hljs-keyword">if</span> block_scale_type == <span class="hljs-string">&quot;nvfp4&quot;</span>:
+        a_scale = a_scale.to(torch.float8_e4m3fn)
+        b_scale = b_scale.to(torch.float8_e4m3fn)
+        a_scale_ref = a_scale
+        b_scale_ref = b_scale
+    <span class="hljs-keyword">elif</span> block_scale_type <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mixed&quot;</span>]:
+        a_scale_ref = MXScaleTensor(a_scale)
+        b_scale_ref = MXScaleTensor(b_scale)
+        a_scale = a_scale_ref.data
+        b_scale = b_scale_ref.data
+
+    rep_m = BLOCK_M // <span class="hljs-number">128</span>
+    rep_n = BLOCK_N // <span class="hljs-number">128</span>
+    rep_k = BLOCK_K // VEC_SIZE // <span class="hljs-number">4</span>
+
+    <span class="hljs-comment"># Use 5D TMA descriptor [1, rep_m, rep_k, 2, 256] with uint8 elements.</span>
+    <span class="hljs-comment"># With 256 elements we better utilize the L2 and don&#x27;t require the TMA</span>
+    <span class="hljs-comment"># engine to emit many small messages (16B) messages as with 32x16xu8.</span>
+    a_scale_block_shape = [<span class="hljs-number">1</span>, rep_m, rep_k, <span class="hljs-number">2</span>, <span class="hljs-number">256</span>]
+    b_scale_block_shape = [<span class="hljs-number">1</span>, rep_n, rep_k, <span class="hljs-number">2</span>, <span class="hljs-number">256</span>]
+    a_scale = a_scale.reshape(<span class="hljs-number">1</span>, a_scale_shape[<span class="hljs-number">0</span>], a_scale.shape[<span class="hljs-number">1</span>], <span class="hljs-number">2</span>, <span class="hljs-number">256</span>)
+    b_scale = b_scale.reshape(<span class="hljs-number">1</span>, b_scale_shape[<span class="hljs-number">0</span>], b_scale.shape[<span class="hljs-number">1</span>], <span class="hljs-number">2</span>, <span class="hljs-number">256</span>)
+    a_scale_desc = TensorDescriptor.from_tensor(a_scale, block_shape=a_scale_block_shape)
+    b_scale_desc = TensorDescriptor.from_tensor(b_scale, block_shape=b_scale_block_shape)
+
+    reference = <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">if</span> compute_reference:
+        a_scale_ref = a_scale_ref.to(torch.float32)
+        b_scale_ref = b_scale_ref.to(torch.float32)
+
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">unpack_scale</span>(<span class="hljs-params">packed</span>):
+            packed = packed.reshape(*packed.shape[:-<span class="hljs-number">2</span>], <span class="hljs-number">32</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+            num_chunk_m, num_chunk_k, _, _, _ = packed.shape
+            <span class="hljs-keyword">return</span> packed.permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>).reshape(num_chunk_m * <span class="hljs-number">128</span>, num_chunk_k * <span class="hljs-number">4</span>).contiguous()
+
+        a_scale_ref = unpack_scale(a_scale_ref).repeat_interleave(VEC_SIZE, dim=<span class="hljs-number">1</span>)[:M, :K]
+        b_scale_ref = unpack_scale(b_scale_ref).repeat_interleave(VEC_SIZE, dim=<span class="hljs-number">1</span>).T.contiguous()[:K, :N]
+        reference = torch.matmul(a_ref.to(torch.float32) * a_scale_ref, b_ref * b_scale_ref)
+
+    <span class="hljs-keyword">if</span> is_rubin():
+        num_stages = <span class="hljs-number">6</span>
+    <span class="hljs-keyword">else</span>:
+        num_stages = <span class="hljs-number">4</span>
+
+    configs = {
+        <span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>: BLOCK_M,
+        <span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>: BLOCK_N,
+        <span class="hljs-string">&quot;BLOCK_SIZE_K&quot;</span>: BLOCK_K,
+        <span class="hljs-string">&quot;num_stages&quot;</span>: num_stages,
+        <span class="hljs-string">&quot;ELEM_PER_BYTE_A&quot;</span>: ELEM_PER_BYTE_A,
+        <span class="hljs-string">&quot;ELEM_PER_BYTE_B&quot;</span>: ELEM_PER_BYTE_B,
+        <span class="hljs-string">&quot;VEC_SIZE&quot;</span>: VEC_SIZE,
+        <span class="hljs-string">&quot;disallow_acc_multi_buffer&quot;</span>: <span class="hljs-keyword">not</span> is_rubin(),
+    }
+
+    <span class="hljs-comment"># Flatten scales for cuBLAS</span>
+    <span class="hljs-keyword">if</span> block_scale_type == <span class="hljs-string">&quot;mxfp8&quot;</span>:
+        a_scale_cublas = a_scale.contiguous().flatten()
+        b_scale_cublas = b_scale.contiguous().flatten()
+    <span class="hljs-keyword">elif</span> block_scale_type == <span class="hljs-string">&quot;nvfp4&quot;</span>:
+        a_scale_orig = a_scale_orig.to(torch.float8_e4m3fn)
+        b_scale_orig = b_scale_orig.to(torch.float8_e4m3fn)
+        a_scale_cublas = a_scale_orig.contiguous().flatten()
+        b_scale_cublas = b_scale_orig.contiguous().flatten()
+    <span class="hljs-keyword">else</span>:
+        a_scale_cublas = <span class="hljs-literal">None</span>
+        b_scale_cublas = <span class="hljs-literal">None</span>
+
+    <span class="hljs-keyword">return</span> a_desc, a_scale_desc, b_desc, b_scale_desc, rep_m, rep_n, rep_k, configs, reference, a, b, a_scale_cublas, b_scale_cublas
+</code></pre>
+<hr>
+<h2 id="nvidia-正确性验证与-proton-性能基准测试">NVIDIA 正确性验证与 Proton 性能基准测试</h2>
+<p><code>validate_block_scaled</code> 在 <code>FP16</code> 输出下对比 Triton 实现与 PyTorch <code>FP32</code> 参考解（容差 <code>atol=1e-3, rtol=1e-3</code>）；当 cuBLAS 可用且格式为 <code>mxfp8</code> 或 <code>nvfp4</code> 时，同步校验 cuBLASLt 的数值精度。</p>
+<p><code>bench_block_scaled</code> 固定 $M = 8192, N = 8192$ 并在指定 $K$ 值下预热 10 次后开启 <code>proton.activate()</code> 记录 Triton 与 cuBLASLt 的吞吐量（<code>tflop/s</code>）与耗时（<code>time/ms</code>），最终通过 <code>show_profile</code> 解析 <code>.hatchet</code> 性能树并打印报告。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">validate_block_scaled</span>(<span class="hljs-params">M, N, K, block_scale_type=<span class="hljs-string">&quot;nvfp4&quot;</span>, clc=<span class="hljs-literal">False</span></span>):
+    results = initialize_block_scaled(M, N, K, block_scale_type, compute_reference=<span class="hljs-literal">True</span>)
+    a_desc, a_scale_desc, b_desc, b_scale_desc, rep_m, rep_n, rep_k, configs, reference = results[:<span class="hljs-number">9</span>]
+    a, b, a_scale_cublas, b_scale_cublas = results[<span class="hljs-number">9</span>:]
+
+    <span class="hljs-comment"># Test Triton implementation</span>
+    output = block_scaled_matmul(a_desc, a_scale_desc, b_desc, b_scale_desc, torch.float16, M, N, K, rep_m, rep_n,
+                                 rep_k, configs, clc=clc)
+    torch.testing.assert_close(reference, output.to(torch.float32), atol=<span class="hljs-number">1e-3</span>, rtol=<span class="hljs-number">1e-3</span>)
+
+    <span class="hljs-comment"># Test cuBLAS implementation if available (available for mxfp8 and nvfp4 only as of 13.1)</span>
+    <span class="hljs-keyword">if</span> cublas <span class="hljs-keyword">and</span> block_scale_type <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>]:
+        cublas_output = cublas_block_scaled_matmul(a, a_scale_cublas, b, b_scale_cublas,
+                                                   block_scale_type=block_scale_type)
+        torch.testing.assert_close(reference, cublas_output.to(torch.float32), atol=<span class="hljs-number">1e-3</span>, rtol=<span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;✅ (pass <span class="hljs-subst">{block_scale_type}</span> - Triton and cuBLAS)&quot;</span>)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;✅ (pass <span class="hljs-subst">{block_scale_type}</span> - Triton only)&quot;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_block_scaled</span>(<span class="hljs-params">K, block_scale_type=<span class="hljs-string">&quot;nvfp4&quot;</span>, reps=<span class="hljs-number">10</span>, warmup_reps=<span class="hljs-number">10</span>, clc=<span class="hljs-literal">False</span></span>):
+    <span class="hljs-keyword">assert</span> K % <span class="hljs-number">128</span> == <span class="hljs-number">0</span>
+    M = <span class="hljs-number">8192</span>
+    N = <span class="hljs-number">8192</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Problem Shape = <span class="hljs-subst">{M}</span>x<span class="hljs-subst">{N}</span>x<span class="hljs-subst">{K}</span>&quot;</span>)
+
+    results = initialize_block_scaled(M, N, K, block_scale_type, compute_reference=<span class="hljs-literal">False</span>)
+    a_desc, a_scale_desc, b_desc, b_scale_desc, rep_m, rep_n, rep_k, configs, _ = results[:<span class="hljs-number">9</span>]
+    a, b, a_scale_cublas, b_scale_cublas = results[<span class="hljs-number">9</span>:]
+
+    <span class="hljs-comment"># Warmup</span>
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(warmup_reps):
+        _ = block_scaled_matmul(a_desc, a_scale_desc, b_desc, b_scale_desc, torch.float16, M, N, K, rep_m, rep_n, rep_k,
+                                configs, clc=clc)
+        <span class="hljs-keyword">if</span> cublas <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">and</span> supports_block_scaling() <span class="hljs-keyword">and</span> block_scale_type <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>]:
+            _ = cublas_block_scaled_matmul(a, a_scale_cublas, b, b_scale_cublas, block_scale_type=block_scale_type)
+
+    <span class="hljs-comment"># Benchmark</span>
+    proton.activate()
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(reps):
+        _ = block_scaled_matmul(a_desc, a_scale_desc, b_desc, b_scale_desc, torch.float16, M, N, K, rep_m, rep_n, rep_k,
+                                configs, clc=clc)
+        <span class="hljs-keyword">if</span> cublas <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">and</span> supports_block_scaling() <span class="hljs-keyword">and</span> block_scale_type <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>]:
+            bytes_per_elem = a.element_size()
+            <span class="hljs-comment"># For nvfp4, K is in elements but a.shape[1] is in bytes, so use K/2 for byte calculation</span>
+            K_bytes = K <span class="hljs-keyword">if</span> block_scale_type == <span class="hljs-string">&quot;mxfp8&quot;</span> <span class="hljs-keyword">else</span> K // <span class="hljs-number">2</span>
+            <span class="hljs-keyword">with</span> proton.scope(<span class="hljs-string">f&quot;cublas [M=<span class="hljs-subst">{M}</span>, N=<span class="hljs-subst">{N}</span>, K=<span class="hljs-subst">{K}</span>]&quot;</span>,
+                              {<span class="hljs-string">&quot;bytes&quot;</span>: bytes_per_elem * (M * K_bytes + N * K_bytes + M * N), <span class="hljs-string">&quot;flops&quot;</span>: <span class="hljs-number">2.</span> * M * N * K}):
+                _ = cublas_block_scaled_matmul(a, a_scale_cublas, b, b_scale_cublas, block_scale_type=block_scale_type)
+    proton.deactivate()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Done benchmarking&quot;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">show_profile</span>(<span class="hljs-params">profile_name</span>):
+    <span class="hljs-keyword">import</span> triton.profiler.viewer <span class="hljs-keyword">as</span> proton_viewer
+
+    metric_names = [<span class="hljs-string">&quot;time/ms&quot;</span>]
+    metric_names = [<span class="hljs-string">&quot;tflop/s&quot;</span>] + metric_names
+    file_name = <span class="hljs-string">f&quot;<span class="hljs-subst">{profile_name}</span>.hatchet&quot;</span>
+    tree, metrics = proton_viewer.parse(metric_names, file_name)
+    proton_viewer.print_tree(tree, metrics)
+</code></pre>
+<hr>
+<h2 id="amd-cdna4-gfx950-mxfp4-内核与预重排实现">AMD CDNA4 (<code>gfx950</code>) MXFP4 内核与预重排实现</h2>
+<p>针对 AMD CDNA4 架构，<code>block_scaled_matmul_kernel_cdna4</code> 采用常规指针算术加载与 <code>tl.dot_scaled(..., &quot;e2m1&quot;, ..., &quot;e2m1&quot;)</code>，并依据编译期常量 <code>mfma_nonkdim</code>（<code>16</code> 或 <code>32</code>，通过 <code>matrix_instr_nonkdim</code> 传递给编译器）选择对应的缩放因子反重排 <code>reshape + permute</code> 链路，以精确逆转主机端 <code>shuffle_scales_cdna4</code> 所做的预打包变换：</p>
+<ul>
+<li><code>mfma_nonkdim == 32</code>：主机端将 <code>(sm, sn)</code> 视图拆为 <code>(sm//32, 32, sn//8, 4, 2, 1)</code> 并 <code>permute(0, 2, 4, 1, 3, 5)</code> 后展平为 <code>(sm//32, sn*32)</code>；核函数内执行逆置换 <code>.reshape(..., 2, 32, 4, 1).permute(0, 3, 1, 4, 2, 5)</code>。</li>
+<li><code>mfma_nonkdim == 16</code>：主机端将 <code>(sm, sn)</code> 视图拆为 <code>(sm//32, 2, 16, sn//8, 2, 4, 1)</code> 并 <code>permute(0, 3, 5, 2, 4, 1, 6)</code> 后展平为 <code>(sm//32, sn*32)</code>；核函数内执行逆置换 <code>.reshape(..., 4, 16, 2, 2, 1).permute(0, 5, 3, 1, 4, 2, 6)</code>。</li>
+<li>输出写回使用 <code>cache_modifier=&quot;.wt&quot;</code>（Write-Through 写穿透缓存策略），避免输出矩阵 $C$ 污染 L2 缓存中仍在复用的操作数块。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">block_scaled_matmul_kernel_cdna4</span>(<span class="hljs-params">a_ptr, b_ptr, c_ptr, a_scales_ptr, b_scales_ptr, M, N, K, stride_am, stride_ak,
+                                     stride_bk, stride_bn, stride_ck, stride_cm, stride_cn, stride_asm, stride_ask,
+                                     stride_bsn, stride_bsk,
+                                     <span class="hljs-comment"># Meta-parameters</span>
+                                     BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr,
+                                     mfma_nonkdim: tl.constexpr</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Kernel for computing the matmul C = A x B.
+    A and B inputs are in the microscale fp4 (mxfp4) format.
+    A_scales and B_scales are in e8m0 format.
+    A has shape (M, K), B has shape (K, N) and C has shape (M, N)
+    &quot;&quot;&quot;</span>
+
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+
+    num_pid_n = tl.cdiv(N, BLOCK_N)
+    pid_m = pid // num_pid_n
+    pid_n = pid % num_pid_n
+
+    <span class="hljs-comment"># We assume 32 elements along K share the same scale.</span>
+    SCALE_GROUP_SIZE: tl.constexpr = <span class="hljs-number">32</span>
+    num_k_iter = tl.cdiv(K, BLOCK_K // <span class="hljs-number">2</span>)
+    <span class="hljs-comment"># Create pointers for first block of A and B input matrices</span>
+    <span class="hljs-comment"># The BLOCK sizes are of the elements and in fp4 we pack 2 per uint8 container.</span>
+    offs_k = tl.arange(<span class="hljs-number">0</span>, BLOCK_K // <span class="hljs-number">2</span>)
+    offs_k_split = offs_k
+    offs_am = (pid_m * BLOCK_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_M)) % M
+    offs_bn = (pid_n * BLOCK_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_N)) % N
+    a_ptrs = a_ptr + (offs_am[:, <span class="hljs-literal">None</span>] * stride_am + offs_k_split[<span class="hljs-literal">None</span>, :] * stride_ak)
+    b_ptrs = b_ptr + (offs_k_split[:, <span class="hljs-literal">None</span>] * stride_bk + offs_bn[<span class="hljs-literal">None</span>, :] * stride_bn)
+
+    <span class="hljs-comment"># Create pointers for the first block of A and B scales</span>
+    offs_asn = (pid_n * (BLOCK_N // <span class="hljs-number">32</span>) + tl.arange(<span class="hljs-number">0</span>, (BLOCK_N // <span class="hljs-number">32</span>))) % N
+    offs_ks = tl.arange(<span class="hljs-number">0</span>, BLOCK_K // SCALE_GROUP_SIZE * <span class="hljs-number">32</span>)
+
+    <span class="hljs-comment"># B scales are N x K even though B operand is K x N.</span>
+    b_scale_ptrs = (b_scales_ptr + offs_asn[:, <span class="hljs-literal">None</span>] * stride_bsn + offs_ks[<span class="hljs-literal">None</span>, :] * stride_bsk)
+    offs_asm = (pid_m * (BLOCK_M // <span class="hljs-number">32</span>) + tl.arange(<span class="hljs-number">0</span>, (BLOCK_M // <span class="hljs-number">32</span>))) % M
+    a_scale_ptrs = (a_scales_ptr + offs_asm[:, <span class="hljs-literal">None</span>] * stride_asm + offs_ks[<span class="hljs-literal">None</span>, :] * stride_ask)
+    accumulator = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, num_k_iter):
+        <span class="hljs-comment"># Here we &quot;undo&quot; the shuffle done in global memory (shuffle_scales_cdna4 function).</span>
+        <span class="hljs-keyword">if</span> mfma_nonkdim == <span class="hljs-number">32</span>:
+            a_scales = tl.load(a_scale_ptrs).reshape(BLOCK_M // <span class="hljs-number">32</span>, BLOCK_K // SCALE_GROUP_SIZE // <span class="hljs-number">8</span>, <span class="hljs-number">2</span>, <span class="hljs-number">32</span>, <span class="hljs-number">4</span>,
+                                                     <span class="hljs-number">1</span>).permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>,
+                                                                <span class="hljs-number">5</span>).reshape(BLOCK_M, BLOCK_K // SCALE_GROUP_SIZE)
+            b_scales = tl.load(b_scale_ptrs).reshape(BLOCK_N // <span class="hljs-number">32</span>, BLOCK_K // SCALE_GROUP_SIZE // <span class="hljs-number">8</span>, <span class="hljs-number">2</span>, <span class="hljs-number">32</span>, <span class="hljs-number">4</span>,
+                                                     <span class="hljs-number">1</span>).permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>,
+                                                                <span class="hljs-number">5</span>).reshape(BLOCK_N, BLOCK_K // SCALE_GROUP_SIZE)
+        <span class="hljs-keyword">elif</span> mfma_nonkdim == <span class="hljs-number">16</span>:
+            a_scales = tl.load(a_scale_ptrs).reshape(BLOCK_M // <span class="hljs-number">32</span>, BLOCK_K // SCALE_GROUP_SIZE // <span class="hljs-number">8</span>, <span class="hljs-number">4</span>, <span class="hljs-number">16</span>, <span class="hljs-number">2</span>, <span class="hljs-number">2</span>,
+                                                     <span class="hljs-number">1</span>).permute(<span class="hljs-number">0</span>, <span class="hljs-number">5</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>,
+                                                                <span class="hljs-number">6</span>).reshape(BLOCK_M, BLOCK_K // SCALE_GROUP_SIZE)
+            b_scales = tl.load(b_scale_ptrs).reshape(BLOCK_N // <span class="hljs-number">32</span>, BLOCK_K // SCALE_GROUP_SIZE // <span class="hljs-number">8</span>, <span class="hljs-number">4</span>, <span class="hljs-number">16</span>, <span class="hljs-number">2</span>, <span class="hljs-number">2</span>,
+                                                     <span class="hljs-number">1</span>).permute(<span class="hljs-number">0</span>, <span class="hljs-number">5</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>,
+                                                                <span class="hljs-number">6</span>).reshape(BLOCK_N, BLOCK_K // SCALE_GROUP_SIZE)
+
+        a = tl.load(a_ptrs)
+        b = tl.load(b_ptrs, cache_modifier=<span class="hljs-literal">None</span>)
+
+        accumulator += tl.dot_scaled(a, a_scales, <span class="hljs-string">&quot;e2m1&quot;</span>, b, b_scales, <span class="hljs-string">&quot;e2m1&quot;</span>)
+
+        <span class="hljs-comment"># Advance the ptrs to the next K block.</span>
+        a_ptrs += (BLOCK_K // <span class="hljs-number">2</span>) * stride_ak
+        b_ptrs += (BLOCK_K // <span class="hljs-number">2</span>) * stride_bk
+
+        a_scale_ptrs += BLOCK_K * stride_ask
+        b_scale_ptrs += BLOCK_K * stride_bsk
+
+    c = accumulator.to(c_ptr.<span class="hljs-built_in">type</span>.element_ty)
+
+    <span class="hljs-comment"># Write back the block of the output matrix C with masks.</span>
+    offs_cm = pid_m * BLOCK_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_M).to(tl.int64)
+    offs_cn = pid_n * BLOCK_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_N).to(tl.int64)
+    c_ptrs = (c_ptr + stride_cm * offs_cm[:, <span class="hljs-literal">None</span>] + stride_cn * offs_cn[<span class="hljs-literal">None</span>, :])
+    c_mask = (offs_cm[:, <span class="hljs-literal">None</span>] &lt; M) &amp; (offs_cn[<span class="hljs-literal">None</span>, :] &lt; N)
+
+    tl.store(c_ptrs, c, mask=c_mask, cache_modifier=<span class="hljs-string">&quot;.wt&quot;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">shuffle_scales_cdna4</span>(<span class="hljs-params">scales: torch.Tensor, mfma_nonkdim: <span class="hljs-built_in">int</span></span>):
+    scales_shuffled = scales.clone()
+    sm, sn = scales_shuffled.shape
+
+    <span class="hljs-keyword">if</span> mfma_nonkdim == <span class="hljs-number">32</span>:
+        scales_shuffled = scales_shuffled.view(sm // <span class="hljs-number">32</span>, <span class="hljs-number">32</span>, sn // <span class="hljs-number">8</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>)
+        scales_shuffled = scales_shuffled.permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">5</span>).contiguous()
+    <span class="hljs-keyword">elif</span> mfma_nonkdim == <span class="hljs-number">16</span>:
+        scales_shuffled = scales_shuffled.view(sm // <span class="hljs-number">32</span>, <span class="hljs-number">2</span>, <span class="hljs-number">16</span>, sn // <span class="hljs-number">8</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">1</span>)
+        scales_shuffled = scales_shuffled.permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">5</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">1</span>, <span class="hljs-number">6</span>).contiguous()
+
+    scales_shuffled = scales_shuffled.view(sm // <span class="hljs-number">32</span>, sn * <span class="hljs-number">32</span>)
+    <span class="hljs-keyword">return</span> scales_shuffled
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize_block_scaled_amd</span>(<span class="hljs-params">M, N, K, mfma_nonkdim</span>):
+
+    BLOCK_M = <span class="hljs-number">128</span>
+    BLOCK_N = <span class="hljs-number">128</span>
+    BLOCK_K = <span class="hljs-number">256</span>
+    configs = {
+        <span class="hljs-string">&quot;BLOCK_M&quot;</span>: BLOCK_M,
+        <span class="hljs-string">&quot;BLOCK_N&quot;</span>: BLOCK_N,
+        <span class="hljs-string">&quot;BLOCK_K&quot;</span>: BLOCK_K,
+        <span class="hljs-string">&quot;num_stages&quot;</span>: <span class="hljs-number">2</span>,
+        <span class="hljs-string">&quot;num_warps&quot;</span>: <span class="hljs-number">8</span>,
+        <span class="hljs-string">&quot;mfma_nonkdim&quot;</span>: mfma_nonkdim,
+    }
+
+    torch.manual_seed(<span class="hljs-number">5</span>)
+
+    x = MXFP4Tensor(size=(M, K), device=<span class="hljs-string">&quot;cuda&quot;</span>).random()
+    w = MXFP4Tensor(size=(N, K), device=<span class="hljs-string">&quot;cuda&quot;</span>).random()
+
+    x_scales = torch.randint(<span class="hljs-number">124</span>, <span class="hljs-number">128</span>, (K // <span class="hljs-number">32</span>, M), dtype=torch.uint8, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    w_scales = torch.randint(<span class="hljs-number">124</span>, <span class="hljs-number">128</span>, (K // <span class="hljs-number">32</span>, N), dtype=torch.uint8, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    x_scales = x_scales.T
+    w_scales = w_scales.T
+    x_scales_shuffled = shuffle_scales_cdna4(x_scales, configs[<span class="hljs-string">&quot;mfma_nonkdim&quot;</span>])
+    w_scales_shuffled = shuffle_scales_cdna4(w_scales, configs[<span class="hljs-string">&quot;mfma_nonkdim&quot;</span>])
+
+    <span class="hljs-keyword">return</span> (
+        x,
+        w,
+        x_scales,
+        w_scales,
+        x_scales_shuffled,
+        w_scales_shuffled,
+        configs,
+    )
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">validate_block_scaled_amd</span>(<span class="hljs-params">M, N, K, block_scale_type=<span class="hljs-string">&quot;mxfp4&quot;</span>, mfma_nonkdim=<span class="hljs-number">16</span></span>):
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">run_torch</span>(<span class="hljs-params">x, w, x_scales, w_scales, dtype</span>):
+        <span class="hljs-comment"># First convert the x and w inputs to f32.</span>
+        x_f32 = x.to(torch.float32)
+        w_f32 = w.to(torch.float32)
+        <span class="hljs-comment"># Next convert the e8m0 scales to f32.</span>
+        x_scales_f32 = fp8e8m0_to_float32(x_scales).repeat_interleave(<span class="hljs-number">32</span>, dim=<span class="hljs-number">1</span>)
+        x_f32 = x_f32 * x_scales_f32
+        w_scales_f32 = fp8e8m0_to_float32(w_scales).repeat_interleave(<span class="hljs-number">32</span>, dim=<span class="hljs-number">1</span>)
+        w_f32 = w_f32 * w_scales_f32
+        <span class="hljs-keyword">return</span> torch.mm(x_f32, w_f32.T).to(dtype)
+
+    x_mxfp4, w_mxfp4, x_scales, w_scales, x_scales_triton, w_scales_triton, configs = \
+    initialize_block_scaled_amd(M, N, K, mfma_nonkdim)
+
+    x = x_mxfp4.to_packed_tensor(dim=<span class="hljs-number">1</span>)
+    w = w_mxfp4.to_packed_tensor(dim=<span class="hljs-number">1</span>)
+
+    triton_out = torch.empty((M, N), device=x.device)
+    triton_out = block_scaled_matmul_amd(x, w, x_scales_triton, w_scales_triton, configs)
+    triton_out = triton_out.to(torch.float32)
+
+    torch_out = run_torch(x_mxfp4, w_mxfp4, x_scales, w_scales, torch.float32)
+    torch.testing.assert_close(torch_out, triton_out)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;✅ (pass <span class="hljs-subst">{block_scale_type}</span>, mfma_nonk_dim <span class="hljs-subst">{mfma_nonkdim}</span>)&quot;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">block_scaled_matmul_amd</span>(<span class="hljs-params">x, w, x_scales_triton, w_scales_triton, configs</span>):
+    M, K = x.shape
+    N, K = w.shape
+    w = w.T
+    triton_out = torch.empty((M, N), device=x.device)
+
+    kernel_kwargs = {}
+    kernel_kwargs[<span class="hljs-string">&quot;matrix_instr_nonkdim&quot;</span>] = configs[<span class="hljs-string">&quot;mfma_nonkdim&quot;</span>]
+
+    BLOCK_M = configs[<span class="hljs-string">&quot;BLOCK_M&quot;</span>]
+    BLOCK_N = configs[<span class="hljs-string">&quot;BLOCK_N&quot;</span>]
+
+    grid = (triton.cdiv(M, BLOCK_M) * triton.cdiv(N, BLOCK_N), <span class="hljs-number">1</span>)
+
+    triton_out = torch.empty((M, N), device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+    grid = (triton.cdiv(M, BLOCK_M) * triton.cdiv(N, BLOCK_N), <span class="hljs-number">1</span>)
+    block_scaled_matmul_kernel_cdna4[grid](x, w, triton_out, x_scales_triton, w_scales_triton, M, N, K, x.stride(<span class="hljs-number">0</span>),
+                                           x.stride(<span class="hljs-number">1</span>), w.stride(<span class="hljs-number">0</span>), w.stride(<span class="hljs-number">1</span>), <span class="hljs-number">0</span>, triton_out.stride(<span class="hljs-number">0</span>),
+                                           triton_out.stride(<span class="hljs-number">1</span>), x_scales_triton.stride(<span class="hljs-number">0</span>), x_scales_triton.stride(<span class="hljs-number">1</span>),
+                                           w_scales_triton.stride(<span class="hljs-number">0</span>), w_scales_triton.stride(<span class="hljs-number">1</span>), BLOCK_M, BLOCK_N,
+                                           configs[<span class="hljs-string">&quot;BLOCK_K&quot;</span>], configs[<span class="hljs-string">&quot;mfma_nonkdim&quot;</span>], num_warps=configs[<span class="hljs-string">&quot;num_warps&quot;</span>],
+                                           num_stages=configs[<span class="hljs-string">&quot;num_stages&quot;</span>], **kernel_kwargs)
+    triton_out = triton_out.to(torch.float32)
+
+    <span class="hljs-keyword">return</span> triton_out
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_block_scaled_amd</span>(<span class="hljs-params">K, block_scale_type=<span class="hljs-string">&quot;mxfp4&quot;</span>, reps=<span class="hljs-number">10</span>, mfma_nonkdim=<span class="hljs-number">16</span></span>):
+    <span class="hljs-keyword">assert</span> K % <span class="hljs-number">128</span> == <span class="hljs-number">0</span>
+    M = <span class="hljs-number">8192</span>
+    N = <span class="hljs-number">8192</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Problem Shape = <span class="hljs-subst">{M}</span>x<span class="hljs-subst">{N}</span>x<span class="hljs-subst">{K}</span>&quot;</span>)
+
+    x_mxfp4, w_mxfp4, x_scales, w_scales, x_scales_triton, w_scales_triton, configs = \
+    initialize_block_scaled_amd(M, N, K, mfma_nonkdim)
+
+    x = x_mxfp4.to_packed_tensor(dim=<span class="hljs-number">1</span>)
+    w = w_mxfp4.to_packed_tensor(dim=<span class="hljs-number">1</span>)
+
+    proton.activate()
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(reps):
+        _ = block_scaled_matmul_amd(x, w, x_scales_triton, w_scales_triton, configs)
+    proton.deactivate()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Done benchmarking&quot;</span>)
+</code></pre>
+<hr>
+<h2 id="主程序入口与命令行参数解析">主程序入口与命令行参数解析</h2>
+<p>脚本入口解析 <code>-K</code>、<code>--K_range</code>、<code>--K_step</code>、<code>--bench</code>、<code>--format</code>（支持 <code>mxfp4</code>、<code>nvfp4</code>、<code>mxfp8</code>、<code>mixed</code>）及 <code>--clc</code>（仅限 NVIDIA SM100+）。运行流程依次执行：</p>
+<ol>
+<li>校验硬件是否支持块缩放矩阵乘法，以及 <code>--clc</code> 是否在 SM100+ 上调用；</li>
+<li>在 $8192 \times 8192 \times 8192$ 规模上执行正确性测试（AMD 端依次测试 <code>mfma_nonkdim=16</code> 与 <code>mfma_nonkdim=32</code>）；</li>
+<li>若启用 <code>--bench</code>，启动 <code>proton.start(&quot;block_scaled_matmul&quot;, hook=&quot;triton&quot;)</code> 对 <code>K_range</code> 内每个维度执行 10000 次迭代并输出 <code>.hatchet</code> 性能摘要。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(<span class="hljs-string">&quot;-K&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, required=<span class="hljs-literal">False</span>, default=<span class="hljs-number">512</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--K_range&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, nargs=<span class="hljs-number">2</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--K_step&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, default=<span class="hljs-number">512</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--bench&quot;</span>, action=<span class="hljs-string">&quot;store_true&quot;</span>, default=<span class="hljs-literal">True</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--format&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">str</span>, choices=[<span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>, <span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mixed&quot;</span>], default=<span class="hljs-string">&quot;nvfp4&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--clc&quot;</span>, action=<span class="hljs-string">&quot;store_true&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;Enable CLC scheduling on NVIDIA SM100+&quot;</span>)
+    args = parser.parse_args()
+
+    <span class="hljs-keyword">if</span> args.clc <span class="hljs-keyword">and</span> (<span class="hljs-keyword">not</span> is_cuda() <span class="hljs-keyword">or</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &lt; <span class="hljs-number">10</span>):
+        parser.error(<span class="hljs-string">&quot;--clc requires an NVIDIA SM100+ GPU&quot;</span>)
+
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> supports_block_scaling():
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;⛔ This example requires GPU support for block scaled matmul&quot;</span>)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">if</span> args.K <span class="hljs-keyword">and</span> args.K_range <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+            args.K_range = [args.K, args.K]
+            args.K_step = <span class="hljs-number">1</span>  <span class="hljs-comment"># doesn&#x27;t matter as long as it&#x27;s not 0</span>
+
+        torch.manual_seed(<span class="hljs-number">42</span>)
+
+        <span class="hljs-keyword">if</span> is_cuda():
+            validate_block_scaled(<span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, block_scale_type=args.<span class="hljs-built_in">format</span>, clc=args.clc)
+        <span class="hljs-keyword">elif</span> is_hip_cdna4():
+            <span class="hljs-keyword">assert</span> args.<span class="hljs-built_in">format</span> == <span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;AMD tutorial only supports mxpf4 format currently&quot;</span>
+            validate_block_scaled_amd(<span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, block_scale_type=args.<span class="hljs-built_in">format</span>, mfma_nonkdim=<span class="hljs-number">16</span>)
+            validate_block_scaled_amd(<span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, block_scale_type=args.<span class="hljs-built_in">format</span>, mfma_nonkdim=<span class="hljs-number">32</span>)
+
+        <span class="hljs-keyword">if</span> args.bench:
+            proton.start(<span class="hljs-string">&quot;block_scaled_matmul&quot;</span>, hook=<span class="hljs-string">&quot;triton&quot;</span>)
+            proton.deactivate()  <span class="hljs-comment"># Skip argument creation</span>
+            <span class="hljs-keyword">for</span> K <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(args.K_range[<span class="hljs-number">0</span>], args.K_range[<span class="hljs-number">1</span>] + <span class="hljs-number">1</span>, args.K_step):
+                <span class="hljs-keyword">if</span> is_cuda():
+                    bench_block_scaled(K, reps=<span class="hljs-number">10000</span>, block_scale_type=args.<span class="hljs-built_in">format</span>, clc=args.clc)
+                <span class="hljs-keyword">elif</span> is_hip_cdna4():
+                    bench_block_scaled_amd(K, reps=<span class="hljs-number">10000</span>, block_scale_type=args.<span class="hljs-built_in">format</span>, mfma_nonkdim=<span class="hljs-number">16</span>)
+                    bench_block_scaled_amd(K, reps=<span class="hljs-number">10000</span>, block_scale_type=args.<span class="hljs-built_in">format</span>, mfma_nonkdim=<span class="hljs-number">32</span>)
+            proton.finalize()
+            show_profile(<span class="hljs-string">&quot;block_scaled_matmul&quot;</span>)
+</code></pre>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../09-persistent-matmul/"><span class="pager-dir">← 上一节 (T09)</span><span class="pager-title">09 持久 GEMM 与 TMA 流水线</span></a>
+        <a class="pager-card next" href="../11-programmatic-dependent-launch/"><span class="pager-dir">下一节 (T11) →</span><span class="pager-title">11 程序化依赖启动 (PDL)</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#教程概述与运行方式">教程概述与运行方式</a></li><li class="toc-h2"><a href="#背景知识缩放因子预重排scale-preshuffling">背景知识：缩放因子预重排（Scale Preshuffling）</a></li><li class="toc-h3"><a href="#nvidia-gpu-上的缩放因子预重排">NVIDIA GPU 上的缩放因子预重排</a></li><li class="toc-h3"><a href="#amd-gpu-上的缩放因子预重排">AMD GPU 上的缩放因子预重排</a></li><li class="toc-h2"><a href="#依赖导入后端能力探测与-profiling-元数据">依赖导入、后端能力探测与 Profiling 元数据</a></li><li class="toc-h2"><a href="#nvidia-blackwell-块缩放矩阵乘内核与启动封装">NVIDIA Blackwell 块缩放矩阵乘内核与启动封装</a></li><li class="toc-h2"><a href="#cublas-基线封装与-nvidia-张量缩放因子初始化">cuBLAS 基线封装与 NVIDIA 张量/缩放因子初始化</a></li><li class="toc-h3"><a href="#cublaslt-块缩放矩阵乘基线">cuBLASLt 块缩放矩阵乘基线</a></li><li class="toc-h3"><a href="#数据5d-tma-缩放描述符与参考解构造">数据、5D TMA 缩放描述符与参考解构造</a></li><li class="toc-h2"><a href="#nvidia-正确性验证与-proton-性能基准测试">NVIDIA 正确性验证与 Proton 性能基准测试</a></li><li class="toc-h2"><a href="#amd-cdna4-gfx950-mxfp4-内核与预重排实现">AMD CDNA4 (gfx950) MXFP4 内核与预重排实现</a></li><li class="toc-h2"><a href="#主程序入口与命令行参数解析">主程序入口与命令行参数解析</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

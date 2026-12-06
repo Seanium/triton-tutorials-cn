@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 02：融合 Softmax（Fused Softmax）与片上 SRAM 驻留 · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="从 8MN HBM 往返压缩至 2MN 单遍读写、Occupany 估算与持久行循环调度" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../02-fused-softmax/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link active" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T02 · 交互精学版</div>
+        <h1 class="chapter-title">Tutorial 02：融合 Softmax（Fused Softmax）与片上 SRAM 驻留</h1>
+        <p class="chapter-subtitle">从 8MN HBM 往返压缩至 2MN 单遍读写、Occupany 估算与持久行循环调度</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../02-fused-softmax/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>如果说 Tutorial 01（Vector Addition）教会了我们如何用 Triton 写出第一个能跑通的 GPU 内核，那么 <strong>Tutorial 02（Fused Softmax）</strong> 则是真正跨入 <strong>ML Systems 性能优化核心领地</strong>的第一课：用<strong>片上 SRAM 驻留（On-Chip Residency）</strong>消灭冗余 HBM 往返，并用<strong>持久内核（Persistent Kernel）+ 动态占用率调度（Occupancy-Aware Scheduling）</strong>将带宽受限算子推向硬件 Roofline 极限。</p>
+<p>本篇交互精学指南将完整拆解 Fused Softmax 的六大底层工程支柱：HBM 精确流量账本、Roofline 算术强度分析、Safe Softmax 数值边界与 <code>-inf</code> 掩码语义、持久行循环与 CUDA/HIP 占用率公式、官方曲线性能法医分析，以及超长列宽下向 <strong>Online Softmax / FlashAttention</strong> 演进的硬件临界点。</p>
+<h2 id="1-学习地图softmax-在系统栈中的位置与-roofline-瓶颈">1. 学习地图：Softmax 在系统栈中的位置与 Roofline 瓶颈</h2>
+<p>在现代 Transformer 架构中，Softmax 同时出现在两类核心热点路径上：</p>
+<ol>
+<li><strong>注意力权重归一化</strong>：对 $Q K^\top / \sqrt{d_k} \in \mathbb{R}^{S \times S}$ 按行执行 Softmax；</li>
+<li><strong>输出层词表概率分布</strong>：对分类头 Logits $\in \mathbb{R}^{(B \cdot S) \times V}$ 按词表维 $V$ 执行 Softmax。</li>
+</ol>
+<p>从计算复杂度与访存复杂度的比值——即<strong>算术强度（Arithmetic Intensity, AI）</strong>——来看，Softmax 属于典型的<strong>极度显存带宽受限（Memory-Bandwidth Bound）算子</strong>。对 $x \in \mathbb{R}^{M \times N}$（每元素占 $b$ 字节，如 FP32 时 $b=4$，BF16 时 $b=2$）：</p>
+<ul>
+<li><strong>总浮点运算量（FLOPs）</strong>：行最大值比较（$N$）+ 减法（$N$）+ 指数（$N$）+ 求和（$N$）+ 除法（$N$），合计约 $5MN$ 次标量浮点运算。</li>
+<li><strong>朴素 Eager 实现的 HBM 读写总量</strong>：$(8MN + 4M) \cdot b$ 字节，算术强度仅约：
+\[\text{AI}_{\text{eager}} \approx \frac{5MN}{8MN \cdot b} = \frac{0.625}{b}\ \text{FLOP/Byte}\]</li>
+<li><strong>单遍融合内核的 HBM 读写总量</strong>：$2MN \cdot b$ 字节（1 次读取 + 1 次写回），算术强度提升至：
+\[\text{AI}_{\text{fused}} = \frac{5MN}{2MN \cdot b} = \frac{2.5}{b}\ \text{FLOP/Byte}\]</li>
+</ul>
+<p>即使在 FP16/BF16（$b=2$）且完成融合的情况下，$\text{AI}_{\text{fused}} = 1.25\ \text{FLOP/Byte}$；对比 NVIDIA H100 SXM 的 FP32 算术强度拐点（Ridge Point）$\approx 67\text{ TFLOP/s} \div 3.35\text{ TB/s} \approx 20\text{ FLOP/Byte}$（Tensor Core FP16 拐点更接近 $300\text{ FLOP/Byte}$），Softmax <strong>始终牢牢落在 Roofline 模型的左侧斜坡区（Bandwidth-Bound）</strong>。因此，<strong>削减 HBM 字节搬运量几乎等价于按比例缩短端到端执行时间</strong>。</p>
+<p>你可以使用下方的交互计算器，调节行数 $M$、列宽 $N$ 与目标 GPU 显存带宽，实时观察融合前后的 HBM 访存体积、理论延迟及单行 FP32 片上占用变化：</p>
+<div data-widget="triton-roofline-fusion"></div>
+<h2 id="2-精确-hbm-访存账本8mn-4m-到-2mn-的-4-倍-roofline-极限">2. 精确 HBM 访存账本：8MN + 4M 到 2MN 的 4 倍 Roofline 极限</h2>
+<p>为什么 PyTorch 逐行调用基础算子组成的 <code>naive_softmax</code> 会产生高达 $8MN + 4M$ 个元素的 HBM 流量？因为在 Eager 执行模式下，每一个算子都会触发一次独立的 GPU Kernel 启动，其计算出的中间张量（<code>x_max</code>、<code>z</code>、<code>numerator</code>、<code>denominator</code>）必须<strong>全部落盘写回 HBM</strong>，随后再由下一个 Kernel <strong>重新从 HBM 读回</strong>。</p>
+<h3 id="21-逐算子-hbm-流量拆解表">2.1 逐算子 HBM 流量拆解表</h3>
+<p>设输入张量 $x \in \mathbb{R}^{M \times N}$，下面逐行核对 <code>naive_softmax(x)</code> 与融合内核 <code>softmax_kernel</code> 的 HBM 读写元素数：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">执行步骤</th>
+<th style="text-align:left">PyTorch 表达式（<code>naive_softmax</code>）</th>
+<th style="text-align:center">HBM 读取元素数</th>
+<th style="text-align:center">HBM 写入元素数</th>
+<th style="text-align:center">阶段总读写</th>
+<th style="text-align:left">中间落盘张量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Step 1</td>
+<td style="text-align:left"><code>x_max = x.max(dim=1)[0]</code></td>
+<td style="text-align:center">$MN$</td>
+<td style="text-align:center">$M$</td>
+<td style="text-align:center">$MN + M$</td>
+<td style="text-align:left"><code>x_max</code> $(M,)$</td>
+</tr>
+<tr>
+<td style="text-align:left">Step 2</td>
+<td style="text-align:left"><code>z = x - x_max[:, None]</code></td>
+<td style="text-align:center">$MN + M$</td>
+<td style="text-align:center">$MN$</td>
+<td style="text-align:center">$2MN + M$</td>
+<td style="text-align:left"><code>z</code> $(M, N)$</td>
+</tr>
+<tr>
+<td style="text-align:left">Step 3</td>
+<td style="text-align:left"><code>numerator = torch.exp(z)</code></td>
+<td style="text-align:center">$MN$</td>
+<td style="text-align:center">$MN$</td>
+<td style="text-align:center">$2MN$</td>
+<td style="text-align:left"><code>numerator</code> $(M, N)$</td>
+</tr>
+<tr>
+<td style="text-align:left">Step 4</td>
+<td style="text-align:left"><code>denominator = numerator.sum(dim=1)</code></td>
+<td style="text-align:center">$MN$</td>
+<td style="text-align:center">$M$</td>
+<td style="text-align:center">$MN + M$</td>
+<td style="text-align:left"><code>denominator</code> $(M,)$</td>
+</tr>
+<tr>
+<td style="text-align:left">Step 5</td>
+<td style="text-align:left"><code>ret = numerator / denominator[:, None]</code></td>
+<td style="text-align:center">$MN + M$</td>
+<td style="text-align:center">$MN$</td>
+<td style="text-align:center">$2MN + M$</td>
+<td style="text-align:left"><code>ret</code> $(M, N)$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>朴素合计</strong></td>
+<td style="text-align:left"><strong>5 次独立 Kernel 启动</strong></td>
+<td style="text-align:center"><strong>$5MN + 2M$</strong></td>
+<td style="text-align:center"><strong>$3MN + 2M$</strong></td>
+<td style="text-align:center"><strong>$8MN + 4M$</strong></td>
+<td style="text-align:left"><strong>4 个中间张量</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Triton 融合</strong></td>
+<td style="text-align:left"><strong>1 次 <code>softmax_kernel</code> 启动</strong></td>
+<td style="text-align:center"><strong>$MN$</strong></td>
+<td style="text-align:center"><strong>$MN$</strong></td>
+<td style="text-align:center"><strong>$2MN$</strong></td>
+<td style="text-align:left"><strong>0（全部驻留片上）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>由此直接得到两者在带宽受限下的理论加速比上限：</p>
+<p>\[\text{Speedup}_{\text{Roofline}} = \frac{(5MN + 2M) + (3MN + 2M)}{MN + MN} = \frac{8MN + 4M}{2MN} = 4 + \frac{2}{N} \xrightarrow{N \gg 1} 4.0\times\]</p>
+<h3 id="22-片外-hbm-往返-vs-片上-sram-驻留数据通路">2.2 片外 HBM 往返 vs. 片上 SRAM 驻留数据通路</h3>
+<pre><code class="hljs language-text">【朴素 Eager 实现：5 个独立 Kernel，8MN + 4M 次 HBM 往返】
+  HBM (3.35 TB/s) ──(读 MN)──▶ [SM: max] ──(写 M)───▶ HBM (x_max)
+  HBM (x, x_max)  ──(读 MN+M)─▶ [SM: sub] ──(写 MN)──▶ HBM (z)
+  HBM (z)         ──(读 MN)──▶ [SM: exp] ──(写 MN)──▶ HBM (numerator)
+  HBM (numerator) ──(读 MN)──▶ [SM: sum] ──(写 M)───▶ HBM (denominator)
+  HBM (num, den)  ──(读 MN+M)─▶ [SM: div] ──(写 MN)──▶ HBM (ret)
+
+【Triton Fused Softmax：1 个融合 Kernel，仅 2MN 次 HBM 读写】
+  HBM ──(仅读 1 次 MN)──▶ ┌───────────────────────────────────────────┐
+                          │  GPU SM 片上存储（Register File + SRAM）   │
+                          │  带宽 &gt; 20 TB/s，延迟 ~1–20 cycles        │
+                          │                                           │
+                          │  1. row = tl.load(..., other=-inf)        │
+                          │  2. row_max = tl.max(row, axis=0)         │
+                          │  3. num = tl.exp(row - row_max)           │
+                          │  4. den = tl.sum(num, axis=0)             │
+                          │  5. out = num / den                       │
+                          └───────────────────────────────────────────┘
+                                       ──(仅写 1 次 MN)──▶ HBM
+</code></pre>
+<div class="callout"><p><strong>工程细节：为什么基准测试代码用 <code>2 * x.numel() * x.element_size()</code> 计算所有实现的 <code>GB/s</code>？</strong></p>
+<p>请仔细查看 <code>benchmark</code> 中的公式：</p>
+<pre><code class="hljs language-python">gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">2</span> * x.numel() * x.element_size() * <span class="hljs-number">1e-9</span> / (ms * <span class="hljs-number">1e-3</span>)
+</code></pre>
+<p>这里采用的是<strong>算法有效带宽（Effective Bandwidth）</strong>而非硬件实际吞吐带宽：分子统一固定为 Softmax 算子理论上不可再缩减的最小流量（1 读 + 1 写 = $2MN \cdot b$ 字节）。这样做的好处是：<strong>纵轴 <code>GB/s</code> 严格与执行速度（$1/\text{ms}$）成正比</strong>。如果 <code>naive_softmax</code> 实际上打满了 100% 物理 HBM 带宽，但做了 $4\times$ 的冗余搬运，它在图上的有效带宽就会正好落在硬件峰值的 $\frac{1}{4}$ 处！此外，当张量总字节数小于 GPU L2 Cache（例如 A100 为 40 MB、H100 为 50 MB）时，部分中间张量可能命中 L2 而略微缩小差距；当 $M = 4096, N = 8192$（FP32 占 128 MB）远超 L2 时，中间张量彻底溢出至 HBM，4 倍差距便完整暴露。</p>
+</div>
+<h2 id="3-数值稳定性与掩码语义safe-softmax-与-inf-填充">3. 数值稳定性与掩码语义：Safe Softmax 与 <code>-inf</code> 填充</h2>
+<h3 id="31-safe-softmax-的平移不变性证明与溢出边界">3.1 Safe Softmax 的平移不变性证明与溢出边界</h3>
+<p>标准 Softmax 定义为 $\text{Softmax}(x)_j = \frac{e^{x_j}}{\sum_{k=1}^{N} e^{x_k}}$。由于指数函数 $e^x$ 增长极快，不同精度浮点格式发生上溢（溢出为 <code>+inf</code>）的临界值极低：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">浮点格式</th>
+<th style="text-align:center">指数位宽</th>
+<th style="text-align:center">最大有限表示值 $x_{\max}^{\text{fmt}}$</th>
+<th style="text-align:center">$\exp(x)$ 上溢临界点 $\ln(x_{\max}^{\text{fmt}})$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP16 (IEEE 754)</strong></td>
+<td style="text-align:center">5 bit</td>
+<td style="text-align:center">$65504$</td>
+<td style="text-align:center"><strong>$x > 11.09$ 即溢出为 <code>inf</code>！</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BF16</strong></td>
+<td style="text-align:center">8 bit</td>
+<td style="text-align:center">$\approx 3.39 \times 10^{38}$</td>
+<td style="text-align:center">$x > 88.72$ 溢出</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP32 (IEEE 754)</strong></td>
+<td style="text-align:center">8 bit</td>
+<td style="text-align:center">$\approx 3.40 \times 10^{38}$</td>
+<td style="text-align:center">$x > 88.72$ 溢出</td>
+</tr>
+</tbody>
+</table></div>
+<p>只要行内存在任意一个元素超过临界点，分子与分母就会同时变成 <code>+inf</code>，最终产生 <code>inf / inf = NaN</code>。利用指数函数的乘除性质，对整行减去任意常数 $c$ 严格保持数学等价：</p>
+<p>\[\text{Softmax}(x - c)_j = \frac{e^{x_j - c}}{\sum_{k=1}^{N} e^{x_k - c}} = \frac{e^{-c} \cdot e^{x_j}}{e^{-c} \cdot \sum_{k=1}^{N} e^{x_k}} = \frac{e^{x_j}}{\sum_{k=1}^{N} e^{x_k}}\]</p>
+<p>当取 $c = m = \max_{1 \le k \le N} x_k$ 时，同时获得两条极强的数值保障：</p>
+<ol>
+<li><strong>彻底消除上溢</strong>：对所有 $j$ 均有 $x_j - m \le 0 \implies e^{x_j - m} \in [0, 1]$，绝不可能产生 <code>inf</code>；</li>
+<li><strong>彻底消除分母下溢归零</strong>：行内至少存在一个索引 $j^*$ 满足 $x_{j^*} = m$，故 $e^{x_{j^*} - m} = e^0 = 1$，从而分母必然满足 $\sum_{k=1}^{N} e^{x_k - m} \ge 1$，绝不会出现 <code>0 / 0 = NaN</code>。</li>
+</ol>
+<h3 id="32-为什么-tlload-的越界填充值必须是-floatinf">3.2 为什么 <code>tl.load</code> 的越界填充值必须是 <code>-float('inf')</code>？</h3>
+<p>由于 Triton 要求 <code>tl.arange(0, BLOCK_SIZE)</code> 中的 <code>BLOCK_SIZE</code> 必须是 2 的幂（例如 <code>n_cols = 781</code> 时 <code>BLOCK_SIZE = 1024</code>，后 $243$ 个槽位为越界填充位），加载语句写作：</p>
+<pre><code class="hljs language-python">mask = col_offsets &lt; n_cols
+row = tl.load(input_ptrs, mask=mask, other=-<span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>))
+</code></pre>
+<p>下面逐步追踪这 $243$ 个越界槽位在后续三条指令中的数学行为，并与错误填充 <code>other=0.0</code> 进行对比：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">计算阶段</th>
+<th style="text-align:left">正确填充 <code>other = -float('inf')</code></th>
+<th style="text-align:left">错误填充 <code>other = 0.0</code>（常见 Bug！）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>m = tl.max(row, axis=0)</code></td>
+<td style="text-align:left">$\max(x_{0..N-1}, -\infty) = \max_{j<N} x_j$（对任意实数均正确）</td>
+<td style="text-align:left">若真实元素全为负数（如 $[-5, -3]$），<code>m</code> 会被错误拉高到 <code>0.0</code>！</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>num = tl.exp(row - m)</code></td>
+<td style="text-align:left">$(-\infty) - m = -\infty \implies e^{-\infty} = 0.0$</td>
+<td style="text-align:left">$0.0 - m \implies e^{-m} \neq 0$（例如 $m=0$ 时贡献 $e^0 = 1.0$）！</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>den = tl.sum(num, axis=0)</code></td>
+<td style="text-align:left">越界位贡献 $0.0$，分母精确等于 $\sum_{j<N} e^{x_j - m}$</td>
+<td style="text-align:left">越界位额外累加 $(B - N)\cdot e^{-m}$，<strong>彻底污染整行概率和</strong>！</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tl.store(..., mask=mask)</code></td>
+<td style="text-align:left">越界位被 <code>mask</code> 屏蔽，不写回显存</td>
+<td style="text-align:left">同左，但有效位置写回的值已被污染</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>边界陷阱提醒与硬件指令细节</strong></p>
+<ol>
+<li><strong>全 <code>-inf</code> 行陷阱</strong>：若某一行全部真实输入本身就是 $-\infty$（例如注意力中某 Token 被 Causal/Padding Mask 全部屏蔽），则 <code>m = -inf</code>，此时 <code>row - m</code> 会触发 IEEE-754 未定义运算 <code>(-inf) - (-inf) = NaN</code>。生产级 Attention 内核（如 FlashAttention）通常在检测到 <code>m == -inf</code> 时显式归零输出。</li>
+<li><strong><code>tl.exp</code> 的硬件映射</strong>：内核注释特别指出 “exponentiation in Triton is fast but approximate (i.e., think <code>__expf</code> in CUDA)”。在 NVIDIA GPU 上，Triton 将 <code>tl.exp(x)</code> 编译为基于特殊函数单元（SFU）的快速底数为 2 的指数指令序列：<code>mul.f32 r, x, 1.44269504</code>（即 $\log_2 e$）接 <code>ex2.approx.ftz.f32</code>，仅需极少指令周期，而非数十条指令的高精度多项式拟合，这也是 Triton 吞吐量微幅领先部分通用库实现的原因之一。</li>
+</ol>
+</div>
+<h2 id="4-持久内核调度与动态-occupancy-计算">4. 持久内核调度与动态 Occupancy 计算</h2>
+<p>本教程相比早期版本最值得深挖的现代工程升级，在于采用了 <strong>Persistent Kernel（持久内核）</strong> + <strong>编译期元数据探测（<code>warmup</code> + Occupancy 计算）</strong> 的调度架构，而非简单的 <code>grid = (n_rows,)</code> 一行一个 CTA。</p>
+<h3 id="41-为什么采用持久行循环persistent-row-striding">4.1 为什么采用持久行循环（Persistent Row-Striding）？</h3>
+<p>对比两种 Grid 组织方式：</p>
+<ul>
+<li><strong>朴素网格 <code>grid = (n_rows,)</code></strong>：若 $M = 4096$，向 GPU 硬件调度器提交 4096 个 CTA，每个 CTA 仅处理 1 行即退出。CTA 的启动/销毁、寄存器初始化和尾波量化（Wave Quantization）开销无法摊销，且循环体外部无法对相邻行做跨行软件流水线预取。</li>
+<li><strong>持久网格 <code>grid = (num_programs,)</code></strong>：仅启动恰好能填满全芯片所有 SM 驻留槽位的 $P = \min(\text{NUM\_SM} \times \text{occupancy},\; n_{\text{rows}})$ 个 Program。每个 Program 长期驻留在 SM 上，通过跨步循环依次消费多行：</li>
+</ul>
+<pre><code class="hljs language-python">row_start = tl.program_id(<span class="hljs-number">0</span>)
+row_step = tl.num_programs(<span class="hljs-number">0</span>)
+<span class="hljs-keyword">for</span> row_idx <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(row_start, n_rows, row_step, num_stages=num_stages):
+    ...
+</code></pre>
+<pre><code class="hljs language-text">假设 GPU 有 NUM_SM = 108 个 SM，单 SM 可驻留 occupancy = 2 个 CTA ⇒ P = 216 个持久 Program
+
+SM 0   ┌─ Program   0 ──▶ 依次处理行:   0, 216, 432, 648, ...  (同时软件流水线预取下一行!)
+       └─ Program   1 ──▶ 依次处理行:   1, 217, 433, 649, ...
+SM 1   ┌─ Program   2 ──▶ 依次处理行:   2, 218, 434, 650, ...
+       └─ Program   3 ──▶ 依次处理行:   3, 219, 435, 651, ...
+ ...
+SM 107 ┌─ Program 214 ──▶ 依次处理行: 214, 430, 646, 862, ...
+       └─ Program 215 ──▶ 依次处理行: 215, 431, 647, 863, ...
+</code></pre>
+<p>这里最精妙的一笔在于 <strong><code>tl.range(..., num_stages=num_stages)</code></strong>：编译器会将循环体展开为多级软件流水线（Software Pipelining）。当 SM 正在对第 <code>row_idx</code> 行执行片上 <code>max / exp / sum / div</code> 计算时，异步访存指令（如 Ampere/Hopper 上的 <code>cp.async</code>）已经在后台将第 <code>row_idx + row_step</code> 行从 HBM 预取至 SMEM 缓冲区，用片上计算与写回延迟掩盖 HBM 读取延迟！这正是为什么在 <code>SIZE_SMEM &gt; 200000</code>（如 Hopper 228 KB 共享内存）时将 <code>num_stages</code> 提升至 <code>4</code>，而在较小 SMEM 的老架构上回退至 <code>2</code>。</p>
+<h3 id="42-warmup-预编译与跨架构-occupancy-公式精解">4.2 <code>warmup()</code> 预编译与跨架构 Occupancy 公式精解</h3>
+<p>为了让持久 Program 的总数精确匹配硬件物理上限，主机侧代码执行了如下三步探测流程：</p>
+<ol>
+<li>
+<p><strong>Ahead-of-Time 预编译探测</strong>：</p>
+<pre><code class="hljs language-python">kernel = softmax_kernel.warmup(y, x, x.stride(<span class="hljs-number">0</span>), y.stride(<span class="hljs-number">0</span>), n_rows, n_cols,
+                               BLOCK_SIZE=BLOCK_SIZE, num_stages=num_stages,
+                               num_warps=num_warps, grid=(<span class="hljs-number">1</span>, ))
+kernel._init_handles()
+n_regs = kernel.n_regs            <span class="hljs-comment"># 编译后每线程消耗的 32-bit 寄存器数</span>
+size_smem = kernel.metadata.shared <span class="hljs-comment"># 编译后每个 CTA 消耗的共享内存字节数</span>
+</code></pre>
+<p><code>warmup</code> 仅触发 Triton → MLIR → LLVM → PTX/CUBIN（或 AMDGPU HSACO）编译流程并加载设备句柄，<strong>并不会真正启动 GPU 执行</strong>，从而允许我们在启动前拿到编译器寄存器分配器给出的真实 <code>n_regs</code> 与 <code>size_smem</code>。</p>
+</li>
+<li>
+<p><strong>受寄存器堆约束的占用率 $\text{occupancy}_{\text{reg}}$</strong>：</p>
+<ul>
+<li><strong>NVIDIA CUDA 路径</strong>：每个 CTA 包含 <code>num_warps × WARP_SIZE</code> 个线程（<code>WARP_SIZE = 32</code>，<code>num_warps = 8</code> 即 256 线程），每个 CTA 总计占用 <code>n_regs × WARP_SIZE × num_warps</code> 个寄存器。因此单 SM（共 <code>NUM_REGS = 65536</code> 个 32-bit 寄存器）最多并发驻留：
+\[\text{occupancy}_{\text{reg, CUDA}} = \left\lfloor \frac{\text{NUM\_REGS}}{n_{\text{regs}} \times \text{WARP\_SIZE} \times \text{num\_warps}} \right\rfloor\]</li>
+<li><strong>AMD HIP / CDNA3 路径</strong>：CDNA 架构（<code>gfx90a</code> / <code>gfx940</code> / <code>gfx941</code> / <code>gfx942</code>）的向量寄存器（VGPR）分为<strong>常规 VGPR 池</strong>与<strong>矩阵累加 AGPR 池</strong>（各 256 个，单 Wave 合计上限 512 个；当不使用满 512 个时可灵活混用），驱动上报的 <code>NUM_REGS</code> 仅代表常规池，因此 <code>is_cdna()</code> 时需乘以 2 得到总可用向量寄存器池 <code>NUM_GPRS = NUM_REGS * 2</code>。再结合 CU（Compute Unit）最大并行 Wave 数 <code>max_num_waves = MAX_NUM_THREADS // WARP_SIZE</code>（CDNA 上 <code>WARP_SIZE = 64</code>）：
+\[\text{occupancy}_{\text{reg, HIP}} = \left\lfloor \frac{\min\!\left(\lfloor \text{NUM\_GPRS} / \text{WARP\_SIZE} / n_{\text{regs}} \rfloor,\; \text{max\_num\_waves}\right)}{\text{num\_warps}} \right\rfloor\]</li>
+</ul>
+</li>
+<li>
+<p><strong>受共享内存约束的最终占用率与网格大小</strong>：
+\[\text{occupancy} = \min\!\left(\text{occupancy}_{\text{reg}},\; \left\lfloor \frac{\text{SIZE\_SMEM}}{\text{size\_smem}} \right\rfloor\right), \qquad \text{num\_programs} = \min(\text{NUM\_SM} \times \text{occupancy},\; n_{\text{rows}})\]</p>
+</li>
+</ol>
+<div class="callout"><p><strong>生产代码防雷提示：两个隐藏边界条件</strong></p>
+<p>教程示例为了简洁省略了两处防御性检查，若将其直接移植到生产推理框架中务必补齐：</p>
+<ol>
+<li><strong>除零风险（<code>size_smem == 0</code>）</strong>：当 <code>BLOCK_SIZE</code> 很小且 <code>num_stages</code> 未分配共享内存时，编译器可能将整行完全放入寄存器而令 <code>size_smem == 0</code>，直接执行 <code>SIZE_SMEM // size_smem</code> 会抛出 <code>ZeroDivisionError</code>！工程中必须写作 <code>if size_smem &gt; 0: occupancy = min(occupancy, SIZE_SMEM // size_smem)</code>。</li>
+<li><strong>零占用风险（<code>occupancy == 0</code>）</strong>：若 <code>BLOCK_SIZE</code> 极大导致单个 CTA 的寄存器或 SMEM 需求超过硬件上限，可能算出 <code>occupancy == 0</code>，进而 <code>grid = (0, 1, 1)</code> 启动失败。同时还应受限于 <code>max_threads_per_sm // (WARP_SIZE * num_warps)</code>（例如 Ampere/Hopper 每 SM 最多 2048 线程，8 Warp = 256 线程时最多 8 个 CTA，不能仅靠寄存器和 SMEM 估算而忽略线程槽位上限）。</li>
+</ol>
+</div>
+<h2 id="5-官方性能曲线深度解读">5. 官方性能曲线深度解读</h2>
+<p>再次审视官方基准测试图（固定行数 $M = 4096$，数据类型 <code>FP32</code>，列宽 $N$ 以 128 为步长从 256 扫描至 12672）：</p>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_02-fused-softmax_001.png" alt="Triton Fused Softmax（蓝线）、PyTorch 原生 torch.softmax（绿线）与朴素 naive_softmax（红线）在 M = 4096、FP32 下的有效带宽对比曲线" loading="lazy" /><figcaption>Triton Fused Softmax（蓝线）、PyTorch 原生 torch.softmax（绿线）与朴素 naive_softmax（红线）在 M = 4096、FP32 下的有效带宽对比曲线</figcaption></figure>
+<p>用硬件微架构的视角对三条曲线做一次“性能法医分析”，可以清晰定位图中的<strong>四个关键现象</strong>：</p>
+<ol>
+<li><strong>红线（<code>Naive Softmax</code>）在 ~360–380 GB/s 处水平封顶</strong>：
+该测试卡的实测峰值有效带宽约为 1450–1500 GB/s（典型 NVIDIA A100 PCIe/SXM 带宽量级）。$1470 \div 370 \approx 3.97\times$，几乎分毫不差地印证了第 2 节推导出的 $(8MN + 4M) / 2MN \approx 4.0\times$ 理论带宽极限！</li>
+<li><strong>蓝线（<code>Triton</code>）在 $N = 2048、4096、8192$ 右侧出现轻微锯齿状台阶回落</strong>：
+注意 $N = 2048 \to 2176$、$N = 4096 \to 4224$、$N = 8192 \to 8320$ 处蓝线的微小下沉！这是因为 <code>BLOCK_SIZE = triton.next_power_of_2(N)</code> 刚好越过 2 的幂临界点，瞬间翻倍（如从 4096 跳变到 8192，或从 8192 跳变到 16384）：
+<ul>
+<li>将近一半的片上寄存器/SMEM 被 <code>-inf</code> 填充槽位白白占据；</li>
+<li>线程内归约步数与寄存器消耗增加，可能触发 <code>occupancy</code> 下降一档；</li>
+<li>随着 $N$ 继续增大逼近下一个 2 的幂，有效数据占比从 $\sim 50\%$ 回升至 $100\%$，蓝线带宽也随之平滑爬升。</li>
+</ul>
+</li>
+<li><strong>绿线（<code>Torch</code>）出现多处剧烈断崖（$N > 2048$、$N \in [7300, 9200]$、$N > 12200$）</strong>：
+PyTorch 底层 ATen <code>SoftMax.cu</code> 维护了多套手工特化的 CUDA 内核（如单 Warp Shuffle 版、单 Block 共享内存版、向量化 <code>float4</code> 版、以及多遍回退版）。当列宽 $N$ 跨越内部硬编码的启发式切换阈值（或非对齐尺寸导致无法启用向量化加载/最优 Block 维度）时，分发器落入次优内核，引发高达 20%–25% 的性能骤降。相比之下，Triton 仅用约 20 行 Python 代码就获得了全区间平滑稳定的近峰值性能。</li>
+<li><strong>极小列宽区（$N < 1024$）蓝线略低于绿线</strong>：
+当 $N = 256$ 时，本教程硬编码了 <code>num_warps = 8</code>（256 线程），每个线程仅分摊 1 个元素，跨 8 个 Warp 通过 SMEM 做 <code>tl.max</code> / <code>tl.sum</code> 归约的同步开销占比偏高；而 PyTorch 在小列宽下会切换到单 Warp（32 线程）纯寄存器 Warp Shuffle（<code>__shfl_xor_sync</code>）归约，零 SMEM 同步开销。在 Tutorial 03 中，我们将学习使用 <code>@triton.autotune</code> 按 $N$ 自动搜索最优 <code>num_warps</code> 来消除小尺寸劣势。</li>
+</ol>
+<h2 id="6-架构边界超长列宽-n-下单块方案的失效与-online-softmax">6. 架构边界：超长列宽 $N$ 下单块方案的失效与 Online Softmax</h2>
+<p>教程开篇就严格限定了本内核的适用前提：<strong>“rows can fit in the GPU's SRAM”</strong>。当遇到现代 LLM 的两大超长列宽场景时：</p>
+<ul>
+<li><strong>大词表分类头</strong>：如 Llama-3 词表大小 $V = 128{,}256$，Qwen 词表 $V = 151{,}936$；</li>
+<li><strong>超长上下文注意力</strong>：序列长度 $S = 65{,}536$ 甚至 $131{,}072$。</li>
+</ul>
+<p>此时单行 <code>BLOCK_SIZE = triton.next_power_of_2(n_cols)</code> 会发生灾难性失效：</p>
+<ul>
+<li>以 $N = 128{,}256$ 为例，<code>BLOCK_SIZE = 131072</code>。即使仅保留一份 FP32 <code>row</code> 张量，单行就需要 $131{,}072 \times 4\text{ B} = 512\text{ KB}$ 片上存储——这已经<strong>超过单 SM 全部寄存器堆（256 KB）和全部共享内存（A100 164 KB / H100 228 KB）之和</strong>！</li>
+<li>编译器被迫将大量张量切片溢出（Register Spill）到 Local Memory（底层仍走 L1/L2/HBM），或者直接因为 <code>size_smem &gt; SIZE_SMEM</code> 导致 <code>occupancy == 0</code> 崩溃。</li>
+</ul>
+<h3 id="如何突破单行-sram-上限从多遍分块到-online-softmax">如何突破单行 SRAM 上限？从多遍分块到 Online Softmax</h3>
+<p>当 $N$ 超出单块容量时，必须沿列方向以固定块大小 $B$（例如 <code>BLOCK_N = 1024</code> 或 <code>4096</code>，确保恒定驻留片上）切分为 $T = \lceil N / B \rceil$ 个 Tile 循环扫描：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">策略</th>
+<th style="text-align:center">遍历 HBM 次数</th>
+<th style="text-align:center">总 HBM 访存量</th>
+<th style="text-align:left">核心机制</th>
+<th style="text-align:left">适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>单块全行驻留（本教程）</strong></td>
+<td style="text-align:center">1 读 + 1 写</td>
+<td style="text-align:center"><strong>$2MN$</strong></td>
+<td style="text-align:left">整行拉入片上寄存器/SRAM</td>
+<td style="text-align:left">$N \lesssim 16\text{K}$ 且不溢出的常规矩阵</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>朴素三遍分块（3-Pass）</strong></td>
+<td style="text-align:center">3 读 + 1 写</td>
+<td style="text-align:center">$4MN$</td>
+<td style="text-align:left">Pass 1 求 $m$；Pass 2 求 $d$；Pass 3 写回</td>
+<td style="text-align:left">概念简单但浪费 1 遍读取</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Online Softmax（2-Pass）</strong></td>
+<td style="text-align:center"><strong>2 读 + 1 写</strong></td>
+<td style="text-align:center"><strong>$3MN$</strong></td>
+<td style="text-align:left"><strong>Pass 1 同时维护滚动 $(m, l)$</strong>；Pass 2 写回</td>
+<td style="text-align:left">超长独立 Softmax（如大词表 Cross-Entropy）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FlashAttention（1-Pass 融合）</strong></td>
+<td style="text-align:center"><strong>1 读 + 1 写</strong></td>
+<td style="text-align:center"><strong>不落盘 $S \times S$</strong></td>
+<td style="text-align:left">Online Softmax 直接与 $P V$ 矩阵乘融合重缩放</td>
+<td style="text-align:left">Attention（见 Tutorial 06）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Online Softmax（Milakov &amp; Gimelshein, 2018）</strong>的核心递推公式允许我们在<strong>单次扫描</strong>中同时完成最大值 $m$ 与归一化分母 $l$ 的精确归约：维护全局运行状态 $(m_{\text{old}}, l_{\text{old}})$，初始化为 $(-\infty, 0)$。对每个列分块 $x^{(t)}$：</p>
+<p>\[m_{\text{tile}} = \max_{k \in \text{tile}} x^{(t)}_k, \qquad m_{\text{new}} = \max(m_{\text{old}}, m_{\text{tile}})\]</p>
+<p>\[l_{\text{new}} = l_{\text{old}} \cdot e^{m_{\text{old}} - m_{\text{new}}} + \sum_{k \in \text{tile}} e^{x^{(t)}_k - m_{\text{new}}}\]</p>
+<p>用 Triton 伪代码勾勒其列分块核心循环（无论 $N$ 是 128K 还是 1M，片上占用始终锁定在固定 <code>BLOCK_N</code> 内）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Pass 1: Online 同步计算整行的全局 (m, l)，仅需恒定 O(BLOCK_N) 片上内存</span>
+m = -<span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>)
+l = <span class="hljs-number">0.0</span>
+<span class="hljs-keyword">for</span> col_start <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, n_cols, BLOCK_N):
+    offs = col_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_N)
+    mask = offs &lt; n_cols
+    x_tile = tl.load(row_start_ptr + offs, mask=mask, other=-<span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>))
+    m_tile = tl.<span class="hljs-built_in">max</span>(x_tile, axis=<span class="hljs-number">0</span>)
+    m_new = tl.maximum(m, m_tile)
+    l = l * tl.exp(m - m_new) + tl.<span class="hljs-built_in">sum</span>(tl.exp(x_tile - m_new), axis=<span class="hljs-number">0</span>)
+    m = m_new
+
+<span class="hljs-comment"># Pass 2: 已知精确全局 m 和 l，逐块重新读取、归一化并写回</span>
+<span class="hljs-keyword">for</span> col_start <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, n_cols, BLOCK_N):
+    offs = col_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_N)
+    mask = offs &lt; n_cols
+    x_tile = tl.load(row_start_ptr + offs, mask=mask, other=-<span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>))
+    out_tile = tl.exp(x_tile - m) / l
+    tl.store(output_row_start_ptr + offs, out_tile, mask=mask)
+</code></pre>
+<p>这正是我们将在 <strong>Tutorial 06（Fused FlashAttention）</strong> 中将整个 $Q K^\top \to \text{Softmax} \to \times V$ 彻底融合进单遍 SRAM 流水线的数学基石。</p>
+<h2 id="7-深度推导与工程自测题">7. 深度推导与工程自测题</h2>
+<details class="problem-details"><summary>自测题 1：HBM 流量、Roofline 延迟与算术强度精确计算</summary><div class="details-body"><p><strong>题目</strong>：设有一张 BF16（2 字节/元素）张量 $X \in \mathbb{R}^{8192 \times 4096}$，运行在 NVIDIA H100 SXM（HBM3 峰值带宽 $3350\text{ GB/s}$，FP32 Vector 峰值算力 $67\text{ TFLOP/s}$）上。假设有效带宽可达峰值的 85%（$2847.5\text{ GB/s}$）：</p>
+<ol>
+<li>分别计算 <code>naive_softmax</code> 与 Triton Fused Softmax 的总 HBM 读写字节数与理论加速比；</li>
+<li>估算两者在 H100 上的理论执行延迟（单位：$\mu\text{s}$）；</li>
+<li>核验融合后 Softmax 的算术强度，定量证明它仍远低于 H100 的计算/访存平衡点（Ridge Point）。</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li>
+<p><strong>HBM 流量与加速比</strong>：</p>
+<ul>
+<li>元素总数 $MN = 8192 \times 4096 = 33{,}554{,}432$（$2^{25}$），每元素 $b = 2\text{ B}$。</li>
+<li><strong>朴素实现</strong>：
+\[\text{Bytes}_{\text{naive}} = (8MN + 4M) \times 2 = (8 \times 33{,}554{,}432 + 4 \times 8192) \times 2 = 536{,}936{,}448\text{ B} \approx 536.94\text{ MB}\]</li>
+<li><strong>Triton 融合实现</strong>：
+\[\text{Bytes}_{\text{fused}} = 2MN \times 2 = 134{,}217{,}728\text{ B} \approx 134.22\text{ MB}\]</li>
+<li><strong>理论加速比</strong>：
+\[\frac{8MN + 4M}{2MN} = 4 + \frac{2}{4096} \approx 4.0005\times\]</li>
+</ul>
+</li>
+<li>
+<p><strong>理论延迟估算（按 85% 有效带宽 $2847.5\text{ GB/s}$）</strong>：</p>
+<ul>
+<li><code>naive_softmax</code>：$\frac{536.94 \times 10^6}{2847.5 \times 10^9} \approx 188.6\ \mu\text{s}$</li>
+<li>Triton Fused Softmax：$\frac{134.22 \times 10^6}{2847.5 \times 10^9} \approx 47.1\ \mu\text{s}$</li>
+</ul>
+</li>
+<li>
+<p><strong>算术强度与 Roofline 判定</strong>：</p>
+<ul>
+<li>Softmax 浮点计算量约 $5MN \approx 1.678 \times 10^8$ FLOPs。</li>
+<li>融合后算术强度：$\text{AI}_{\text{fused}} = \frac{5MN}{4MN} = 1.25\ \text{FLOP/Byte}$。</li>
+<li>H100 SXM 的 FP32 标量算术强度拐点：$\text{Ridge}_{\text{FP32}} = \frac{67\text{ TFLOP/s}}{3.35\text{ TB/s}} = 20.0\ \text{FLOP/Byte}$。</li>
+<li>由于 $1.25 \ll 20.0$，即使融合完成后，硬件计算单元利用率也仅约 $\frac{1.25}{20.0} = 6.25\%$，仍绝对受限于显存带宽（Memory-Bound），任何纯计算微调（如减少 1 条算术指令）都无法突破 HBM 带宽天花板。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 2：持久网格 Occupancy 计算与生产代码 Bug 诊断</summary><div class="details-body"><p><strong>题目</strong>：在 NVIDIA A100 SXM（<code>NUM_SM = 108</code>，<code>NUM_REGS = 65536</code>，<code>SIZE_SMEM = 167936</code> B，<code>WARP_SIZE = 32</code>）上运行本教程的 <code>softmax(x)</code>，输入形状为 $M = 4096, N = 3000$（<code>num_warps = 8</code>）。假设 <code>warmup</code> 后测得 <code>n_regs = 64</code>、<code>size_smem = 49152</code> B：</p>
+<ol>
+<li>计算 <code>BLOCK_SIZE</code>、<code>occupancy</code>、<code>num_programs</code> 以及每个持久 Program 处理的行数；</li>
+<li>如果某个极小列宽（如 $N = 64$）下编译器把所有数据放进寄存器，导致 <code>size_smem = 0</code>，本教程第 168 行代码会发生什么？应如何修复？</li>
+<li>如果某内核因寄存器极少且 <code>size_smem</code> 极小，算得 <code>occupancy = 16</code>，但在 A100 上单 SM 最多仅支持 2048 线程（即 <code>num_warps = 8</code> 时物理最多驻留 8 个 CTA），多启动的 CTA 会带来什么后果？</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li>
+<p><strong>逐项计算</strong>：</p>
+<ul>
+<li><code>BLOCK_SIZE = triton.next_power_of_2(3000) = 4096</code>。</li>
+<li>寄存器限制占用率：
+\[\text{occupancy}_{\text{reg}} = \left\lfloor \frac{65536}{64 \times 32 \times 8} \right\rfloor = \left\lfloor \frac{65536}{16384} \right\rfloor = 4\]</li>
+<li>共享内存限制占用率：
+\[\text{occupancy}_{\text{smem}} = \left\lfloor \frac{167936}{49152} \right\rfloor = 3\]</li>
+<li>综合占用率：<code>occupancy = min(4, 3) = 3</code>（此时受共享内存瓶颈限制）。</li>
+<li>持久 Program 总数：<code>num_programs = min(108 * 3, 4096) = 324</code>。</li>
+<li>每个 Program 处理的行数：$\lfloor 4096 / 324 \rfloor = 12$，余数 $4096 - 12 \times 324 = 208$。即前 208 个 Program 各处理 <strong>13 行</strong>，后 116 个 Program 各处理 <strong>12 行</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>size_smem == 0</code> 故障诊断与修复</strong>：</p>
+<ul>
+<li>教程第 168 行 <code>occupancy = min(occupancy, SIZE_SMEM // size_smem)</code> 会直接触发 <code>ZeroDivisionError: integer division or modulo by zero</code>！</li>
+<li>修复方法：<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> size_smem &gt; <span class="hljs-number">0</span>:
+    occupancy = <span class="hljs-built_in">min</span>(occupancy, SIZE_SMEM // size_smem)
+</code></pre>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>忽略 <code>max_threads_per_sm</code> 导致超额启动的后果</strong>：</p>
+<ul>
+<li>当 <code>num_programs = 108 × 16 = 1728</code> 而全芯片实际并发容量仅 <code>108 × 8 = 864</code> 时，硬件调度器只能先调度前 864 个 CTA 驻留 SM，后 864 个 CTA 被阻塞在排队队列中，直到第一波 CTA 执行完所有循环退出后才能上线。这相当于把原本 1 波持久循环强行拆成 2 波（产生额外的 CTA 上下文切换与尾波不均衡），并削弱了每个 CTA 内部 <code>tl.range</code> 软件流水线的摊销收益。生产代码中（CUDA 路径也应像 HIP 路径一样）加入 <code>max_ctas_by_threads = properties[&quot;max_threads_per_sm&quot;] // (WARP_SIZE * num_warps)</code> 截断。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：Online Softmax 数学等价性证明与超长词表溢出核算</summary><div class="details-body"><p><strong>题目</strong>：</p>
+<ol>
+<li>设整行向量 $x$ 被切分为两个连续分块 $x^{(1)}$ 与 $x^{(2)}$，其局部最大值为 $m_1, m_2$，局部未归一化指数和为 $d_1 = \sum_{k \in \text{tile 1}} e^{x_k - m_1}$ 与 $d_2 = \sum_{k \in \text{tile 2}} e^{x_k - m_2}$。严格证明 Online Softmax 递推公式
+\[m_{\text{new}} = \max(m_1, m_2), \qquad l_{\text{new}} = d_1 \cdot e^{m_1 - m_{\text{new}}} + \sum_{k \in \text{tile 2}} e^{x_k - m_{\text{new}}}\]
+与全局 Safe Softmax 分母完全等价，且中间过程不会发生任何指数上溢。</li>
+<li>对 Llama-3 词表维度 $N = 128{,}256$（FP32 输入），计算本教程单块内核所需的 <code>BLOCK_SIZE</code> 与单行数据最小字节数，说明为何必须切换到分块 Online Softmax。</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li>
+<p><strong>严格数学证明</strong>：</p>
+<ul>
+<li>由最大值的结合律，$m_{\text{new}} = \max(m_1, m_2) = \max\!\left(\max_{k \in \text{tile 1}} x_k,\; \max_{k \in \text{tile 2}} x_k\right) = m_{\text{global}}$。</li>
+<li>将 $d_1$ 的定义代入 $l_{\text{new}}$：
+\[\begin{aligned}
+     l_{\text{new}} &= \left(\sum_{k \in \text{tile 1}} e^{x_k - m_1}\right) \cdot e^{m_1 - m_{\text{new}}} + \sum_{k \in \text{tile 2}} e^{x_k - m_{\text{new}}} \\
+     &= \sum_{k \in \text{tile 1}} e^{(x_k - m_1) + (m_1 - m_{\text{new}})} + \sum_{k \in \text{tile 2}} e^{x_k - m_{\text{new}}} \\
+     &= \sum_{k \in \text{tile 1}} e^{x_k - m_{\text{global}}} + \sum_{k \in \text{tile 2}} e^{x_k - m_{\text{global}}} \\
+     &= \sum_{k=1}^{N} e^{x_k - m_{\text{global}}}
+     \end{aligned}\]</li>
+<li><strong>无上溢证明</strong>：因为 $m_{\text{new}} = \max(m_1, m_2) \ge m_1$，所以重缩放指数 $m_1 - m_{\text{new}} \le 0 \implies e^{m_1 - m_{\text{new}}} \in (0, 1]$；同时对 tile 2 中任意元素有 $x_k \le m_2 \le m_{\text{new}} \implies x_k - m_{\text{new}} \le 0 \implies e^{x_k - m_{\text{new}}} \in (0, 1]$。所有指数项均严格落在 $(0, 1]$ 区间内，绝无上溢风险。数学归纳法即可直接推广至任意 $T$ 个分块。</li>
+</ul>
+</li>
+<li>
+<p><strong>Llama-3 超长词表溢出核算</strong>：</p>
+<ul>
+<li><code>BLOCK_SIZE = triton.next_power_of_2(128256) = 131072</code>（$2^{17}$）。</li>
+<li>仅存储单份 FP32 的 <code>row</code> 向量就需要 $131{,}072 \times 4\text{ B} = 524{,}288\text{ B} = 512\text{ KB}$。</li>
+<li>若进一步考虑 <code>num_stages = 4</code> 的多级流水线缓冲，理论 SMEM 需求飙升至 $512\text{ KB} \times 4 = 2\text{ MB}$，而即便 NVIDIA H100/B200 单 SM 的全部共享内存上限也仅为 $228\text{ KB}$，寄存器堆总容量也仅为 $256\text{ KB}$！因此单块驻留方案在物理上完全不可行，必须采用固定分块（如 <code>BLOCK_N = 4096</code>，单块仅 16 KB）的 Online Softmax（或在训练阶段进一步融合为 Fused Linear Cross-Entropy，连 Logits 矩阵本身都避免完整落盘）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../01-vector-add/"><span class="pager-dir">← 上一节 (T01)</span><span class="pager-title">01 向量加法 (Vector Add)</span></a>
+        <a class="pager-card next" href="../03-matrix-multiplication/"><span class="pager-dir">下一节 (T03) →</span><span class="pager-title">03 矩阵乘法与 L2 Swizzle</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-学习地图softmax-在系统栈中的位置与-roofline-瓶颈">1. 学习地图：Softmax 在系统栈中的位置与 Roofline 瓶颈</a></li><li class="toc-h2"><a href="#2-精确-hbm-访存账本8mn-4m-到-2mn-的-4-倍-roofline-极限">2. 精确 HBM 访存账本：8MN + 4M 到 2MN 的 4 倍 Roofline 极限</a></li><li class="toc-h3"><a href="#21-逐算子-hbm-流量拆解表">2.1 逐算子 HBM 流量拆解表</a></li><li class="toc-h3"><a href="#22-片外-hbm-往返-vs-片上-sram-驻留数据通路">2.2 片外 HBM 往返 vs. 片上 SRAM 驻留数据通路</a></li><li class="toc-h2"><a href="#3-数值稳定性与掩码语义safe-softmax-与-inf-填充">3. 数值稳定性与掩码语义：Safe Softmax 与 -inf 填充</a></li><li class="toc-h3"><a href="#31-safe-softmax-的平移不变性证明与溢出边界">3.1 Safe Softmax 的平移不变性证明与溢出边界</a></li><li class="toc-h3"><a href="#32-为什么-tlload-的越界填充值必须是-floatinf">3.2 为什么 tl.load 的越界填充值必须是 -float('inf')？</a></li><li class="toc-h2"><a href="#4-持久内核调度与动态-occupancy-计算">4. 持久内核调度与动态 Occupancy 计算</a></li><li class="toc-h3"><a href="#41-为什么采用持久行循环persistent-row-striding">4.1 为什么采用持久行循环（Persistent Row-Striding）？</a></li><li class="toc-h3"><a href="#42-warmup-预编译与跨架构-occupancy-公式精解">4.2 warmup() 预编译与跨架构 Occupancy 公式精解</a></li><li class="toc-h2"><a href="#5-官方性能曲线深度解读">5. 官方性能曲线深度解读</a></li><li class="toc-h2"><a href="#6-架构边界超长列宽-n-下单块方案的失效与-online-softmax">6. 架构边界：超长列宽 $N$ 下单块方案的失效与 Online Softmax</a></li><li class="toc-h3"><a href="#如何突破单行-sram-上限从多遍分块到-online-softmax">如何突破单行 SRAM 上限？从多遍分块到 Online Softmax</a></li><li class="toc-h2"><a href="#7-深度推导与工程自测题">7. 深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

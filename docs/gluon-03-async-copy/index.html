@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 03：异步全局到共享内存拷贝（cp.async）与多级软件流水线 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="Bypass 寄存器直写 SMEM、commit_group/wait_group 同步与主循环双缓冲重排" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-03-async-copy/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link active" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G03 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 03：异步全局到共享内存拷贝（cp.async）与多级软件流水线</h1>
+        <p class="chapter-subtitle">Bypass 寄存器直写 SMEM、commit_group/wait_group 同步与主循环双缓冲重排</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-03-async-copy/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>现代 GPU 为高延迟访存操作（例如全局内存的读取与写入）提供了专用的异步硬件指令。通过异步执行机制，我们可以将内存搬运事务与计算指令重叠执行，这一核心优化技术称为<strong>流水线化（Pipelining）</strong>。</p>
+<p>由于异步访存指令因 GPU 厂商与微架构而异，本教程聚焦于 <strong>NVIDIA GPU（Ampere 及更新架构）</strong>。在 NVIDIA GPU 上，异步拷贝指令（<code>cp.async</code>）直接在<strong>全局内存（Global Memory）</strong>与<strong>共享内存（Shared Memory）</strong>之间搬运数据；这与 <code>gl.load</code> 和 <code>gl.store</code> 截然不同——后者直接将数据写入或读出<strong>寄存器堆（Register File）</strong>。</p>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/gluon/03-async-copy.py</code>，完整保留 100% 官方可运行 Python/Gluon 代码，并对全部文档字符串、正文讲解与源码注释进行逐段中文精译与结构化整理。</p>
+</blockquote>
+<hr>
+<h2 id="环境导入与-ampere-架构检查">环境导入与 Ampere+ 架构检查</h2>
+<p>我们首先导入 <code>pytest</code>、<code>torch</code>、<code>triton</code> 与 Gluon 语言模块，并从 <code>triton.experimental.gluon.language.nvidia.ampere</code> 导入异步拷贝原语模块 <code>async_copy as cp</code>（对应底层的全局到共享内存异步拷贝指令 <code>async_copy_global_to_shared</code> / PTX <code>cp.async</code>）。随后定义辅助函数 <code>is_ampere_or_newer()</code> 以确保当前运行环境为 CUDA 后端且计算能力主版本号不低于 8（即 SM80+，Ampere / Ada / Hopper / Blackwell 架构）。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> gl
+
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.ampere <span class="hljs-keyword">import</span> async_copy <span class="hljs-keyword">as</span> cp
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_ampere_or_newer</span>():
+    target = triton.runtime.driver.active.get_current_target()
+    <span class="hljs-keyword">return</span> target.backend == <span class="hljs-string">&quot;cuda&quot;</span> <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">8</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> is_ampere_or_newer():
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This tutorial requires Ampere or newer NVIDIA GPU&quot;</span>)
+</code></pre>
+<h3 id="核心模块与原语速查">核心模块与原语速查</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">代码符号</th>
+<th style="text-align:left">底层硬件映射与语义说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>from ...nvidia.ampere import async_copy as cp</code></td>
+<td style="text-align:left">引入 NVIDIA Ampere+ 异步拷贝方言模块，封装全局内存到共享内存的异步拷贝原语（对应 IR 层的 <code>async_copy_global_to_shared</code> 与 PTX 层的 <code>cp.async</code> 指令族）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cp.async_load(smem, ptr, mask=...)</code></td>
+<td style="text-align:left">异步发射全局内存到共享内存描述符 <code>smem</code> 的数据拷贝，数据直接进入 SMEM 而不经过寄存器堆。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cp.commit_group()</code></td>
+<td style="text-align:left">将此前已发射但尚未提交的所有 <code>cp.async</code> 拷贝打包为一个异步提交组（Commit Group），压入硬件跟踪队列。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cp.wait_group(N)</code></td>
+<td style="text-align:left">阻塞当前线程，直到未完成（Pending）的异步提交组数量降至不超过 <code>N</code> 个，从而保证更早提交的数据已在共享内存中可见。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>is_ampere_or_newer()</code></td>
+<td style="text-align:left">校验当前活跃 Triton 目标为 <code>&quot;cuda&quot;</code> 且 GPU Compute Capability 主版本 $\ge 8$（Ampere SM80 及以上）。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="一维异步拷贝入门memcpy1dcpasynckernel">一维异步拷贝入门：<code>memcpy_1d_cpasync_kernel</code></h2>
+<p>我们先用 <code>cp.async</code> 重新实现一维内存拷贝（1D <code>memcpy</code>），以演示异步拷贝的基本用法。</p>
+<p>在 Gluon 中，<strong>共享内存（Shared Memory）</strong>通过<strong>描述符类型（Descriptor Type）</strong>表示。与寄存器中的张量一样，共享内存同样具有显式的<strong>布局（Layout）</strong>。选择共享内存布局的主要目的是在读写共享内存时减少 <strong>Bank 冲突（Bank Conflicts）</strong>，同时也可能需要满足特定硬件指令对共享内存布局的约束。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_1d_cpasync_kernel</span>(<span class="hljs-params">in_ptr, out_ptr, xnumel, XBLOCK: gl.constexpr</span>):
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+
+    layout: gl.constexpr = gl.BlockedLayout([<span class="hljs-number">1</span>], [<span class="hljs-number">32</span>], [<span class="hljs-number">4</span>], [<span class="hljs-number">0</span>])
+    offsets = pid * XBLOCK + gl.arange(<span class="hljs-number">0</span>, XBLOCK, layout=layout)
+    mask = offsets &lt; xnumel
+
+    <span class="hljs-comment"># For 1D tensor, pick a simple layout.</span>
+    smem_layout: gl.constexpr = gl.SwizzledSharedLayout(vec=<span class="hljs-number">1</span>, per_phase=<span class="hljs-number">1</span>, max_phase=<span class="hljs-number">1</span>, order=[<span class="hljs-number">0</span>])
+    smem = gl.allocate_shared_memory(gl.float32, [XBLOCK], layout=smem_layout)
+
+    <span class="hljs-comment"># Issue the async copy.</span>
+    cp.async_load(smem, in_ptr + offsets, mask=mask)
+    <span class="hljs-comment"># `commit_group` puts all previously issued async copies into a group.</span>
+    cp.commit_group()
+
+    <span class="hljs-comment"># Wait until the number of pending groups reaches 0. Then we can retrieve</span>
+    <span class="hljs-comment"># the data from shared memory.</span>
+    cp.wait_group(<span class="hljs-number">0</span>)
+
+    value = smem.load(layout)
+    gl.store(out_ptr + offsets, value, mask=mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_1d_cpasync</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output, XBLOCK=<span class="hljs-number">8192</span>, num_warps=<span class="hljs-number">4</span></span>):
+    grid = (triton.cdiv(<span class="hljs-built_in">input</span>.numel(), XBLOCK), )
+    memcpy_1d_cpasync_kernel[grid](<span class="hljs-built_in">input</span>, output, <span class="hljs-built_in">input</span>.numel(), XBLOCK, num_warps=num_warps)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel, XBLOCK&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">200</span>, <span class="hljs-number">128</span></span>), (<span class="hljs-params"><span class="hljs-number">1000</span>, <span class="hljs-number">256</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_ampere_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Ampere or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_memcpy_1d_cpasync</span>(<span class="hljs-params">xnumel, XBLOCK</span>):
+    <span class="hljs-built_in">input</span> = torch.randn(xnumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+    memcpy_1d_cpasync(<span class="hljs-built_in">input</span>, output, XBLOCK)
+    torch.testing.assert_close(<span class="hljs-built_in">input</span>, output, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<h3 id="逐段注释精译">逐段注释精译</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">代码片段</th>
+<th style="text-align:left">原文注释中文精译与要点说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>layout = gl.BlockedLayout([1], [32], [4], [0])</code></td>
+<td style="text-align:left">一维寄存器布局：每线程每分块 1 个元素、每 Warp 32 个线程、每 CTA 4 个 Warp（共 128 线程），维度顺序为 <code>[0]</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>smem_layout = gl.SwizzledSharedLayout(vec=1, per_phase=1, max_phase=1, order=[0])</code></td>
+<td style="text-align:left">对于一维张量，选用最简单的无 Swizzle 线性共享内存布局（<code>vec=1, per_phase=1, max_phase=1</code>）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>smem = gl.allocate_shared_memory(gl.float32, [XBLOCK], layout=smem_layout)</code></td>
+<td style="text-align:left">分配形状为 <code>[XBLOCK]</code>、元素类型为 <code>float32</code>、采用 <code>smem_layout</code> 的共享内存描述符。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cp.async_load(smem, in_ptr + offsets, mask=mask)</code></td>
+<td style="text-align:left">发射异步拷贝指令，将全局内存数据搬运至 <code>smem</code>，越界位置由 <code>mask</code> 保护。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cp.commit_group()</code></td>
+<td style="text-align:left"><code>commit_group</code> 将此前所有已发射的异步拷贝归入同一个提交组。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cp.wait_group(0)</code></td>
+<td style="text-align:left">等待直到挂起（Pending）的提交组数量降至 <code>0</code>，随后即可安全地从共享内存中取回数据。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>value = smem.load(layout)</code></td>
+<td style="text-align:left">按照指定的寄存器布局 <code>layout</code> 将共享内存中的数据加载到寄存器堆中，再经 <code>gl.store</code> 写回全局内存。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="基准内核同步二维逐元素加法elementwiseaddkernel">基准内核：同步二维逐元素加法（<code>elementwise_add_kernel</code>）</h2>
+<p>从上面的 1D 例子可以看出：只要我们先发射异步拷贝，并在等待其完成之前执行计算，就可以实现异步拷贝与计算的重叠执行。下面我们通过一个<strong>二维逐元素加法（Elementwise Addition）</strong>内核来系统探索软件流水线。</p>
+<p>首先，我们编写一个同步基准内核：让每个 Program（线程块 / CTA）负责处理 <code>XBLOCK</code> 整行数据，在内层循环中沿列方向每次推进一个 <code>YBLOCK</code> 分块。为简化说明，这里假设所有输入输出张量具有相同的全局内存布局。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elementwise_add_kernel</span>(<span class="hljs-params">  <span class="hljs-comment">#</span>
+        a_ptr, b_ptr, c_ptr, xnumel, ynumel,  <span class="hljs-comment">#</span>
+        xstride_a, ystride_a, xstride_b, ystride_b, xstride_c, ystride_c,  <span class="hljs-comment">#</span>
+        XBLOCK: gl.constexpr, YBLOCK: gl.constexpr,  <span class="hljs-comment">#</span>
+</span>):
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+
+    <span class="hljs-comment"># Compute the offset to the row this program will process.</span>
+    layout: gl.constexpr = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    xoffs = pid * XBLOCK + gl.arange(<span class="hljs-number">0</span>, XBLOCK, gl.SliceLayout(<span class="hljs-number">1</span>, layout))
+
+    a_ptrs = a_ptr + xstride_a * xoffs[:, <span class="hljs-literal">None</span>]
+    b_ptrs = b_ptr + xstride_b * xoffs[:, <span class="hljs-literal">None</span>]
+    c_ptrs = c_ptr + xstride_c * xoffs[:, <span class="hljs-literal">None</span>]
+
+    <span class="hljs-keyword">for</span> yoff <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, ynumel, YBLOCK):
+        <span class="hljs-comment"># Offset to the column block.</span>
+        yoffs = yoff + gl.arange(<span class="hljs-number">0</span>, YBLOCK, gl.SliceLayout(<span class="hljs-number">0</span>, layout))
+        mask = (xoffs &lt; xnumel)[:, <span class="hljs-literal">None</span>] &amp; (yoffs &lt; ynumel)[<span class="hljs-literal">None</span>, :]
+
+        a_val = gl.load(a_ptrs + ystride_a * yoffs[<span class="hljs-literal">None</span>, :], mask=mask)
+        b_val = gl.load(b_ptrs + ystride_b * yoffs[<span class="hljs-literal">None</span>, :], mask=mask)
+
+        c_val = a_val + b_val
+
+        gl.store(c_ptrs + ystride_c * yoffs[<span class="hljs-literal">None</span>, :], c_val, mask=mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elementwise_add</span>(<span class="hljs-params">A, B, C, XBLOCK=<span class="hljs-number">32</span>, YBLOCK=<span class="hljs-number">64</span></span>):
+    <span class="hljs-keyword">assert</span> A.shape == B.shape == C.shape
+    xnumel, ynumel = A.shape
+    grid = (triton.cdiv(xnumel, XBLOCK), )
+    <span class="hljs-keyword">return</span> elementwise_add_kernel[grid](
+        A, B, C, xnumel, ynumel,  <span class="hljs-comment">#</span>
+        *A.stride(), *B.stride(), *C.stride(),  <span class="hljs-comment">#</span>
+        XBLOCK, YBLOCK)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel, ynumel&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;XBLOCK, YBLOCK&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">32</span>, <span class="hljs-number">32</span></span>), (<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">128</span></span>)]</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_elementwise_add</span>(<span class="hljs-params">xnumel, ynumel, XBLOCK, YBLOCK</span>):
+    a = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    b = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    c = torch.empty_like(a, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    elementwise_add(a, b, c, XBLOCK, YBLOCK)
+    torch.testing.assert_close(a + b, c, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<h3 id="逐段注释精译-2">逐段注释精译</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">代码片段</th>
+<th style="text-align:left">原文注释中文精译与要点说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>layout = gl.BlockedLayout([1, 1], [1, 32], [1, 4], [1, 0])</code></td>
+<td style="text-align:left">二维寄存器分块布局：Warp 内 32 个线程与 CTA 内 4 个 Warp 全部沿第 1 维（列方向 <code>y</code>）排布，<code>order=[1, 0]</code> 表示列维为最内层连续维度，保证合并访存。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>xoffs = pid * XBLOCK + gl.arange(0, XBLOCK, gl.SliceLayout(1, layout))</code></td>
+<td style="text-align:left">计算当前 Program 将要处理的行偏移量；<code>gl.SliceLayout(1, layout)</code> 沿第 1 维切片，使一维行偏移张量能够合法广播至二维 <code>layout</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>yoffs = yoff + gl.arange(0, YBLOCK, gl.SliceLayout(0, layout))</code></td>
+<td style="text-align:left">计算当前内层循环迭代所对应的列分块偏移量；<code>gl.SliceLayout(0, layout)</code> 沿第 0 维切片，与 <code>xoffs[:, None]</code> 共同构造二维索引与掩码。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="非流水线化异步拷贝版本与共享内存-bank-分析">非流水线化异步拷贝版本与共享内存 Bank 分析</h2>
+<p>接下来，我们将上述内核改写为<strong>不使用流水线的异步拷贝版本（Non-Pipelined <code>cp.async</code>）</strong>。这一步过渡将使我们更清晰地看出后续应如何对内层循环实施流水线重构。同时，我们将共享内存布局 <code>smem_layout</code> 参数化，以便观察共享内存布局对性能的影响。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elementwise_add_cpasync_kernel</span>(<span class="hljs-params">  <span class="hljs-comment">#</span>
+        a_ptr, b_ptr, c_ptr, xnumel, ynumel,  <span class="hljs-comment">#</span>
+        xstride_a, ystride_a, xstride_b, ystride_b, xstride_c, ystride_c,  <span class="hljs-comment">#</span>
+        XBLOCK: gl.constexpr, YBLOCK: gl.constexpr,  <span class="hljs-comment">#</span>
+        smem_layout: gl.constexpr,  <span class="hljs-comment">#</span>
+</span>):
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+    layout: gl.constexpr = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    xoffs = pid * XBLOCK + gl.arange(<span class="hljs-number">0</span>, XBLOCK, gl.SliceLayout(<span class="hljs-number">1</span>, layout))
+    a_ptrs = a_ptr + xstride_a * xoffs[:, <span class="hljs-literal">None</span>]
+    b_ptrs = b_ptr + xstride_b * xoffs[:, <span class="hljs-literal">None</span>]
+    c_ptrs = c_ptr + xstride_c * xoffs[:, <span class="hljs-literal">None</span>]
+
+    <span class="hljs-comment"># New: declare shared memory for the A tile and B tile.</span>
+    dtype: gl.constexpr = a_ptr.dtype.element_ty
+    a_smem = gl.allocate_shared_memory(dtype, [XBLOCK, YBLOCK], layout=smem_layout)
+    b_smem = gl.allocate_shared_memory(dtype, [XBLOCK, YBLOCK], layout=smem_layout)
+
+    <span class="hljs-keyword">for</span> yoff <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, ynumel, YBLOCK):
+        yoffs = yoff + gl.arange(<span class="hljs-number">0</span>, YBLOCK, gl.SliceLayout(<span class="hljs-number">0</span>, layout))
+        mask = (xoffs &lt; xnumel)[:, <span class="hljs-literal">None</span>] &amp; (yoffs &lt; ynumel)[<span class="hljs-literal">None</span>, :]
+
+        <span class="hljs-comment"># Issue loads for both A and B tiles.</span>
+        cp.async_load(a_smem, a_ptrs + ystride_a * yoffs[<span class="hljs-literal">None</span>, :], mask=mask)
+        cp.async_load(b_smem, b_ptrs + ystride_b * yoffs[<span class="hljs-literal">None</span>, :], mask=mask)
+        <span class="hljs-comment"># Commit both loads to the same group.</span>
+        cp.commit_group()
+        <span class="hljs-comment"># Wait until both loads are complete!</span>
+        cp.wait_group(<span class="hljs-number">0</span>)
+
+        a_val = a_smem.load(layout)
+        b_val = b_smem.load(layout)
+
+        c_val = a_val + b_val
+
+        gl.store(c_ptrs + ystride_c * yoffs[<span class="hljs-literal">None</span>, :], c_val, mask=mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elementwise_add_cpasync</span>(<span class="hljs-params">A, B, C, smem_layout, XBLOCK=<span class="hljs-number">32</span>, YBLOCK=<span class="hljs-number">64</span></span>):
+    <span class="hljs-keyword">assert</span> A.shape == B.shape == C.shape
+    xnumel, ynumel = A.shape
+    grid = (triton.cdiv(xnumel, XBLOCK), )
+    <span class="hljs-keyword">return</span> elementwise_add_cpasync_kernel[grid](
+        A, B, C, xnumel, ynumel,  <span class="hljs-comment">#</span>
+        *A.stride(), *B.stride(), *C.stride(),  <span class="hljs-comment">#</span>
+        XBLOCK, YBLOCK, smem_layout)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel, ynumel&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;XBLOCK, YBLOCK&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">32</span>, <span class="hljs-number">32</span></span>), (<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">128</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_ampere_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Ampere or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_elementwise_add_cpasync</span>(<span class="hljs-params">xnumel, ynumel, XBLOCK, YBLOCK</span>):
+    a = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    b = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    c = torch.empty_like(a, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    smem_layout = gl.SwizzledSharedLayout(vec=<span class="hljs-number">1</span>, per_phase=<span class="hljs-number">1</span>, max_phase=<span class="hljs-number">1</span>, order=[<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    elementwise_add_cpasync(a, b, c, smem_layout, XBLOCK, YBLOCK)
+    torch.testing.assert_close(a + b, c, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_throughput</span>(<span class="hljs-params">ms, C</span>):
+    <span class="hljs-comment"># Because this kernel is memory-bound, we will measure bandwidth.</span>
+    tbytes = (<span class="hljs-number">3</span> * C.numel() * C.element_size() &gt;&gt; <span class="hljs-number">30</span>) / <span class="hljs-number">1024</span>
+    <span class="hljs-keyword">return</span> tbytes / (ms * <span class="hljs-number">1e-3</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking elementwise_add&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;============================&quot;</span>)
+    xnumel, ynumel = <span class="hljs-number">32</span> * <span class="hljs-number">1024</span>, <span class="hljs-number">32</span> * <span class="hljs-number">1024</span>
+    A = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    B = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    C = torch.empty_like(A, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+    ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: elementwise_add(A, B, C))
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;elementwise_add: <span class="hljs-subst">{get_throughput(ms, C):<span class="hljs-number">.2</span>f}</span> TB/s&quot;</span>)
+
+    smem_layout = gl.SwizzledSharedLayout(vec=<span class="hljs-number">1</span>, per_phase=<span class="hljs-number">1</span>, max_phase=<span class="hljs-number">1</span>, order=[<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: elementwise_add_cpasync(A, B, C, smem_layout))
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;elementwise_add_cpasync: <span class="hljs-subst">{get_throughput(ms, C):<span class="hljs-number">.2</span>f}</span> TB/s&quot;</span>)
+</code></pre>
+<h3 id="基准测试结果与共享内存-bank-原理译注">基准测试结果与共享内存 Bank 原理译注</h3>
+<p>官方基准测试输出（在 $32768 \times 32768$ <code>float32</code> 矩阵上，共读写 $3 \times 4\text{ GiB} = 12\text{ GiB}$ 有效流量）：</p>
+<pre><code class="hljs language-text">elementwise_add: 1.48 TB/s
+elementwise_add_cpasync: 3.97 TB/s
+</code></pre>
+<p>令人惊讶的是，即便尚未启用流水线，<code>cp.async</code> 版本就已经显著快于同步基准版本（$1.48\text{ TB/s} \to 3.97\text{ TB/s}$）。注意这里我们选用了一个<strong>未 Swizzle（Non-Swizzled）</strong>的共享内存布局 <code>SwizzledSharedLayout(vec=1, per_phase=1, max_phase=1, order=[1, 0])</code>。</p>
+<p>关于共享内存 Bank 的硬件组织方式，原教程给出如下核心说明：</p>
+<ul>
+<li>共享内存按 <strong>32 个独立 Bank</strong> 组织，连续的 32-bit（4 字节）元素依次存放在不同的 Bank 中（循环映射至 0～31 号 Bank）。</li>
+<li>在较新的 GPU 上，Bank 具备双端口（Dual-Ported）能力，允许每个时钟周期为单个 Warp 服务两次 32-bit 访问请求；一旦同一 Bank 在单周期内收到的并发请求超出该上限，就会触发 Bank 冲突，导致共享内存访问被迫<strong>串行化（Serialize）</strong>。</li>
+<li>在本例中，我们的寄存器布局 <code>BlockedLayout([1, 1], [1, 32], [1, 4], [1, 0])</code> 将每个 Warp 内的 32 个线程直接映射到列方向上连续的 32 个 32-bit 元素，因此<strong>即使不做 Swizzle，共享内存加载也不会产生 Bank 冲突</strong>。</li>
+<li>但在其他场景下——例如处理 <strong>16-bit（FP16/BF16）</strong> 或 <strong>8-bit（FP8/INT8）</strong> 元素（或需要转置访问）时，<strong>Swizzling</strong> 与<strong>向量化长度（Vector Length, <code>vec</code>）</strong>对于消除 Bank 冲突将变得至关重要。</li>
+</ul>
+<hr>
+<h2 id="多级软件流水线与多缓冲实现elementwiseaddpipelinedkernel">多级软件流水线与多缓冲实现（<code>elementwise_add_pipelined_kernel</code>）</h2>
+<p><strong>软件流水线（Software Pipelining）</strong>是一种用于隐藏彼此异步执行的操作之间延迟的循环优化技术。如果在执行当前分块的加法运算之前，预先发射（Prefetch）下一分块操作数的异步加载，我们就能让下一批数据的访存事务与当前的加法计算及结果写回重叠执行。这需要对共享内存进行<strong>多缓冲（Multi-Buffering）</strong>分配，使共享内存能够同时服务于后台写入的异步拷贝与前台读取的加法计算。</p>
+<p>依据不同操作之间的相对延迟，我们可以确定合适的<strong>流水线深度（Pipeline Depth）</strong>——即同时处于在途（In-Flight）状态的预取加载数量。例如，如果一次全局内存加载耗时是加法计算的 3 倍，我们就应当采用深度为 3 的流水线，使每次加载在计算真正需要该操作数之前拥有足够的时间完成。</p>
+<p>下面给出完整的辅助设备函数 <code>issue_loads</code>、<code>perform_add</code>、多级流水线内核 <code>elementwise_add_pipelined_kernel</code>、封装启动函数、单元测试及性能基准代码：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_loads</span>(<span class="hljs-params">copy_idx, a_smem, b_smem, a_ptrs, ystride_a, b_ptrs, xmask, ynumel, y_idx, ystride_b,
+                YBLOCK: gl.constexpr, num_buffers: gl.constexpr</span>):
+    <span class="hljs-comment"># Masking the loads by yoffs &lt; ynumel will handle the case where there</span>
+    <span class="hljs-comment"># are fewer blocks to copy than `num_buffers-1`.</span>
+    yoffs = copy_idx * YBLOCK + y_idx
+    mask = xmask &amp; (yoffs &lt; ynumel)[<span class="hljs-literal">None</span>, :]
+    cp.async_load(a_smem.index(copy_idx % num_buffers),  <span class="hljs-comment">#</span>
+                  a_ptrs + ystride_a * yoffs[<span class="hljs-literal">None</span>, :], mask)
+    cp.async_load(b_smem.index(copy_idx % num_buffers),  <span class="hljs-comment">#</span>
+                  b_ptrs + ystride_b * yoffs[<span class="hljs-literal">None</span>, :], mask)
+    cp.commit_group()
+    <span class="hljs-keyword">return</span> copy_idx + <span class="hljs-number">1</span>
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">perform_add</span>(<span class="hljs-params">read_idx, a_smem, b_smem, c_ptrs, ynumel, ystride_c, y_idx, xmask, YBLOCK: gl.constexpr,
+                num_buffers: gl.constexpr, layout: gl.constexpr</span>):
+    a_val = a_smem.index(read_idx % num_buffers).load(layout)
+    b_val = b_smem.index(read_idx % num_buffers).load(layout)
+    c_val = a_val + b_val
+    yoffs = read_idx * YBLOCK + y_idx
+    mask = xmask &amp; (yoffs &lt; ynumel)[<span class="hljs-literal">None</span>, :]
+    gl.store(c_ptrs + ystride_c * yoffs[<span class="hljs-literal">None</span>, :], c_val, mask=mask)
+    <span class="hljs-keyword">return</span> read_idx + <span class="hljs-number">1</span>
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elementwise_add_pipelined_kernel</span>(<span class="hljs-params">  <span class="hljs-comment">#</span>
+        a_ptr, b_ptr, c_ptr, xnumel, ynumel,  <span class="hljs-comment">#</span>
+        xstride_a, ystride_a, xstride_b, ystride_b, xstride_c, ystride_c,  <span class="hljs-comment">#</span>
+        XBLOCK: gl.constexpr, YBLOCK: gl.constexpr,  <span class="hljs-comment">#</span>
+        smem_layout: gl.constexpr, num_buffers: gl.constexpr,  <span class="hljs-comment">#</span>
+</span>):
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+    layout: gl.constexpr = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    xoffs = pid * XBLOCK + gl.arange(<span class="hljs-number">0</span>, XBLOCK, gl.SliceLayout(<span class="hljs-number">1</span>, layout))
+    a_ptrs = a_ptr + xstride_a * xoffs[:, <span class="hljs-literal">None</span>]
+    b_ptrs = b_ptr + xstride_b * xoffs[:, <span class="hljs-literal">None</span>]
+    c_ptrs = c_ptr + xstride_c * xoffs[:, <span class="hljs-literal">None</span>]
+
+    y_idx = gl.arange(<span class="hljs-number">0</span>, YBLOCK, gl.SliceLayout(<span class="hljs-number">0</span>, layout))
+    xmask = (xoffs &lt; xnumel)[:, <span class="hljs-literal">None</span>]
+
+    <span class="hljs-comment"># New: declare multi-buffered shared memory by adding a pipelining dimension</span>
+    <span class="hljs-comment"># to the descriptors.</span>
+    dtype: gl.constexpr = a_ptr.dtype.element_ty
+    a_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], layout=smem_layout)
+    b_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], layout=smem_layout)
+    copy_idx = <span class="hljs-number">0</span>
+    read_idx = <span class="hljs-number">0</span>
+
+    <span class="hljs-comment"># Peel the `num_buffers-1` iterations from the inner loop to prefetch the</span>
+    <span class="hljs-comment"># first set of copies, filling our pipeline.</span>
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> gl.static_range(num_buffers - <span class="hljs-number">1</span>):
+        copy_idx = issue_loads(copy_idx, a_smem, b_smem, a_ptrs, ystride_a, b_ptrs, xmask, ynumel, y_idx, ystride_b,
+                               YBLOCK, num_buffers)
+
+    <span class="hljs-comment"># Inner loop iterations with overlapped copies and compute. This is the</span>
+    <span class="hljs-comment"># steady state of the pipeline.</span>
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(gl.cdiv(ynumel, YBLOCK) - (num_buffers - <span class="hljs-number">1</span>)):
+        <span class="hljs-comment"># Issue the overlapped copy.</span>
+        copy_idx = issue_loads(copy_idx, a_smem, b_smem, a_ptrs, ystride_a, b_ptrs, xmask, ynumel, y_idx, ystride_b,
+                               YBLOCK, num_buffers)
+
+        <span class="hljs-comment"># Wait for `num_buffers-1` copies to complete, which is the last issued</span>
+        <span class="hljs-comment"># copy. We can process that buffer.</span>
+        cp.wait_group(num_buffers - <span class="hljs-number">1</span>)
+        read_idx = perform_add(read_idx, a_smem, b_smem, c_ptrs, ynumel, ystride_c, y_idx, xmask, YBLOCK, num_buffers,
+                               layout)
+
+    <span class="hljs-comment"># Peeled iterations to drain the pipeline.</span>
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers - <span class="hljs-number">1</span>):
+        cp.wait_group(num_buffers - <span class="hljs-number">2</span> - i)
+        read_idx = perform_add(read_idx, a_smem, b_smem, c_ptrs, ynumel, ystride_c, y_idx, xmask, YBLOCK, num_buffers,
+                               layout)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elementwise_add_pipelined</span>(<span class="hljs-params">A, B, C, XBLOCK=<span class="hljs-number">32</span>, YBLOCK=<span class="hljs-number">64</span>, num_buffers=<span class="hljs-number">2</span></span>):
+    <span class="hljs-keyword">assert</span> A.shape == B.shape == C.shape
+    xnumel, ynumel = A.shape
+    grid = (triton.cdiv(xnumel, XBLOCK), )
+    smem_layout = gl.SwizzledSharedLayout(vec=<span class="hljs-number">1</span>, per_phase=<span class="hljs-number">1</span>, max_phase=<span class="hljs-number">1</span>, order=[<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    <span class="hljs-keyword">return</span> elementwise_add_pipelined_kernel[grid](
+        A, B, C, xnumel, ynumel,  <span class="hljs-comment">#</span>
+        *A.stride(), *B.stride(), *C.stride(),  <span class="hljs-comment">#</span>
+        XBLOCK, YBLOCK, smem_layout, num_buffers)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel, ynumel&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>), (<span class="hljs-params"><span class="hljs-number">4000</span>, <span class="hljs-number">120</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;XBLOCK, YBLOCK&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">32</span>, <span class="hljs-number">64</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_buffers&quot;</span>, [<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_ampere_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Ampere or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_elementwise_add_pipelined</span>(<span class="hljs-params">xnumel, ynumel, XBLOCK, YBLOCK, num_buffers</span>):
+    a = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    b = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    c = torch.empty_like(a, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    elementwise_add_pipelined(a, b, c, XBLOCK, YBLOCK, num_buffers)
+    torch.testing.assert_close(a + b, c, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: elementwise_add_pipelined(A, B, C, num_buffers=<span class="hljs-number">2</span>))
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;elementwise_add_pipelined (double buffer): <span class="hljs-subst">{get_throughput(ms, C):<span class="hljs-number">.2</span>f}</span> TB/s&quot;</span>)
+    ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: elementwise_add_pipelined(A, B, C, num_buffers=<span class="hljs-number">3</span>))
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;elementwise_add_pipelined (triple buffer): <span class="hljs-subst">{get_throughput(ms, C):<span class="hljs-number">.2</span>f}</span> TB/s&quot;</span>)
+</code></pre>
+<h3 id="流水线三阶段与源码注释精译">流水线三阶段与源码注释精译</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">流水线阶段 / 代码片段</th>
+<th style="text-align:left">原文注释中文精译与精确语义说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>issue_loads</code>: <code>mask = xmask &amp; (yoffs &lt; ynumel)[None, :]</code></td>
+<td style="text-align:left">使用 <code>yoffs &lt; ynumel</code> 对加载施加掩码，可以自然处理总分块数少于 <code>num_buffers - 1</code> 的边界情形（越界预取会被安全屏蔽）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>a_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], ...)</code></td>
+<td style="text-align:left"><strong>新增特性</strong>：在共享内存描述符的形状前增加一个流水线缓冲维度 <code>num_buffers</code>，声明环形多缓冲共享内存；后续通过 <code>.index(idx % num_buffers)</code> 索引单个槽位。</td>
+</tr>
+<tr>
+<td style="text-align:left">Prologue：<code>for _ in gl.static_range(num_buffers - 1):</code></td>
+<td style="text-align:left">从内层循环剥离（Peel）前 <code>num_buffers - 1</code> 次迭代，预先发射第一批异步拷贝，将流水线填满。</td>
+</tr>
+<tr>
+<td style="text-align:left">Steady State：<code>for _ in range(gl.cdiv(ynumel, YBLOCK) - (num_buffers - 1)):</code></td>
+<td style="text-align:left">内层主循环进入拷贝与计算重叠执行的<strong>稳态（Steady State）</strong>：每轮先发射新一次重叠拷贝（此时共 <code>num_buffers</code> 组在途）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cp.wait_group(num_buffers - 1)</code></td>
+<td style="text-align:left">原文注释为“等待 <code>num_buffers - 1</code> 组以处理对应缓冲”。<strong>精确 PTX 硬件语义注</strong>：<code>cp.async.wait_group N</code> 阻塞直至最多仅剩 <code>N</code> 个<strong>最新</strong>提交组未完成；由于此前共有 <code>num_buffers</code> 组在途，执行 <code>wait_group(num_buffers - 1)</code> 恰好保证<strong>最早提交的那 1 组</strong>（即 <code>read_idx</code> 所指缓冲）已完成，从而可安全送入 <code>perform_add</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left">Epilogue：<code>for i in gl.static_range(num_buffers - 1):</code></td>
+<td style="text-align:left">剥离尾部的 <code>num_buffers - 1</code> 次迭代以<strong>排空（Drain）</strong>流水线：依次执行 <code>cp.wait_group(num_buffers - 2 - i)</code>（从 <code>num_buffers - 2</code> 递减至 <code>0</code>）并完成剩余缓冲的计算与写回。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="基准性能分析寄存器压力与本节核心要点">基准性能分析、寄存器压力与本节核心要点</h2>
+<p>多级软件流水线版本的基准输出如下：</p>
+<pre><code class="hljs language-text">elementwise_add_pipelined (double buffer): 4.20 TB/s
+elementwise_add_pipelined (triple buffer): 4.20 TB/s
+</code></pre>
+<p>可以看到，使用异步拷贝进行软件流水线化带来了进一步的性能提升（$3.97\text{ TB/s} \to 4.20\text{ TB/s}$）。但值得注意的是，继续增加缓冲区数量（从双缓冲 <code>num_buffers=2</code> 增至三缓冲 <code>num_buffers=3</code>）并未带来额外加速——这进一步印证了该内核本质上是<strong>访存受限（Memory-Bound）</strong>的。</p>
+<h3 id="性能瓶颈剖析寄存器压力register-pressure">性能瓶颈剖析：寄存器压力（Register Pressure）</h3>
+<p>阻碍该内核进一步提升性能的一个主要障碍是<strong>寄存器压力（Register Pressure）</strong>。对于每个元素，线程不仅需要保存 32-bit 的计算结果，还需要计算 64-bit 的全局内存地址以及对应的边界掩码。面对两个输入张量（A 与 B）以及输出张量（C），这会消耗大量寄存器，而单个线程的硬件寄存器上限仅为 <strong>256 个</strong>。这也是我们在本内核中不得不采用较小分块尺寸 <code>[32, 64]</code> 的根本原因。</p>
+<p>在下一篇教程（Gluon 04：TMA 与张量描述符）中，我们将引入<strong>张量描述符（Tensor Descriptors）</strong>与 <strong>TMA（Tensor Memory Accelerator）</strong>，观察硬件地址生成引擎如何以牺牲部分任意寻址灵活性为代价，大幅降低线程级的寄存器压力。</p>
+<h3 id="本节核心要点main-takeaways">本节核心要点（Main Takeaways）</h3>
+<ul>
+<li><strong>异步指令实现访存与计算重叠</strong>：异步硬件指令允许将高延迟的内存操作与算术计算并发重叠执行。</li>
+<li><strong>提交组跟踪机制</strong>：异步拷贝（<code>cp.async</code>）支持全局内存到共享内存的异步读取，并通过<strong>提交组（Commit Groups）</strong>进行完成状态跟踪与同步等待。</li>
+<li><strong>软件流水线循环优化</strong>：软件流水线（Software Pipelining）是一种通过多缓冲（Multi-Buffering）与循环剥离（Prologue / Steady State / Epilogue）来重叠异步操作的经典循环优化技术。</li>
+<li><strong>共享内存布局与 Bank 冲突</strong>：与寄存器张量布局一样，共享内存布局直接决定运行性能；选择能够最小化 Bank 冲突的共享内存布局至关重要，而最优共享内存布局同时也是寄存器布局的函数。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-02-layouts/"><span class="pager-dir">← 上一节 (G02)</span><span class="pager-title">G02 显式张量布局与线性代数</span></a>
+        <a class="pager-card next" href="../gluon-04-tma/"><span class="pager-dir">下一节 (G04) →</span><span class="pager-title">G04 TMA 异步拷贝与 mbarrier</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#环境导入与-ampere-架构检查">环境导入与 Ampere+ 架构检查</a></li><li class="toc-h3"><a href="#核心模块与原语速查">核心模块与原语速查</a></li><li class="toc-h2"><a href="#一维异步拷贝入门memcpy1dcpasynckernel">一维异步拷贝入门：memcpy_1d_cpasync_kernel</a></li><li class="toc-h3"><a href="#逐段注释精译">逐段注释精译</a></li><li class="toc-h2"><a href="#基准内核同步二维逐元素加法elementwiseaddkernel">基准内核：同步二维逐元素加法（elementwise_add_kernel）</a></li><li class="toc-h3"><a href="#逐段注释精译-2">逐段注释精译</a></li><li class="toc-h2"><a href="#非流水线化异步拷贝版本与共享内存-bank-分析">非流水线化异步拷贝版本与共享内存 Bank 分析</a></li><li class="toc-h3"><a href="#基准测试结果与共享内存-bank-原理译注">基准测试结果与共享内存 Bank 原理译注</a></li><li class="toc-h2"><a href="#多级软件流水线与多缓冲实现elementwiseaddpipelinedkernel">多级软件流水线与多缓冲实现（elementwise_add_pipelined_kernel）</a></li><li class="toc-h3"><a href="#流水线三阶段与源码注释精译">流水线三阶段与源码注释精译</a></li><li class="toc-h2"><a href="#基准性能分析寄存器压力与本节核心要点">基准性能分析、寄存器压力与本节核心要点</a></li><li class="toc-h3"><a href="#性能瓶颈剖析寄存器压力register-pressure">性能瓶颈剖析：寄存器压力（Register Pressure）</a></li><li class="toc-h3"><a href="#本节核心要点main-takeaways">本节核心要点（Main Takeaways）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

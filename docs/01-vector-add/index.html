@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 01：向量加法（Vector Addition）与 Triton 编程入门 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="Program ID、块级指针算术、边界掩码（Mask）、异步启动与 triton.testing 性能基准" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/01-vector-add/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link active" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T01 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 01：向量加法（Vector Addition）与 Triton 编程入门</h1>
+        <p class="chapter-subtitle">Program ID、块级指针算术、边界掩码（Mask）、异步启动与 triton.testing 性能基准</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/01-vector-add/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在本教程中，你将使用 Triton 编写一个简单的向量加法（Vector Addition）内核。通过这一入门实践，你将系统掌握以下核心内容：</p>
+<ul>
+<li>Triton 的基础编程模型（基于分块的 SPMD 执行范式）；</li>
+<li>用于定义 Triton GPU 内核的 <code>triton.jit</code> 装饰器；</li>
+<li>将自定义算子与原生参考实现（PyTorch）进行数值正确性验证及性能基准测试（Benchmark）的最佳实践。</li>
+</ul>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/01-vector-add.py</code>，完整保留全部可运行代码，并对所有文档字符串、正文说明与源码注释进行逐段中文精译与结构化整理。</p>
+</blockquote>
+<hr>
+<h2 id="计算内核compute-kernel">计算内核（Compute Kernel）</h2>
+<p>我们首先导入 PyTorch 与 Triton 模块，并通过 Triton 运行时驱动接口获取当前激活的 PyTorch 设备句柄，随后使用 <code>@triton.jit</code> 装饰器定义向量加法内核 <code>add_kernel</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+DEVICE = triton.runtime.driver.active.get_active_torch_device()
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_kernel</span>(<span class="hljs-params">x_ptr,  <span class="hljs-comment"># *Pointer* to first input vector.</span>
+               y_ptr,  <span class="hljs-comment"># *Pointer* to second input vector.</span>
+               output_ptr,  <span class="hljs-comment"># *Pointer* to output vector.</span>
+               n_elements,  <span class="hljs-comment"># Size of the vector.</span>
+               BLOCK_SIZE: tl.constexpr,  <span class="hljs-comment"># Number of elements each program should process.</span>
+               <span class="hljs-comment"># <span class="hljs-doctag">NOTE:</span> `constexpr` so it can be used as a shape value.</span>
+               </span>):
+    <span class="hljs-comment"># There are multiple &#x27;programs&#x27; processing different data. We identify which program</span>
+    <span class="hljs-comment"># we are here:</span>
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)  <span class="hljs-comment"># We use a 1D launch grid so axis is 0.</span>
+    <span class="hljs-comment"># This program will process inputs that are offset from the initial data.</span>
+    <span class="hljs-comment"># For instance, if you had a vector of length 256 and block_size of 64, the programs</span>
+    <span class="hljs-comment"># would each access the elements [0:64, 64:128, 128:192, 192:256].</span>
+    <span class="hljs-comment"># Note that offsets is a list of pointers:</span>
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    <span class="hljs-comment"># Create a mask to guard memory operations against out-of-bounds accesses.</span>
+    mask = offsets &lt; n_elements
+    <span class="hljs-comment"># Load x and y from DRAM, masking out any extra elements in case the input is not a</span>
+    <span class="hljs-comment"># multiple of the block size.</span>
+    x = tl.load(x_ptr + offsets, mask=mask)
+    y = tl.load(y_ptr + offsets, mask=mask)
+    output = x + y
+    <span class="hljs-comment"># Write x + y back to DRAM.</span>
+    tl.store(output_ptr + offsets, output, mask=mask)
+</code></pre>
+<h3 id="内核参数与逐行注释精译">内核参数与逐行注释精译</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">代码符号 / 语句</th>
+<th style="text-align:left">原文注释中文精译与语义说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>DEVICE = triton.runtime.driver.active.get_active_torch_device()</code></td>
+<td style="text-align:left">获取当前激活的 Triton 运行时后端对应的 PyTorch 设备对象（如 <code>cuda:0</code> 等），保证脚本在不同加速器后端下的可移植性。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>x_ptr</code></td>
+<td style="text-align:left">指向第一个输入向量的<strong>指针（Pointer）</strong>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>y_ptr</code></td>
+<td style="text-align:left">指向第二个输入向量的<strong>指针（Pointer）</strong>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>output_ptr</code></td>
+<td style="text-align:left">指向输出向量的<strong>指针（Pointer）</strong>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_elements</code></td>
+<td style="text-align:left">向量包含的元素总个数（向量长度）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>BLOCK_SIZE: tl.constexpr</code></td>
+<td style="text-align:left">每个程序实例（Program）负责处理的元素数量。<strong>注意</strong>：必须标记为 <code>tl.constexpr</code>（编译期常量），以便将其用作张量/分块的形状（Shape）值。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>pid = tl.program_id(axis=0)</code></td>
+<td style="text-align:left">并发执行时存在多个“程序实例（Program）”分别处理不同的数据分片，此处用于识别当前正在执行的是哪一个程序实例。由于采用一维（1D）启动网格，因此 <code>axis=0</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>block_start = pid * BLOCK_SIZE</code><br><code>offsets = block_start + tl.arange(0, BLOCK_SIZE)</code></td>
+<td style="text-align:left">当前程序实例将处理相对于数据起始地址存在偏移的输入片段。例如，若向量长度为 <code>256</code>、<code>BLOCK_SIZE</code> 为 <code>64</code>，则 4 个程序实例分别访问 <code>[0:64]</code>、<code>[64:128]</code>、<code>[128:192]</code>、<code>[192:256]</code> 区间。注意 <code>offsets</code> 表示一组（一维向量形式的）偏移索引，与基指针相加后形成一组指针。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mask = offsets &lt; n_elements</code></td>
+<td style="text-align:left">创建布尔掩码（Mask），用于保护内存读写操作，防止越界访存（Out-of-Bounds Access）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>x = tl.load(x_ptr + offsets, mask=mask)</code><br><code>y = tl.load(y_ptr + offsets, mask=mask)</code></td>
+<td style="text-align:left">从设备显存（DRAM）加载 <code>x</code> 与 <code>y</code>，当输入向量长度不是 <code>BLOCK_SIZE</code> 的整数倍时，通过 <code>mask</code> 屏蔽掉超出边界的多余元素。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>output = x + y</code></td>
+<td style="text-align:left">在片上寄存器中对加载的向量分块执行逐元素加法。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tl.store(output_ptr + offsets, output, mask=mask)</code></td>
+<td style="text-align:left">将计算结果 <code>x + y</code> 按掩码保护写回设备显存（DRAM）。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="宿主机封装函数与网格启动helper-function-amp-launch-grid">宿主机封装函数与网格启动（Helper Function &amp; Launch Grid）</h2>
+<p>接下来，我们声明一个辅助封装函数 <code>add</code>，用于完成两项工作：（1）预先分配输出张量 <code>output</code>（即数学意义上的结果向量 $z$）；（2）根据张量规模计算合适的网格（Grid）与分块（Block）尺寸，并将上述内核加入设备执行队列。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">add</span>(<span class="hljs-params">x: torch.Tensor, y: torch.Tensor</span>):
+    <span class="hljs-comment"># We need to preallocate the output.</span>
+    output = torch.empty_like(x)
+    <span class="hljs-keyword">assert</span> x.device == DEVICE <span class="hljs-keyword">and</span> y.device == DEVICE <span class="hljs-keyword">and</span> output.device == DEVICE
+    n_elements = output.numel()
+    <span class="hljs-comment"># The SPMD launch grid denotes the number of kernel instances that run in parallel.</span>
+    <span class="hljs-comment"># It is analogous to CUDA launch grids. It can be either Tuple[int], or Callable(metaparameters) -&gt; Tuple[int].</span>
+    <span class="hljs-comment"># In this case, we use a 1D grid where the size is the number of blocks:</span>
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(n_elements, meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]), )
+    <span class="hljs-comment"># <span class="hljs-doctag">NOTE:</span></span>
+    <span class="hljs-comment">#  - Each torch.tensor object is implicitly converted into a pointer to its first element.</span>
+    <span class="hljs-comment">#  - `triton.jit`&#x27;ed functions can be indexed with a launch grid to obtain a callable GPU kernel.</span>
+    <span class="hljs-comment">#  - Don&#x27;t forget to pass meta-parameters as keywords arguments.</span>
+    add_kernel[grid](x, y, output, n_elements, BLOCK_SIZE=<span class="hljs-number">1024</span>)
+    <span class="hljs-comment"># We return a handle to z but, since `torch.cuda.synchronize()` hasn&#x27;t been called, the kernel is still</span>
+    <span class="hljs-comment"># running asynchronously at this point.</span>
+    <span class="hljs-keyword">return</span> output
+</code></pre>
+<h3 id="封装函数关键注释精译">封装函数关键注释精译</h3>
+<ol>
+<li><strong>输出预分配与设备一致性校验</strong>：必须先通过 <code>torch.empty_like(x)</code> 预分配输出张量内存，并断言 <code>x</code>、<code>y</code> 与 <code>output</code> 均位于 <code>DEVICE</code> 上。</li>
+<li><strong>SPMD 启动网格（Launch Grid）</strong>：SPMD（Single Program, Multiple Data）启动网格指定了并行运行的内核实例数量，类比于 CUDA 的启动网格（Launch Grid）。它可以是一个整数元组 <code>Tuple[int]</code>，也可以是一个以元参数字典为输入的函数 <code>Callable(metaparameters) -&gt; Tuple[int]</code>。本例采用一维网格，网格大小等于总分块数：
+\[\text{grid}_0 = \texttt{triton.cdiv(n\_elements, meta['BLOCK\_SIZE'])} = \left\lceil \frac{n_{\text{elements}}}{\text{BLOCK\_SIZE}} \right\rceil\]</li>
+<li><strong>三条官方注意事项（NOTE）</strong>：
+<ul>
+<li>每个 <code>torch.Tensor</code> 对象在传入 Triton 内核时，都会被<strong>隐式转换</strong>为指向其首元素的设备指针；</li>
+<li>经 <code>triton.jit</code> 装饰的函数可通过启动网格下标索引（<code>add_kernel[grid]</code>）得到可直接调用的 GPU 内核对象；</li>
+<li>切勿忘记将元参数（Meta-parameters，如 <code>BLOCK_SIZE=1024</code>）以<strong>关键字参数</strong>形式传入。</li>
+</ul>
+</li>
+<li><strong>异步执行语义</strong>：函数直接返回结果张量 <code>output</code>（即 $z$）的句柄；由于尚未调用 <code>torch.cuda.synchronize()</code>，此时 GPU 内核仍在设备流（Stream）上<strong>异步执行</strong>。</li>
+</ol>
+<hr>
+<h2 id="数值正确性验证correctness-test">数值正确性验证（Correctness Test）</h2>
+<p>现在，我们可以调用上述 <code>add</code> 函数计算两个 <code>torch.Tensor</code> 对象的逐元素之和，并与 PyTorch 原生加法 <code>x + y</code> 对比以验证正确性：</p>
+<pre><code class="hljs language-python">torch.manual_seed(<span class="hljs-number">0</span>)
+size = <span class="hljs-number">98432</span>
+x = torch.rand(size, device=DEVICE)
+y = torch.rand(size, device=DEVICE)
+output_torch = x + y
+output_triton = add(x, y)
+<span class="hljs-built_in">print</span>(output_torch)
+<span class="hljs-built_in">print</span>(output_triton)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&#x27;The maximum difference between torch and triton is &#x27;</span>
+      <span class="hljs-string">f&#x27;<span class="hljs-subst">{torch.<span class="hljs-built_in">max</span>(torch.<span class="hljs-built_in">abs</span>(output_torch - output_triton))}</span>&#x27;</span>)
+</code></pre>
+<p>运行上述测试后，PyTorch 与 Triton 的输出完全一致（最大绝对误差 <code>torch.max(torch.abs(output_torch - output_triton))</code> 为 <code>0.0</code>），说明我们的内核逻辑已准备就绪（<em>Seems like we're good to go!</em>）。</p>
+<hr>
+<h2 id="性能基准测试benchmark">性能基准测试（Benchmark）</h2>
+<p>完成正确性验证后，我们可以在不同长度的向量上对自定义算子进行性能基准测试，以评估其相对于 PyTorch 原生实现的表现。为了简化多规模压测与可视化流程，Triton 内置了 <code>triton.testing</code> 工具集，可帮助我们简洁地绘制自定义算子在不同问题规模下的性能曲线。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;size&#x27;</span>],  <span class="hljs-comment"># Argument names to use as an x-axis for the plot.</span>
+        x_vals=[<span class="hljs-number">2</span>**i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">12</span>, <span class="hljs-number">28</span>, <span class="hljs-number">1</span></span>)],  <span class="hljs-comment"># Different possible values for `x_name`.</span>
+        x_log=<span class="hljs-literal">True</span>,  <span class="hljs-comment"># x axis is logarithmic.</span>
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>,  <span class="hljs-comment"># Argument name whose value corresponds to a different line in the plot.</span>
+        line_vals=[<span class="hljs-string">&#x27;triton&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>],  <span class="hljs-comment"># Possible values for `line_arg`.</span>
+        line_names=[<span class="hljs-string">&#x27;Triton&#x27;</span>, <span class="hljs-string">&#x27;Torch&#x27;</span>],  <span class="hljs-comment"># Label name for the lines.</span>
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>)],  <span class="hljs-comment"># Line styles.</span>
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>,  <span class="hljs-comment"># Label name for the y-axis.</span>
+        plot_name=<span class="hljs-string">&#x27;vector-add-performance&#x27;</span>,  <span class="hljs-comment"># Name for the plot. Used also as a file name for saving the plot.</span>
+        args={},  <span class="hljs-comment"># Values for function arguments not in `x_names` and `y_name`.</span>
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">size, provider</span>):
+    x = torch.rand(size, device=DEVICE, dtype=torch.float32)
+    y = torch.rand(size, device=DEVICE, dtype=torch.float32)
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;torch&#x27;</span>:
+        ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: x + y, quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;triton&#x27;</span>:
+        ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: add(x, y), quantiles=quantiles)
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">3</span> * x.numel() * x.element_size() * <span class="hljs-number">1e-9</span> / (ms * <span class="hljs-number">1e-3</span>)
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+</code></pre>
+<h3 id="基准测试配置项与指标计算说明">基准测试配置项与指标计算说明</h3>
+<ul>
+<li><strong><code>x_names=['size']</code> / <code>x_vals=[2**i for i in range(12, 28, 1)]</code> / <code>x_log=True</code></strong>：以向量长度 <code>size</code> 作为横轴，取值从 $2^{12} = 4{,}096$ 到 $2^{27} = 134{,}217{,}728$（共 16 个对数等距采样点），横轴采用对数坐标。</li>
+<li><strong><code>line_arg='provider'</code> / <code>line_vals=['triton', 'torch']</code> / <code>line_names=['Triton', 'Torch']</code></strong>：以实现提供方 <code>provider</code> 区分不同曲线，分别对应蓝色实线（Triton）与绿色实线（Torch）。</li>
+<li><strong><code>ylabel='GB/s'</code> / <code>plot_name='vector-add-performance'</code></strong>：纵轴指标为有效显存带宽（GB/s），图像名称同时用作结果保存的文件名。</li>
+<li><strong><code>args={}</code></strong>：用于指定既不在 <code>x_names</code> 也不在 <code>line_arg</code> 中的固定函数参数（本例为空）。</li>
+<li><strong><code>triton.testing.do_bench(..., quantiles=[0.5, 0.2, 0.8])</code></strong>：自动完成设备预热（Warmup）、重复计时与分位数统计，返回中位数耗时 <code>ms</code>、20% 分位耗时 <code>min_ms</code> 以及 80% 分位耗时 <code>max_ms</code>（单位：毫秒）。</li>
+<li><strong>有效显存带宽换算</strong>：向量加法每计算一个元素需要读取 <code>x</code>、读取 <code>y</code> 并写回 <code>output</code>（共 3 次张量访问），因此总数据搬运字节数为 $3 \times N \times \text{element\_size}$，对应十进制带宽公式为：
+\[\text{GB/s} = \frac{3 \times \texttt{x.numel()} \times \texttt{x.element\_size()} \times 10^{-9}}{\texttt{ms} \times 10^{-3}}\]
+由于带宽与耗时成反比，返回值顺序为 <code>(gbps(ms), gbps(max_ms), gbps(min_ms))</code>，分别对应中位数带宽、带宽下界（对应 80% 分位高耗时 <code>max_ms</code>）与带宽上界（对应 20% 分位低耗时 <code>min_ms</code>）。</li>
+</ul>
+<hr>
+<h2 id="运行测试与官方性能结果">运行测试与官方性能结果</h2>
+<p>现在即可运行上述被 <code>@triton.testing.perf_report</code> 装饰的 <code>benchmark</code> 函数。传入 <code>print_data=True</code> 可在终端打印各规模下的性能数据表，传入 <code>show_plots=True</code> 可直接绘制性能曲线；如需将图像与原始 CSV 数据保存到磁盘，还可额外指定 <code>save_path='/path/to/results/'</code>：</p>
+<pre><code class="hljs language-python">benchmark.run(print_data=<span class="hljs-literal">True</span>, show_plots=<span class="hljs-literal">True</span>)
+</code></pre>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_01-vector-add_001.png" alt="Triton 与 PyTorch 向量加法在不同规模下的有效显存带宽对比（GB/s），横轴为对数坐标向量长度 size（2^12 至 2^27），蓝线为 Triton、绿线为 Torch，阴影带表示 20%–80% 分位区间" loading="lazy" /><figcaption>Triton 与 PyTorch 向量加法在不同规模下的有效显存带宽对比（GB/s），横轴为对数坐标向量长度 size（2^12 至 2^27），蓝线为 Triton、绿线为 Torch，阴影带表示 20%–80% 分位区间</figcaption></figure>
+<p>从官方基准曲线可以看到：</p>
+<ul>
+<li>在中小规模（$4{,}096 \le \text{size} \le 10^5$）区间，由于内核启动固定开销与并发块数不足以填满 GPU 所有 SM，实测有效带宽处于 $10\text{–}200\text{ GB/s}$ 爬坡阶段；</li>
+<li>随着向量规模增大至 $10^6\text{–}10^7$，有效带宽迅速攀升至 $800\text{–}1{,}450\text{ GB/s}$；</li>
+<li>当向量长度达到 $2^{25}\text{–}2^{27}$（约 $3.35 \times 10^7$ 至 $1.34 \times 10^8$ 个 FP32 元素，单张量约 $128\text{–}512\text{ MB}$）时，吞吐趋于饱和并逼近 $1{,}680\text{ GB/s}$ 以上（接近测试 GPU 的 HBM 显存带宽极限），且 <strong>Triton 内核的曲线与 PyTorch 高度重合</strong>，以极简的 Python 块级代码达到了与高度优化的原生 CUDA 算子相当的硬件带宽利用率。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../index.html"><span class="pager-dir">← 上一节 (Overview)</span><span class="pager-title">教程总览与 Triton/Gluon 全景</span></a>
+        <a class="pager-card next" href="../02-fused-softmax/"><span class="pager-dir">下一节 (T02) →</span><span class="pager-title">02 融合 Softmax</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#计算内核compute-kernel">计算内核（Compute Kernel）</a></li><li class="toc-h3"><a href="#内核参数与逐行注释精译">内核参数与逐行注释精译</a></li><li class="toc-h2"><a href="#宿主机封装函数与网格启动helper-function-amp-launch-grid">宿主机封装函数与网格启动（Helper Function &amp;amp; Launch Grid）</a></li><li class="toc-h3"><a href="#封装函数关键注释精译">封装函数关键注释精译</a></li><li class="toc-h2"><a href="#数值正确性验证correctness-test">数值正确性验证（Correctness Test）</a></li><li class="toc-h2"><a href="#性能基准测试benchmark">性能基准测试（Benchmark）</a></li><li class="toc-h3"><a href="#基准测试配置项与指标计算说明">基准测试配置项与指标计算说明</a></li><li class="toc-h2"><a href="#运行测试与官方性能结果">运行测试与官方性能结果</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

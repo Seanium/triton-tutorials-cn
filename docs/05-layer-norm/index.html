@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 05：融合层归一化（Layer Normalization）前向与反向传播 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="Welford/两遍均值方差、反向 dx 单遍融合与基于自旋锁的两阶段 dw/db 并行归约" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/05-layer-norm/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link active" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T05 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 05：融合层归一化（Layer Normalization）前向与反向传播</h1>
+        <p class="chapter-subtitle">Welford/两遍均值方差、反向 dx 单遍融合与基于自旋锁的两阶段 dw/db 并行归约</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/05-layer-norm/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在本教程中，你将编写一个运行速度快于 PyTorch 原生实现的高性能<strong>层归一化（Layer Normalization）</strong>内核。</p>
+<p>通过本教程的学习，你将掌握以下核心内容：</p>
+<ul>
+<li>在 Triton 中实现算子的<strong>反向传播（Backward Pass）</strong>内核。</li>
+<li>在 Triton 中实现跨程序块的<strong>两阶段并行归约（Parallel Reduction）</strong>策略。</li>
+</ul>
+<h2 id="动机与前向传播motivations-amp-forward-pass">动机与前向传播（Motivations &amp; Forward Pass）</h2>
+<p><strong>LayerNorm</strong> 算子最早在文献 <code>[BA2016]</code> 中提出，用于提升序列模型（例如 Transformer）或小批量（small batch size）神经网络的训练稳定性与收敛性能。它接受一个向量 $x$ 作为输入，并输出一个相同形状的向量 $y$。归一化过程通过减去 $x$ 的均值并除以 $x$ 的标准差完成；归一化之后，再施加一个带有可学习权重 $w$ 和偏置 $b$ 的线性仿射变换。前向传播的数学表达式如下：</p>
+<p>\[
+y = \frac{x - \mathrm{E}[x]}{\sqrt{\mathrm{Var}(x) + \epsilon}} * w + b
+\]</p>
+<p>其中 $\epsilon$ 是加在分母中用于保证数值稳定性的微小常数（防止除零）。下面我们首先来看前向传播的 Triton 融合内核实现。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+<span class="hljs-keyword">try</span>:
+    <span class="hljs-comment"># This is https://github.com/NVIDIA/apex, NOT the apex on PyPi, so it</span>
+    <span class="hljs-comment"># should not be added to extras_require in setup.py.</span>
+    <span class="hljs-keyword">import</span> apex
+    HAS_APEX = <span class="hljs-literal">True</span>
+<span class="hljs-keyword">except</span> ModuleNotFoundError:
+    HAS_APEX = <span class="hljs-literal">False</span>
+
+DEVICE = triton.runtime.driver.active.get_active_torch_device()
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_layer_norm_fwd_fused</span>(<span class="hljs-params">
+    X,  <span class="hljs-comment"># pointer to the input</span>
+    Y,  <span class="hljs-comment"># pointer to the output</span>
+    W,  <span class="hljs-comment"># pointer to the weights</span>
+    B,  <span class="hljs-comment"># pointer to the biases</span>
+    Mean,  <span class="hljs-comment"># pointer to the mean</span>
+    Rstd,  <span class="hljs-comment"># pointer to the 1/std</span>
+    stride,  <span class="hljs-comment"># how much to increase the pointer when moving by 1 row</span>
+    N,  <span class="hljs-comment"># number of columns in X</span>
+    eps,  <span class="hljs-comment"># epsilon to avoid division by zero</span>
+    BLOCK_SIZE: tl.constexpr,
+</span>):
+    <span class="hljs-comment"># Map the program id to the row of X and Y it should compute.</span>
+    row = tl.program_id(<span class="hljs-number">0</span>)
+    Y += row * stride
+    X += row * stride
+    <span class="hljs-comment"># Compute mean</span>
+    mean = <span class="hljs-number">0</span>
+    _mean = tl.zeros([BLOCK_SIZE], dtype=tl.float32)
+    <span class="hljs-keyword">for</span> off <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, BLOCK_SIZE):
+        cols = off + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+        a = tl.load(X + cols, mask=cols &lt; N, other=<span class="hljs-number">0.</span>).to(tl.float32)
+        _mean += a
+    mean = tl.<span class="hljs-built_in">sum</span>(_mean, axis=<span class="hljs-number">0</span>) / N
+    <span class="hljs-comment"># Compute variance</span>
+    _var = tl.zeros([BLOCK_SIZE], dtype=tl.float32)
+    <span class="hljs-keyword">for</span> off <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, BLOCK_SIZE):
+        cols = off + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+        x = tl.load(X + cols, mask=cols &lt; N, other=<span class="hljs-number">0.</span>).to(tl.float32)
+        x = tl.where(cols &lt; N, x - mean, <span class="hljs-number">0.</span>)
+        _var += x * x
+    var = tl.<span class="hljs-built_in">sum</span>(_var, axis=<span class="hljs-number">0</span>) / N
+    rstd = <span class="hljs-number">1</span> / tl.sqrt(var + eps)
+    <span class="hljs-comment"># Write mean / rstd</span>
+    tl.store(Mean + row, mean)
+    tl.store(Rstd + row, rstd)
+    <span class="hljs-comment"># Normalize and apply linear transformation</span>
+    <span class="hljs-keyword">for</span> off <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, BLOCK_SIZE):
+        cols = off + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+        mask = cols &lt; N
+        w = tl.load(W + cols, mask=mask)
+        b = tl.load(B + cols, mask=mask)
+        x = tl.load(X + cols, mask=mask, other=<span class="hljs-number">0.</span>).to(tl.float32)
+        x_hat = (x - mean) * rstd
+        y = x_hat * w + b
+        <span class="hljs-comment"># Write output</span>
+        tl.store(Y + cols, y, mask=mask)
+</code></pre>
+<p>上述前向内核将每个一维启动的程序实例（<code>row = tl.program_id(0)</code>）映射到输入张量 <code>X</code> 与输出张量 <code>Y</code> 的单行上，在片上以 <code>float32</code> 精度依次完成均值 <code>mean</code>、方差 <code>var</code> 与倒数标准差 <code>rstd</code> 的计算，将 <code>mean</code> 和 <code>rstd</code> 写回全局内存供反向传播复用，随后对整行执行归一化与线性变换并写出结果 <code>Y</code>。</p>
+<h2 id="反向传播与两阶段并行归约backward-pass">反向传播与两阶段并行归约（Backward Pass）</h2>
+<p>层归一化算子的反向传播比前向传播更为复杂。令 $\hat{x} = \frac{x - \mathrm{E}[x]}{\sqrt{\mathrm{Var}(x) + \epsilon}}$ 表示施加线性变换之前的归一化输入，则关于输入 $x$ 的向量-雅可比积（Vector-Jacobian Product, VJP）$\nabla_x$ 为：</p>
+<p>\[
+\nabla_{x} = \frac{1}{\sigma}\Big( \nabla_{y} \odot w - \underbrace{ \big( \frac{1}{N} \hat{x} \cdot (\nabla_{y} \odot w) \big) }_{c_1} \odot \hat{x} - \underbrace{ \frac{1}{N} \nabla_{y} \cdot w }_{c_2} \Big)
+\]</p>
+<p>其中 $\odot$ 表示逐元素乘法（element-wise multiplication），$\cdot$ 表示向量点积（dot product），$\sigma$ 表示标准差（即 $\sqrt{\mathrm{Var}(x) + \epsilon}$）。中间标量常数 $c_1$ 与 $c_2$ 的引入旨在提升后续内核实现的可读性与计算复用率。</p>
+<p>对于权重 $w$ 和偏置 $b$，单行上的 VJP $\nabla_w$ 与 $\nabla_b$ 则更为直接：</p>
+<p>\[
+\nabla_{w} = \nabla_{y} \odot \hat{x} \quad \text{且} \quad \nabla_{b} = \nabla_{y}
+\]</p>
+<p>由于同一批次（batch）中的所有行共享同一组权重 $w$ 和偏置 $b$，它们的梯度必须沿行维度（$M$ 维）求和。为了高效完成这一步，本教程采用<strong>两阶段并行归约策略（Parallel Reduction Strategy）</strong>：每个内核实例将若干行的局部梯度 $\nabla_w$ 和 $\nabla_b$ 累加到 $\text{GROUP\_SIZE\_M}$ 个独立缓冲区之一中；这些局部缓冲区可驻留在 GPU 的 L2 缓存中，随后再由另一个内核函数对这些缓冲区的行进一步归约，得到最终的 $\nabla_w$ 与 $\nabla_b$。</p>
+<p>假设输入行数 $M = 4$ 且 $\text{GROUP\_SIZE\_M} = 2$，下图展示了针对 $\nabla_w$ 的两阶段并行归约流程（为简洁起见略去对称的 $\nabla_b$）：</p>
+<figure class="book-figure"><img src="../assets/images/parallel_reduction.png" alt="两阶段并行归约策略示意图：当 M = 4、GROUP_SIZE_M = 2 时，Stage 1 中同色行（行 0 与行 2 为绿色，行 1 与行 3 为蓝色）通过 Lock 互斥累加到对应的 DW 局部缓冲区；Stage 2 对 DW_partial 的两行进一步求和得到最终的 Final_DW" loading="lazy" /><figcaption>两阶段并行归约策略示意图：当 M = 4、GROUP_SIZE_M = 2 时，Stage 1 中同色行（行 0 与行 2 为绿色，行 1 与行 3 为蓝色）通过 Lock 互斥累加到对应的 DW 局部缓冲区；Stage 2 对 DW_partial 的两行进一步求和得到最终的 Final_DW</figcaption></figure>
+<p>在 <strong>Stage 1</strong> 中，颜色相同的输入行 $X$ 共享同一个局部缓冲区，因此需要借助一把基于 <code>tl.atomic_cas</code> 的自旋锁（<code>Lock</code>）确保同一时刻只有一个内核实例向该缓冲区执行读-改-写累加。在 <strong>Stage 2</strong> 中，独立内核对所有局部缓冲区做最终归约，得到最终梯度 $\nabla_w$ 与 $\nabla_b$。在下方实现中，Stage 1 由 <code>_layer_norm_bwd_dx_fused</code> 实现，Stage 2 由 <code>_layer_norm_bwd_dwdb</code> 实现。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_layer_norm_bwd_dx_fused</span>(<span class="hljs-params">DX,  <span class="hljs-comment"># pointer to the input gradient</span>
+                             DY,  <span class="hljs-comment"># pointer to the output gradient</span>
+                             DW,  <span class="hljs-comment"># pointer to the partial sum of weights gradient</span>
+                             DB,  <span class="hljs-comment"># pointer to the partial sum of biases gradient</span>
+                             X,  <span class="hljs-comment"># pointer to the input</span>
+                             W,  <span class="hljs-comment"># pointer to the weights</span>
+                             Mean,  <span class="hljs-comment"># pointer to the mean</span>
+                             Rstd,  <span class="hljs-comment"># pointer to the 1/std</span>
+                             Lock,  <span class="hljs-comment"># pointer to the lock</span>
+                             stride,  <span class="hljs-comment"># how much to increase the pointer when moving by 1 row</span>
+                             N,  <span class="hljs-comment"># number of columns in X</span>
+                             GROUP_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr</span>):
+    <span class="hljs-comment"># Map the program id to the elements of X, DX, and DY it should compute.</span>
+    row = tl.program_id(<span class="hljs-number">0</span>)
+    cols = tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+    mask = cols &lt; N
+    X += row * stride
+    DY += row * stride
+    DX += row * stride
+    <span class="hljs-comment"># Offset locks and weights/biases gradient pointer for parallel reduction</span>
+    lock_id = row % GROUP_SIZE_M
+    Lock += lock_id
+    Count = Lock + GROUP_SIZE_M
+    DW = DW + lock_id * N + cols
+    DB = DB + lock_id * N + cols
+    <span class="hljs-comment"># Load data to SRAM</span>
+    x = tl.load(X + cols, mask=mask, other=<span class="hljs-number">0</span>).to(tl.float32)
+    dy = tl.load(DY + cols, mask=mask, other=<span class="hljs-number">0</span>).to(tl.float32)
+    w = tl.load(W + cols, mask=mask).to(tl.float32)
+    mean = tl.load(Mean + row)
+    rstd = tl.load(Rstd + row)
+    <span class="hljs-comment"># Compute dx</span>
+    xhat = (x - mean) * rstd
+    wdy = w * dy
+    xhat = tl.where(mask, xhat, <span class="hljs-number">0.</span>)
+    wdy = tl.where(mask, wdy, <span class="hljs-number">0.</span>)
+    c1 = tl.<span class="hljs-built_in">sum</span>(xhat * wdy, axis=<span class="hljs-number">0</span>) / N
+    c2 = tl.<span class="hljs-built_in">sum</span>(wdy, axis=<span class="hljs-number">0</span>) / N
+    dx = (wdy - (xhat * c1 + c2)) * rstd
+    <span class="hljs-comment"># Write dx</span>
+    tl.store(DX + cols, dx, mask=mask)
+    <span class="hljs-comment"># Accumulate partial sums for dw/db</span>
+    partial_dw = (dy * xhat).to(w.dtype)
+    partial_db = (dy).to(w.dtype)
+    <span class="hljs-keyword">while</span> tl.atomic_cas(Lock, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>) == <span class="hljs-number">1</span>:
+        <span class="hljs-keyword">pass</span>
+    count = tl.load(Count)
+    <span class="hljs-comment"># First store doesn&#x27;t accumulate</span>
+    <span class="hljs-keyword">if</span> count == <span class="hljs-number">0</span>:
+        tl.atomic_xchg(Count, <span class="hljs-number">1</span>)
+    <span class="hljs-keyword">else</span>:
+        partial_dw += tl.load(DW, mask=mask)
+        partial_db += tl.load(DB, mask=mask)
+    tl.store(DW, partial_dw, mask=mask)
+    tl.store(DB, partial_db, mask=mask)
+
+    <span class="hljs-comment"># need a barrier to ensure all threads finished before</span>
+    <span class="hljs-comment"># releasing the lock</span>
+    tl.debug_barrier()
+
+    <span class="hljs-comment"># Release the lock</span>
+    tl.atomic_xchg(Lock, <span class="hljs-number">0</span>)
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_layer_norm_bwd_dwdb</span>(<span class="hljs-params">DW,  <span class="hljs-comment"># pointer to the partial sum of weights gradient</span>
+                         DB,  <span class="hljs-comment"># pointer to the partial sum of biases gradient</span>
+                         FINAL_DW,  <span class="hljs-comment"># pointer to the weights gradient</span>
+                         FINAL_DB,  <span class="hljs-comment"># pointer to the biases gradient</span>
+                         M,  <span class="hljs-comment"># GROUP_SIZE_M</span>
+                         N,  <span class="hljs-comment"># number of columns</span>
+                         BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr</span>):
+    <span class="hljs-comment"># Map the program id to the elements of DW and DB it should compute.</span>
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    cols = pid * BLOCK_SIZE_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+    dw = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+    db = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+    <span class="hljs-comment"># Iterate through the rows of DW and DB to sum the partial sums.</span>
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, M, BLOCK_SIZE_M):
+        rows = i + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)
+        mask = (rows[:, <span class="hljs-literal">None</span>] &lt; M) &amp; (cols[<span class="hljs-literal">None</span>, :] &lt; N)
+        offs = rows[:, <span class="hljs-literal">None</span>] * N + cols[<span class="hljs-literal">None</span>, :]
+        dw += tl.load(DW + offs, mask=mask, other=<span class="hljs-number">0.</span>)
+        db += tl.load(DB + offs, mask=mask, other=<span class="hljs-number">0.</span>)
+    <span class="hljs-comment"># Write the final sum to the output.</span>
+    sum_dw = tl.<span class="hljs-built_in">sum</span>(dw, axis=<span class="hljs-number">0</span>)
+    sum_db = tl.<span class="hljs-built_in">sum</span>(db, axis=<span class="hljs-number">0</span>)
+    tl.store(FINAL_DW + cols, sum_dw, mask=cols &lt; N)
+    tl.store(FINAL_DB + cols, sum_db, mask=cols &lt; N)
+</code></pre>
+<h2 id="自动微分封装正确性验证与性能基准benchmark">自动微分封装、正确性验证与性能基准（Benchmark）</h2>
+<p>现在我们可以将上述前向与反向内核封装为 <code>torch.autograd.Function</code> 子类 <code>LayerNorm</code>，并与 PyTorch（以及可选的 NVIDIA Apex <code>FusedLayerNorm</code>）进行数值对齐验证和性能对比。此处我们聚焦于单行特征大小小于 64 KB 的输入张量。具体而言，将配置参数设置为 <code>'mode': 'backward'</code> 即可对反向传播进行基准测试（切换为 <code>'forward'</code> 则可评测前向传播）。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">LayerNorm</span>(torch.autograd.Function):
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">ctx, x, normalized_shape, weight, bias, eps</span>):
+        <span class="hljs-comment"># allocate output</span>
+        y = torch.empty_like(x)
+        <span class="hljs-comment"># reshape input data into 2D tensor</span>
+        x_arg = x.reshape(-<span class="hljs-number">1</span>, x.shape[-<span class="hljs-number">1</span>])
+        M, N = x_arg.shape
+        mean = torch.empty((M, ), dtype=torch.float32, device=x.device)
+        rstd = torch.empty((M, ), dtype=torch.float32, device=x.device)
+        <span class="hljs-comment"># Less than 64KB per feature: enqueue fused kernel</span>
+        MAX_FUSED_SIZE = <span class="hljs-number">65536</span> // x.element_size()
+        BLOCK_SIZE = <span class="hljs-built_in">min</span>(MAX_FUSED_SIZE, triton.next_power_of_2(N))
+        <span class="hljs-keyword">if</span> N &gt; BLOCK_SIZE:
+            <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This layer norm doesn&#x27;t support feature dim &gt;= 64KB.&quot;</span>)
+        <span class="hljs-comment"># heuristics for number of warps</span>
+        num_warps = <span class="hljs-built_in">min</span>(<span class="hljs-built_in">max</span>(BLOCK_SIZE // <span class="hljs-number">256</span>, <span class="hljs-number">1</span>), <span class="hljs-number">8</span>)
+        <span class="hljs-comment"># enqueue kernel</span>
+        _layer_norm_fwd_fused[(M, )](  <span class="hljs-comment">#</span>
+            x_arg, y, weight, bias, mean, rstd,  <span class="hljs-comment">#</span>
+            x_arg.stride(<span class="hljs-number">0</span>), N, eps,  <span class="hljs-comment">#</span>
+            BLOCK_SIZE=BLOCK_SIZE, num_warps=num_warps, num_ctas=<span class="hljs-number">1</span>)
+        ctx.save_for_backward(x, weight, bias, mean, rstd)
+        ctx.BLOCK_SIZE = BLOCK_SIZE
+        ctx.num_warps = num_warps
+        ctx.eps = eps
+        <span class="hljs-keyword">return</span> y
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">backward</span>(<span class="hljs-params">ctx, dy</span>):
+        x, w, b, m, v = ctx.saved_tensors
+        <span class="hljs-comment"># heuristics for amount of parallel reduction stream for DW/DB</span>
+        N = w.shape[<span class="hljs-number">0</span>]
+        GROUP_SIZE_M = <span class="hljs-number">64</span>
+        <span class="hljs-keyword">if</span> N &lt;= <span class="hljs-number">8192</span>: GROUP_SIZE_M = <span class="hljs-number">96</span>
+        <span class="hljs-keyword">if</span> N &lt;= <span class="hljs-number">4096</span>: GROUP_SIZE_M = <span class="hljs-number">128</span>
+        <span class="hljs-keyword">if</span> N &lt;= <span class="hljs-number">1024</span>: GROUP_SIZE_M = <span class="hljs-number">256</span>
+        <span class="hljs-comment"># allocate output</span>
+        locks = torch.zeros(<span class="hljs-number">2</span> * GROUP_SIZE_M, dtype=torch.int32, device=w.device)
+        _dw = torch.zeros((GROUP_SIZE_M, N), dtype=x.dtype, device=w.device)
+        _db = torch.zeros((GROUP_SIZE_M, N), dtype=x.dtype, device=w.device)
+        dw = torch.empty((N, ), dtype=w.dtype, device=w.device)
+        db = torch.empty((N, ), dtype=w.dtype, device=w.device)
+        dx = torch.empty_like(dy)
+        <span class="hljs-comment"># enqueue kernel using forward pass heuristics</span>
+        <span class="hljs-comment"># also compute partial sums for DW and DB</span>
+        x_arg = x.reshape(-<span class="hljs-number">1</span>, x.shape[-<span class="hljs-number">1</span>])
+        M, N = x_arg.shape
+        _layer_norm_bwd_dx_fused[(M, )](  <span class="hljs-comment">#</span>
+            dx, dy, _dw, _db, x, w, m, v, locks,  <span class="hljs-comment">#</span>
+            x_arg.stride(<span class="hljs-number">0</span>), N,  <span class="hljs-comment">#</span>
+            BLOCK_SIZE_N=ctx.BLOCK_SIZE,  <span class="hljs-comment">#</span>
+            GROUP_SIZE_M=GROUP_SIZE_M,  <span class="hljs-comment">#</span>
+            num_warps=ctx.num_warps)
+        grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(N, meta[<span class="hljs-string">&#x27;BLOCK_SIZE_N&#x27;</span>]), )
+        <span class="hljs-comment"># accumulate partial sums in separate kernel</span>
+        _layer_norm_bwd_dwdb[grid](
+            _dw, _db, dw, db, <span class="hljs-built_in">min</span>(GROUP_SIZE_M, M), N,  <span class="hljs-comment">#</span>
+            BLOCK_SIZE_M=<span class="hljs-number">32</span>,  <span class="hljs-comment">#</span>
+            BLOCK_SIZE_N=<span class="hljs-number">128</span>, num_ctas=<span class="hljs-number">1</span>)
+        <span class="hljs-keyword">return</span> dx, <span class="hljs-literal">None</span>, dw, db, <span class="hljs-literal">None</span>
+
+
+layer_norm = LayerNorm.apply
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_layer_norm</span>(<span class="hljs-params">M, N, dtype, eps=<span class="hljs-number">1e-5</span>, device=DEVICE</span>):
+    <span class="hljs-comment"># create data</span>
+    x_shape = (M, N)
+    w_shape = (x_shape[-<span class="hljs-number">1</span>], )
+    weight = torch.rand(w_shape, dtype=dtype, device=device, requires_grad=<span class="hljs-literal">True</span>)
+    bias = torch.rand(w_shape, dtype=dtype, device=device, requires_grad=<span class="hljs-literal">True</span>)
+    x = -<span class="hljs-number">2.3</span> + <span class="hljs-number">0.5</span> * torch.randn(x_shape, dtype=dtype, device=device)
+    dy = <span class="hljs-number">.1</span> * torch.randn_like(x)
+    x.requires_grad_(<span class="hljs-literal">True</span>)
+    <span class="hljs-comment"># forward pass</span>
+    y_tri = layer_norm(x, w_shape, weight, bias, eps)
+    y_ref = torch.nn.functional.layer_norm(x, w_shape, weight, bias, eps).to(dtype)
+    <span class="hljs-comment"># backward pass (triton)</span>
+    y_tri.backward(dy, retain_graph=<span class="hljs-literal">True</span>)
+    dx_tri, dw_tri, db_tri = [_.grad.clone() <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> [x, weight, bias]]
+    x.grad, weight.grad, bias.grad = <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>
+    <span class="hljs-comment"># backward pass (torch)</span>
+    y_ref.backward(dy, retain_graph=<span class="hljs-literal">True</span>)
+    dx_ref, dw_ref, db_ref = [_.grad.clone() <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> [x, weight, bias]]
+    <span class="hljs-comment"># compare</span>
+    <span class="hljs-keyword">assert</span> torch.allclose(y_tri, y_ref, atol=<span class="hljs-number">1e-2</span>, rtol=<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">assert</span> torch.allclose(dx_tri, dx_ref, atol=<span class="hljs-number">1e-2</span>, rtol=<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">assert</span> torch.allclose(db_tri, db_ref, atol=<span class="hljs-number">1e-2</span>, rtol=<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">assert</span> torch.allclose(dw_tri, dw_ref, atol=<span class="hljs-number">1e-2</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;N&#x27;</span>],
+        x_vals=[<span class="hljs-number">512</span> * i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">2</span>, <span class="hljs-number">32</span></span>)],
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>,
+        line_vals=[<span class="hljs-string">&#x27;triton&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>] + (<span class="hljs-params">[<span class="hljs-string">&#x27;apex&#x27;</span>] <span class="hljs-keyword">if</span> HAS_APEX <span class="hljs-keyword">else</span> []</span>),
+        line_names=[<span class="hljs-string">&#x27;Triton&#x27;</span>, <span class="hljs-string">&#x27;Torch&#x27;</span>] + (<span class="hljs-params">[<span class="hljs-string">&#x27;Apex&#x27;</span>] <span class="hljs-keyword">if</span> HAS_APEX <span class="hljs-keyword">else</span> []</span>),
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;orange&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>)],
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>,
+        plot_name=<span class="hljs-string">&#x27;layer-norm-backward&#x27;</span>,
+        args={<span class="hljs-string">&#x27;M&#x27;</span>: <span class="hljs-number">4096</span>, <span class="hljs-string">&#x27;dtype&#x27;</span>: torch.float16, <span class="hljs-string">&#x27;mode&#x27;</span>: <span class="hljs-string">&#x27;backward&#x27;</span>},
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_layer_norm</span>(<span class="hljs-params">M, N, dtype, provider, mode=<span class="hljs-string">&#x27;backward&#x27;</span>, eps=<span class="hljs-number">1e-5</span>, device=DEVICE</span>):
+    <span class="hljs-comment"># create data</span>
+    x_shape = (M, N)
+    w_shape = (x_shape[-<span class="hljs-number">1</span>], )
+    weight = torch.rand(w_shape, dtype=dtype, device=device, requires_grad=<span class="hljs-literal">True</span>)
+    bias = torch.rand(w_shape, dtype=dtype, device=device, requires_grad=<span class="hljs-literal">True</span>)
+    x = -<span class="hljs-number">2.3</span> + <span class="hljs-number">0.5</span> * torch.randn(x_shape, dtype=dtype, device=device)
+    dy = <span class="hljs-number">.1</span> * torch.randn_like(x)
+    x.requires_grad_(<span class="hljs-literal">True</span>)
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">y_fwd</span>():
+
+        <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;triton&quot;</span>:
+            <span class="hljs-keyword">return</span> layer_norm(x, w_shape, weight, bias, eps)  <span class="hljs-comment"># noqa: F811, E704</span>
+
+        <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;torch&quot;</span>:
+            <span class="hljs-keyword">return</span> torch.nn.functional.layer_norm(x, w_shape, weight, bias, eps)  <span class="hljs-comment"># noqa: F811, E704</span>
+
+        <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;apex&quot;</span>:
+            apex_layer_norm = (apex.normalization.FusedLayerNorm(w_shape).to(x.device).to(x.dtype))
+            <span class="hljs-keyword">return</span> apex_layer_norm(x)  <span class="hljs-comment"># noqa: F811, E704</span>
+
+    <span class="hljs-comment"># forward pass</span>
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&#x27;forward&#x27;</span>:
+        gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">2</span> * x.numel() * x.element_size() * <span class="hljs-number">1e-9</span> / (ms * <span class="hljs-number">1e-3</span>)
+        ms, min_ms, max_ms = triton.testing.do_bench(y_fwd, quantiles=quantiles, rep=<span class="hljs-number">500</span>)
+    <span class="hljs-comment"># backward pass</span>
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&#x27;backward&#x27;</span>:
+        y = y_fwd()
+        gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">3</span> * x.numel() * x.element_size() * <span class="hljs-number">1e-9</span> / (ms * <span class="hljs-number">1e-3</span>)  <span class="hljs-comment"># noqa: F811, E704</span>
+        ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: y.backward(dy, retain_graph=<span class="hljs-literal">True</span>), quantiles=quantiles,
+                                                     grad_to_none=[x], rep=<span class="hljs-number">500</span>)
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+
+
+test_layer_norm(<span class="hljs-number">1151</span>, <span class="hljs-number">8192</span>, torch.float16)
+bench_layer_norm.run(save_path=<span class="hljs-string">&#x27;.&#x27;</span>, print_data=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>在 <code>M = 4096</code>、<code>dtype = torch.float16</code>、<code>mode = 'backward'</code> 的官方基准配置下，Triton 融合内核与 PyTorch 原生实现的反向传播有效显存带宽（GB/s）随特征维度 $N$ 的变化趋势如下图所示：</p>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_05-layer-norm_001.png" alt="LayerNorm 反向传播有效带宽对比（M = 4096，FP16）：横轴为特征维度 N（1024 至 15872），纵轴为有效吞吐 GB/s；Triton（蓝线）在 N 超过约 5600 后反超 PyTorch（绿线）并持续攀升至 900 GB/s 以上，而 PyTorch 停留在约 560–590 GB/s 平台期" loading="lazy" /><figcaption>LayerNorm 反向传播有效带宽对比（M = 4096，FP16）：横轴为特征维度 N（1024 至 15872），纵轴为有效吞吐 GB/s；Triton（蓝线）在 N 超过约 5600 后反超 PyTorch（绿线）并持续攀升至 900 GB/s 以上，而 PyTorch 停留在约 560–590 GB/s 平台期</figcaption></figure>
+<h2 id="参考文献references">参考文献（References）</h2>
+<ul>
+<li><strong>[BA2016]</strong> Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E. Hinton, <em>&quot;Layer Normalization&quot;</em>, arXiv preprint arXiv:1607.06450, 2016.</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../04-low-memory-dropout/"><span class="pager-dir">← 上一节 (T04)</span><span class="pager-title">04 低显存 Dropout (Philox)</span></a>
+        <a class="pager-card next" href="../06-fused-attention/"><span class="pager-dir">下一节 (T06) →</span><span class="pager-title">06 融合 FlashAttention</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#动机与前向传播motivations-amp-forward-pass">动机与前向传播（Motivations &amp;amp; Forward Pass）</a></li><li class="toc-h2"><a href="#反向传播与两阶段并行归约backward-pass">反向传播与两阶段并行归约（Backward Pass）</a></li><li class="toc-h2"><a href="#自动微分封装正确性验证与性能基准benchmark">自动微分封装、正确性验证与性能基准（Benchmark）</a></li><li class="toc-h2"><a href="#参考文献references">参考文献（References）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 06：融合注意力（Fused FlashAttention-2 / Hopper FP8） · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="在线 Safe Softmax 重缩放、因果分块、Hopper TMA/Warp Specialization 与反向重计算" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../06-fused-attention/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link active" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T06 · 交互精学版</div>
+        <h1 class="chapter-title">Tutorial 06：融合注意力（Fused FlashAttention-2 / Hopper FP8）</h1>
+        <p class="chapter-subtitle">在线 Safe Softmax 重缩放、因果分块、Hopper TMA/Warp Specialization 与反向重计算</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../06-fused-attention/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在现代大语言模型（LLM）与多模态 Transformer 中，标准缩放点积注意力（Scaled Dot-Product Attention）是长上下文场景下最核心的系统瓶颈。本精学指南围绕官方 Triton Tutorial 06 的 <strong>FlashAttention-2</strong> 完整实现，从 <strong>IO 复杂度与 Roofline 瓶颈</strong>、<strong>以 $2$ 为底的在线安全 Softmax 推导</strong>、<strong>因果掩码两阶段免分支调度</strong>、<strong>无原子竞争的反向重计算代数</strong>，一直深入到 <strong>Hopper/Blackwell TMA、Warp Specialization 与 FP8 物理转置布局</strong>，配合片上分块数据流图与全部 8 组官方性能实测诊断，帮助你彻底掌握生产级融合注意力内核的每一行工程细节。</p>
+<hr>
+<h2 id="一系统栈定位为什么标准-attention-死于显存带宽">一、系统栈定位：为什么标准 Attention 死于显存带宽？</h2>
+<p>给定查询、键、值张量 $Q, K, V \in \mathbb{R}^{N \times d}$（省略批大小 $B$ 与头数 $H$），标准注意力定义为：</p>
+<p>\[S = \tau Q K^T \in \mathbb{R}^{N \times N}, \qquad P = \text{softmax}(S) \in \mathbb{R}^{N \times N}, \qquad O = P V \in \mathbb{R}^{N \times d}\]</p>
+<p>其中缩放因子通常为 $\tau = \frac{1}{\sqrt{d}}$（代码中参数名为 <code>sm_scale</code>）。</p>
+<p>如果以 Eager PyTorch 逐算子执行上述三步，尽管矩阵乘本身的计算量为 $4 N^2 d$ FLOPs，系统瓶颈却完全卡在<strong>将 $N \times N$ 中间矩阵 $S$、$P$ 反复物化（Materialize）到 HBM 全局显存</strong>：</p>
+<ol>
+<li>计算 $S = \tau QK^T$：写出 $N^2$ 个元素到 HBM；</li>
+<li>计算 $P = \text{softmax}(S)$：读入 $S$，经多趟规约后再写出 $N^2$ 个元素到 HBM（若含因果掩码，还需额外读写掩码与中间张量）；</li>
+<li>计算 $O = PV$：再次从 HBM 读入 $P$ 与 $V$，写出 $O$。</li>
+</ol>
+<p>当序列长度 $N = 16384$、$B = 4$、$H = 32$ 时，仅单个 FP16 中间矩阵 $P$ 就占用 $4 \times 32 \times 16384^2 \times 2\ \text{B} = 64\ \text{GiB}$ 显存！而在算术强度上，Softmax 阶段的算术强度仅为 $O(1)\ \text{FLOP/Byte}$，远低于现代 GPU（如 H100 约 $295\ \text{FLOP/Byte}$）的 Roofline 拐点，导致 Tensor Core 绝大部分时间都在空等 HBM 访存。</p>
+<p><strong>FlashAttention-2 的破局思路</strong>：永不将 $S$ 和 $P$ 写入 HBM。将 $Q, K, V$ 切分为能够驻留于片上 SRAM（Shared Memory）与寄存器堆的小块（Tile），利用<strong>在线安全 Softmax（Online Safe Softmax）</strong>一边扫描 $K, V$ 块一边增量更新输出累加器，最终仅将 $O \in \mathbb{R}^{N \times d}$ 和极小的逐行归一化对数统计量 $M \in \mathbb{R}^{N}$ 写回 HBM。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>架构维度</th>
+<th>朴素 Eager Attention</th>
+<th>FlashAttention-1</th>
+<th>FlashAttention-2（本教程实现）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HBM 显存占用</td>
+<td>$O(N^2)$（保存 $S, P$）</td>
+<td>$O(N)$（仅保存 $M$ 或 $m, l$）</td>
+<td>$O(N)$（仅保存 base-2 的 $M_i$）</td>
+</tr>
+<tr>
+<td>前向外层/内层循环</td>
+<td>独立多 Kernel</td>
+<td>外层 $K, V$，内层 $Q$</td>
+<td><strong>外层 $Q$（跨 CTA 并行），内层 $K, V$</strong></td>
+</tr>
+<tr>
+<td>非矩阵乘重缩放次数</td>
+<td>无分块重缩放</td>
+<td>每步更新并写回 HBM $O$</td>
+<td>$Q$ 与 $\text{acc}$ 全程驻留寄存器，仅尾声做 <strong>1 次除法</strong></td>
+</tr>
+<tr>
+<td>因果掩码处理</td>
+<td>全矩阵计算后置 $-\infty$</td>
+<td>对所有下三角块施加掩码</td>
+<td>拆分为 <strong>Off-Band 无掩码</strong> + <strong>On-Band 掩码</strong> 两阶段</td>
+</tr>
+<tr>
+<td>反向传播并发与原子写</td>
+<td>依赖保存的 $P$</td>
+<td>外层 $K,V$ 内层 $Q$，更新 $dQ$ 需全局 <code>atomicAdd</code></td>
+<td><strong>双阶段独立循环</strong>：先固定 $K,V$ 算 $dK,dV$，再固定 $Q$ 算 $dQ$，<strong>零原子写</strong></td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>核心工程洞察</strong>：FlashAttention-2 把并行维度从 FlashAttention-1 的 $(B, H)$ 扩展到 $(B, H, \lceil N / B_M \rceil)$（见 <code>_attn_fwd</code> 的 <code>grid = (cdiv(N_CTX, BLOCK_M), Z * H, 1)</code>）。即便 <code>BATCH=1, HEADS=8</code>，只要序列较长也能瞬间填满上百个 SM；同时 $Q$ 块与输出累加器 <code>acc</code> 在整个内循环期间完全不离开寄存器/TMEM，把非 Tensor Core 的内存流量压至理论下界。</p>
+</div>
+<hr>
+<h2 id="二前向核心数学推导online-safe-softmax-与-exp2-硬件加速">二、前向核心数学推导：Online Safe Softmax 与 <code>exp2</code> 硬件加速</h2>
+<h3 id="1-为什么用-exp2-替换自然指数-exp">1. 为什么用 <code>exp2</code> 替换自然指数 <code>exp</code>？</h3>
+<p>GPU 的超越函数单元（SFU, Special Function Unit）并没有原生单指令实现自然底数 $e^x$，它原生执行的硬件指令是<strong>以 $2$ 为底的指数指令 <code>EX2</code>（即 $2^x$）</strong>。调用自然指数 <code>tl.exp(x)</code> 时，编译器在底层必须将其翻译为：</p>
+<p>\[e^x = 2^{x \cdot \log_2 e} = 2^{x / \ln 2}\]</p>
+<p>这意味着如果直接对每个 $B_M \times B_N$ 的注意力分数块调用 <code>exp</code>，每次内循环迭代都要对全部 $B_M B_N$ 个元素多执行一次标量乘法！</p>
+<p>教程代码在 <code>_attn_fwd</code> 第 218–219 行提前把常数 $\log_2 e = \frac{1}{\ln 2} \approx 1.44269504$ 融合进缩放因子：</p>
+<pre><code class="hljs language-python">qk_scale = sm_scale
+qk_scale *= <span class="hljs-number">1.44269504</span>  <span class="hljs-comment"># 1/log(2)</span>
+</code></pre>
+<p>定义缩放后的等价缩放常数 $\tau' \triangleq \tau \cdot \log_2 e$。于是对任意一行向量 $s \in \mathbb{R}^{N}$：</p>
+<p>\[\text{softmax}(\tau s)_c = \frac{e^{\tau s_c - m_{\text{nat}}}}{\sum_k e^{\tau s_k - m_{\text{nat}}}} = \frac{2^{\tau' s_c - m}}{\sum_k 2^{\tau' s_k - m}}, \qquad m \triangleq \max_k (\tau' s_k)\]</p>
+<p>这不仅在数值上与自然底数 Softmax <strong>完全等价</strong>，还彻底省去了内循环中对 <code>qk</code> 做 <code>exp</code> 前的额外乘法，直接触发硬件 SFU 的 <code>EX2</code> 吞吐上限。</p>
+<h3 id="2-分块在线递推公式逐行严格推导">2. 分块在线递推公式（逐行严格推导）</h3>
+<p>固定一个查询块 $Q_i \in \mathbb{R}^{B_M \times d}$，将键值沿序列维切分为 $T_c = \lceil N / B_N \rceil$ 个块 $\{K_j, V_j\}_{j=1}^{T_c}$。为清晰起见，考察 $Q_i$ 中的任意一行（其余行完全并行独立）。</p>
+<p>设第 $j$ 块计算出的原始点积行为 $u^{(j)} = Q_i K_j^T \in \mathbb{R}^{B_N}$，缩放后的 base-2 分数为 $s^{(j)} = \tau' u^{(j)}$。维护三个跨块递推状态：</p>
+<ul>
+<li><strong>历史最大值</strong> $m^{(j)} \in \mathbb{R}$：前 $j$ 个块中缩放分数的最大值；</li>
+<li><strong>历史归一化分母</strong> $l^{(j)} \in \mathbb{R}$：以当前 $m^{(j)}$ 为基准的指数和；</li>
+<li><strong>未归一化输出累加器</strong> $\tilde{o}^{(j)} \in \mathbb{R}^{d}$：以当前 $m^{(j)}$ 为基准的加权值之和。</li>
+</ul>
+<p><strong>初始化（第 0 步）</strong>：</p>
+<p>\[m^{(0)} = -\infty, \qquad l^{(0)} = 1.0, \qquad \tilde{o}^{(0)} = \mathbf{0} \in \mathbb{R}^{d}\]</p>
+<p><strong>第 $j$ 步递推（对应 <code>_attn_fwd_inner</code> 第 70–105 行）</strong>：</p>
+<ol>
+<li>更新跨块最大值：
+\[m^{(j)} = \max\left(m^{(j-1)},\ \max_c s^{(j)}_c\right)\]</li>
+<li>计算当前块的局部未归一化概率权重与局部和：
+\[\tilde{p}^{(j)}_c = 2^{s^{(j)}_c - m^{(j)}}, \qquad l_{\text{tile}}^{(j)} = \sum_{c=1}^{B_N} \tilde{p}^{(j)}_c\]</li>
+<li>计算历史状态的<strong>重缩放校正因子（Correction Factor）</strong>：
+\[\alpha^{(j)} = 2^{m^{(j-1)} - m^{(j)}} \in (0, 1]\]
+（注意当 $j=1$ 时，$m^{(0)} = -\infty$，若当前块非全 $-\infty$ 则 $\alpha^{(1)} = 2^{-\infty} = 0$，恰将初始的 $l^{(0)} = 1.0$ 乘零清掉！）</li>
+<li>用 $\alpha^{(j)}$ 重缩放历史输出累加器，再累加当前块的矩阵乘贡献：
+\[\tilde{o}^{(j)} = \alpha^{(j)} \cdot \tilde{o}^{(j-1)} + \tilde{p}^{(j)} V_j\]</li>
+<li>更新归一化分母与最大值（代码刻意放于循环末尾以压缩寄存器活跃期）：
+\[l^{(j)} = \alpha^{(j)} \cdot l^{(j-1)} + l_{\text{tile}}^{(j)}, \qquad m_{\text{prev}} \leftarrow m^{(j)}\]</li>
+</ol>
+<p><strong>尾声（Epilogue，对应 <code>_attn_fwd</code> 第 241–245 行）</strong>：</p>
+<p>遍历完所有 $T_c$ 个块后，统一执行一次除法并计算 base-2 的 <strong>Log-Sum-Exp（LSE）</strong>：</p>
+<p>\[o_i = \frac{\tilde{o}^{(T_c)}}{l^{(T_c)}}, \qquad M_i = m^{(T_c)} + \log_2\left(l^{(T_c)}\right)\]</p>
+<p><strong>正确性验证</strong>：注意 $M_i$ 满足</p>
+<p>\[2^{M_i} = 2^{m^{(T_c)}} \cdot l^{(T_c)} = 2^{m^{(T_c)}} \sum_{k=1}^{N} 2^{\tau' (Q K^T)_{ik} - m^{(T_c)}} = \sum_{k=1}^{N} 2^{\tau' (Q K^T)_{ik}}\]</p>
+<p>因此，反向传播只要读取标量 $M_i$（每个 token 仅 4 字节 FP32），即可用单条 <code>exp2</code> 指令精确还原完整的注意力概率矩阵，<strong>连一次除法都不需要</strong>：</p>
+<p>\[P_{ik} = \frac{2^{\tau' (Q K^T)_{ik}}}{\sum_{r} 2^{\tau' (Q K^T)_{ir}}} = 2^{\tau' (Q K^T)_{ik} - M_i}\]</p>
+<h3 id="3-细节解剖无掩码分支的-fma-融合技巧">3. 细节解剖：无掩码分支的 FMA 融合技巧</h3>
+<p>仔细对比 <code>_attn_fwd_inner</code> 第 72–79 行的两段代码：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> STAGE == <span class="hljs-number">2</span>:
+    mask = offs_m[:, <span class="hljs-literal">None</span>] &gt;= (start_n + offs_n[<span class="hljs-literal">None</span>, :])
+    qk = qk * qk_scale + tl.where(mask, <span class="hljs-number">0</span>, -<span class="hljs-number">1.0e6</span>)
+    m_ij = tl.maximum(m_i, tl.<span class="hljs-built_in">max</span>(qk, <span class="hljs-number">1</span>))
+    qk -= m_ij[:, <span class="hljs-literal">None</span>]
+<span class="hljs-keyword">else</span>:
+    m_ij = tl.maximum(m_i, tl.<span class="hljs-built_in">max</span>(qk, <span class="hljs-number">1</span>) * qk_scale)
+    qk = qk * qk_scale - m_ij[:, <span class="hljs-literal">None</span>]
+</code></pre>
+<p>为什么 <code>else</code> 分支不写成先 <code>qk = qk * qk_scale</code> 再 <code>tl.max(qk, 1)</code> 再 <code>qk -= m_ij</code>？</p>
+<ul>
+<li>因为 <code>qk_scale &gt; 0</code>，最大值算子满足正齐次性：$\max_c (qk_c \cdot \text{qk\_scale}) = (\max_c qk_c) \cdot \text{qk\_scale}$；</li>
+<li>先对原始 <code>qk</code> 求行最大值，只需对长度为 <code>BLOCK_M</code> 的一维向量做一次标量乘，然后紧接着的 <code>qk * qk_scale - m_ij[:, None]</code> 可以由编译器直接融合为单条 <strong>FMA（Fused Multiply-Add，<code>FFMA</code>）</strong> 指令！在占总计算量 90% 以上的无掩码块中，这个小技巧直接省下了整整一遍 $B_M \times B_N$ 的独立 <code>FMUL</code> 指令。</li>
+<li>而在 <code>STAGE == 2</code>（有掩码）时，被遮蔽位置必须先加上 <code>-1.0e6</code> 再求 <code>tl.max</code>，不能把未缩放的巨大负值滞后处理，因此才先乘再加掩码。</li>
+</ul>
+<hr>
+<h2 id="三因果掩码两阶段拆分stage-amp-1-与-stage-amp-2-的零开销之道">三、因果掩码两阶段拆分：<code>STAGE &amp; 1</code> 与 <code>STAGE &amp; 2</code> 的零开销之道</h2>
+<p>在自回归解码与预训练（<code>causal=True</code>）中，注意力矩阵 $P \in \mathbb{R}^{N \times N}$ 只有下三角（$i \ge j$）非零。如果把整张 $N \times N$ 矩阵按 $(B_M, B_N)$ 划分网格，每个块会自然落入三种几何区域：</p>
+<pre><code class="hljs language-text">                    K / V 列分块方向 (start_n = 0, BLOCK_N, 2*BLOCK_N, ...)
+                  +--------+--------+--------+--------+--------+--------+
+  start_m = 0     | ON-BND |  SKIP  |  SKIP  |  SKIP  |  SKIP  |  SKIP  |
+                  +--------+--------+--------+--------+--------+--------+
+  start_m = 1     | OFF-BD | ON-BND |  SKIP  |  SKIP  |  SKIP  |  SKIP  |
+                  +--------+--------+--------+--------+--------+--------+
+  start_m = 2     | OFF-BD | OFF-BD | ON-BND |  SKIP  |  SKIP  |  SKIP  |
+                  +--------+--------+--------+--------+--------+--------+
+  start_m = 3     | OFF-BD | OFF-BD | OFF-BD | ON-BND |  SKIP  |  SKIP  |
+                  +--------+--------+--------+--------+--------+--------+
+  start_m = 4     | OFF-BD | OFF-BD | OFF-BD | OFF-BD | ON-BND |  SKIP  |
+                  +--------+--------+--------+--------+--------+--------+
+  start_m = 5     | OFF-BD | OFF-BD | OFF-BD | OFF-BD | OFF-BD | ON-BND |
+                  +--------+--------+--------+--------+--------+--------+
+
+  [OFF-BD] STAGE == 1 : 0 &lt;= n &lt; start_m * BLOCK_M        -&gt; 100% 有效，零掩码指令，走 FMA 快速路径
+  [ON-BND] STAGE == 2 : start_m * BLOCK_M &lt;= n &lt; (start_m+1)*BLOCK_M -&gt; 仅此处执行下三角 mask + tl.where
+  [ SKIP ] 未进入循环  : n &gt;= (start_m + 1) * BLOCK_M      -&gt; 彻底跳过，零算力与零 HBM 流量消耗
+</code></pre>
+<p><code>_attn_fwd</code> 用了一个极其精巧的<strong>编译期常量位掩码</strong>（<code>STAGE: tl.constexpr</code>）在编译时静态特化这两种路径，运行时零分支开销：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>调用模式</th>
+<th>外层传入 <code>STAGE</code>（二进制）</th>
+<th><code>if STAGE &amp; 1</code> 分支（传入内循环的 <code>STAGE = 4 - STAGE</code>）</th>
+<th><code>if STAGE &amp; 2</code> 分支（传入内循环的 <code>STAGE = 2</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>causal=False</code></td>
+<td><code>1</code> (<code>0b01</code>)</td>
+<td>触发，内循环 <code>STAGE = 3</code> $\rightarrow$ 扫描 $[0, N_{\text{CTX}})$，无掩码</td>
+<td><strong>编译期死代码消除（不生成）</strong></td>
+</tr>
+<tr>
+<td><code>causal=True</code></td>
+<td><code>3</code> (<code>0b11</code>)</td>
+<td>触发，内循环 <code>STAGE = 1</code> $\rightarrow$ 扫描 $[0, \text{start\_m}\cdot B_M)$，无掩码</td>
+<td>触发，内循环 <code>STAGE = 2</code> $\rightarrow$ 扫描 $[\text{start\_m}\cdot B_M, (\text{start\_m}+1)\cdot B_M)$，施加下三角掩码</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>量化收益</strong>：以典型长序列 $N_{\text{CTX}} = 4096, B_M = 128$ 为例，全矩阵共 $32 \times 32 = 1024$ 个块。因果注意力直接跳过右上角 $496$ 个块；实际计算的 $528$ 个块中，有 <strong>$496$ 个块（占比 $93.9\%$）</strong>完全在 <code>STAGE == 1</code> 无掩码快速路径运行，仅 <strong>$32$ 个对角块（占比 $6.1\%$）</strong>需要执行掩码比较与 <code>tl.where</code>！当 $N_{\text{CTX}} = 16384$ 时，无掩码块占比更超过 <strong>$98.4\%$</strong>。</p>
+<div class="callout"><p><strong>为什么 <code>prune_invalid_configs</code> 在因果模式下必须强制 <code>BLOCK_M &gt;= BLOCK_N</code>？</strong>
+观察 <code>STAGE == 2</code> 的对角块边界：<code>lo = start_m * BLOCK_M</code>，<code>hi = (start_m + 1) * BLOCK_M</code>，内循环步长为 <code>BLOCK_N</code>。因为 <code>BLOCK_M</code> 与 <code>BLOCK_N</code> 都是 $2$ 的幂，只要满足 <code>BLOCK_M &gt;= BLOCK_N</code>，区间宽度 <code>hi - lo = BLOCK_M</code> 就一定是 <code>BLOCK_N</code> 的精确整数倍（例如 <code>128 / 64 = 2</code> 步），且 <code>lo</code> 也是 <code>BLOCK_N</code> 的整数倍，不会出现跨对角带越界或最后一步不对齐的问题。反之若 <code>BLOCK_M &lt; BLOCK_N</code>（如 <code>64 &lt; 128</code>），单步 <code>BLOCK_N</code> 会跨越两个 $Q$ 块的边界，破坏 <code>STAGE == 1</code> 与 <code>STAGE == 2</code> 的衔接！</p>
+</div>
+<hr>
+<h2 id="四片上-sram-分块数据流图解前向-amp-反向">四、片上 SRAM 分块数据流图解（前向 &amp; 反向）</h2>
+<h3 id="1-前向内核-attnfwd单-cta-硬件执行流水线">1. 前向内核 <code>_attn_fwd</code>：单 CTA 硬件执行流水线</h3>
+<pre><code class="hljs language-text">  HBM (Global Memory)                      SM 片上存储 (SRAM / Registers / TMEM)
+  ===================                      ====================================
+  Q[off_hz, start_m] ──(TMA 一次性加载)──►  q [BLOCK_M, HEAD_DIM] (全程驻留片上，不换出)
+                                            m_i = -inf, l_i = 1.0, acc = 0 (FP32)
+
+  ┌────────────────── for start_n in range(lo, hi, BLOCK_N) ───────────────────────┐
+  │                                                                                │
+  │  K[off_hz, start_n] ──(TMA 异步预取)──► k.T [HEAD_DIM, BLOCK_N]                │
+  │                                              │                                 │
+  │                                              ▼                                 │
+  │                                  [Tensor Core] qk = dot(q, k.T)   (FP32)       │
+  │                                              │                                 │
+  │                                              ▼  (STAGE==2 施加下三角掩码)        │
+  │                                  [Vector/SFU] m_ij, p = exp2(qk*scale - m_ij)  │
+  │                                               alpha = exp2(m_i - m_ij)         │
+  │                                               acc = acc * alpha[:, None]       │
+  │                                              │                                 │
+  │  V[off_hz, start_n] ──(TMA 异步预取)──► v [BLOCK_N, HEAD_DIM] (FP8 为转置加载)   │
+  │                                              │                                 │
+  │                                              ▼                                 │
+  │                                  [Tensor Core] acc = dot(p.to(dtype), v, acc)  │
+  │                                  [Vector]      l_i = l_i * alpha + sum(p, 1)   │
+  │                                                m_i = m_ij                      │
+  └────────────────────────────────────────────────────────────────────────────────┘
+                                                 │
+                                                 ▼  Epilogue (仅执行 1 次)
+  M[off_hz, start_m] ◄────(Coalesced Store)──── m_i + log2(l_i)     (FP32)
+  O[off_hz, start_m] ◄────(TMA Store)────────── (acc / l_i).to(dtype)
+</code></pre>
+<h3 id="2-反向内核-attnbwd零原子写的两阶段片上驻留架构">2. 反向内核 <code>_attn_bwd</code>：零原子写的两阶段片上驻留架构</h3>
+<pre><code class="hljs language-text">  [Preprocess Kernel: _attn_bwd_preprocess]
+  HBM: O, dO ──► 逐行点积 D_i = sum_d(O[i,d] * dO[i,d]) ──► 写回 HBM: Delta [Z, H, N_CTX]
+  Host 预处理: arg_k = K * (sm_scale / ln(2))
+
+  [Main Backward Kernel: _attn_bwd]  Grid = (N_CTX // 128, 1, BATCH * N_HEAD)
+  每个 CTA (pid) 串行执行以下两大阶段，各写各的独立输出块，全局零 Atomic Add：
+
+  ┌─── Phase 1: 计算 dK[pid], dV[pid] (固定 K,V 块 BLOCK_N1=128) ──────────────────┐
+  │  SRAM 驻留: k, v [128, D]；寄存器累加器: dk, dv [128, D] (FP32)                 │
+  │  Step 1a (若 CAUSAL): 沿 M 扫对角带 (步长 MASK_BLOCK_M1=16, MASK=True)          │
+  │  Step 1b (全下三角) : 沿 M 扫剩余行 (步长 BLOCK_M1=32,      MASK=False)         │
+  │  每步加载 Q^T, dO, M, D -&gt; 重算 P^T = exp2(k@Q^T - M)                           │
+  │         -&gt; dv += P^T @ dO;  dp^T = v @ dO^T;  ds^T = P^T*(dp^T - D)            │
+  │         -&gt; dk += ds^T @ Q                                                      │
+  │  写回 HBM: DV[pid] = dv;  DK[pid] = dk * sm_scale                              │
+  └────────────────────────────────────────────────────────────────────────────────┘
+                                        │ (同一 CTA 内复用硬件资源，无跨核同步开销)
+                                        ▼
+  ┌─── Phase 2: 计算 dQ[pid] (固定 Q,dO,M 块 BLOCK_M2=128) ────────────────────────┐
+  │  SRAM 驻留: q, do [128, D], m, D [128]；寄存器累加器: dq [128, D] (FP32)        │
+  │  Step 2a (若 CAUSAL): 沿 N 扫对角带 (步长 MASK_BLOCK_N2=16, MASK=True)          │
+  │  Step 2b (全左侧块) : 沿 N 扫左侧列 (步长 BLOCK_N2=32,      MASK=False)         │
+  │  每步加载 arg_K^T, V^T -&gt; 重算 P = exp2(q@arg_K^T - M)                          │
+  │         -&gt; dp = do @ V^T;  ds = P*(dp - D);  dq += ds @ arg_K                  │
+  │  写回 HBM: DQ[pid] = dq * ln(2)   &lt;-- 抵消 arg_k 中的 1/ln(2)！                │
+  └────────────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<hr>
+<h2 id="五反向传播代数全推导与神秘常数解密">五、反向传播代数全推导与“神秘常数”解密</h2>
+<p>阅读 <code>_attn_bwd</code> 源码时，初学者最容易产生三个疑问：</p>
+<ol>
+<li><code>Delta</code>（即 $D_i = \sum_d O_{id} dO_{id}$）是怎么推出来的？</li>
+<li>为什么最后 <code>dk</code> 乘的是 <code>sm_scale</code>，而 <code>dq</code> 乘的却是 <code>LN2</code>（$\ln 2$）？</li>
+<li>为什么反向要分成 <code>_attn_bwd_dkdv</code> 和 <code>_attn_bwd_dq</code> 两个不同的循环？</li>
+</ol>
+<p>下面给出从微积分到代码的零跳跃推导。</p>
+<h3 id="1-注意力梯度的标准矩阵微积分">1. 注意力梯度的标准矩阵微积分</h3>
+<p>前向关系为：</p>
+<p>\[\tilde{S} = \tau Q K^T, \qquad P = \text{softmax}_{\text{row}}(\tilde{S}), \qquad O = P V\]</p>
+<p>已知上游梯度 $dO = \frac{\partial \mathcal{L}}{\partial O} \in \mathbb{R}^{N \times d}$，应用链式法则：</p>
+<ol>
+<li>
+<p><strong>对 $V$ 与 $P$ 的梯度</strong>：
+\[dV = P^T dO, \qquad dP = dO V^T\]</p>
+</li>
+<li>
+<p><strong>通过行 Softmax 的雅可比向量积（$d\tilde{S}$）</strong>：
+对于第 $i$ 行，$P_{ij} = \frac{e^{\tilde{S}_{ij}}}{\sum_r e^{\tilde{S}_{ir}}}$，其偏导数为 $\frac{\partial P_{ik}}{\partial \tilde{S}_{ij}} = P_{ik}(\delta_{kj} - P_{ij})$。因此：
+\[d\tilde{S}_{ij} = \sum_{k=1}^{N} dP_{ik} \frac{\partial P_{ik}}{\partial \tilde{S}_{ij}} = \sum_{k=1}^{N} dP_{ik} P_{ik}(\delta_{kj} - P_{ij}) = P_{ij} \left( dP_{ij} - \sum_{k=1}^{N} P_{ik} dP_{ik} \right)\]</p>
+</li>
+<li>
+<p><strong>化简关键项 $D_i \triangleq \sum_k P_{ik} dP_{ik}$</strong>：
+直接代入 $dP_{ik} = \sum_{d} dO_{id} V_{kd}$，并交换求和顺序：
+\[D_i = \sum_{k=1}^{N} P_{ik} \sum_{r=1}^{d} dO_{ir} V_{kr} = \sum_{r=1}^{d} dO_{ir} \underbrace{\left(\sum_{k=1}^{N} P_{ik} V_{kr}\right)}_{=\,O_{ir}} = \sum_{r=1}^{d} O_{ir} \cdot dO_{ir}\]
+这就是 <code>_attn_bwd_preprocess</code> 中 <code>delta = tl.sum(o * do, axis=1)</code> 的精确由来！它把原本依赖整个 $N \times N$ 矩阵 $P$ 和 $dP$ 的规约，彻底降维成仅需读取 $O$ 和 $dO$ 的 $O(Nd)$ 逐行点积。</p>
+</li>
+<li>
+<p><strong>对 $Q$ 与 $K$ 的梯度</strong>：
+由 $\tilde{S} = \tau Q K^T$ 直接得到：
+\[dQ = \tau \cdot d\tilde{S} \cdot K, \qquad dK = \tau \cdot d\tilde{S}^T \cdot Q\]</p>
+</li>
+</ol>
+<h3 id="2-解密-argk-预缩放与-dk-smscale-dq-ln2">2. 解密 <code>arg_k</code> 预缩放与 <code>dk *= sm_scale</code> / <code>dq *= LN2</code></h3>
+<p>在 <code>backward(ctx, do)</code> 第 588–590 行，代码在启动内核前对 $K$ 做了全局预缩放：</p>
+<pre><code class="hljs language-python">RCP_LN2 = <span class="hljs-number">1.4426950408889634</span>  <span class="hljs-comment"># = 1.0 / ln(2)</span>
+arg_k = k * (ctx.sm_scale * RCP_LN2)
+</code></pre>
+<p>记缩放常数 $\beta \triangleq \frac{\tau}{\ln 2}$，则核函数内部看到的张量实际上是 $K_{\text{arg}} = \beta K$。现在逐行追踪它对四处矩阵乘的影响：</p>
+<ol>
+<li><strong>重计算 $P$ 与 $P^T$</strong>：
+\[K_{\text{arg}} Q^T = \frac{\tau}{\ln 2} K Q^T = \tau' K Q^T \implies \text{exp2}\!\left(K_{\text{arg}} Q^T - M^T\right) = P^T \quad (\text{精确无系数误差})\]
+同理 $Q K_{\text{arg}}^T$ 经 <code>exp2(qk - m)</code> 精确还原 $P$。因此，内循环中<strong>完全省去了对每次 <code>qk</code> / <code>qkT</code> 乘以 <code>qk_scale</code> 的指令</strong>！</li>
+<li><strong>计算 $dV$</strong>：<code>dv += dot(pT, do)</code> 给出精确的 $P^T dO$，尾声无需任何缩放。</li>
+<li><strong>计算 $dK$</strong>：由于 $Q$ 并未被预缩放，<code>_attn_bwd_dkdv</code> 累加得到的是
+\[\text{dk}_{\text{acc}} = d\tilde{S}^T Q\]
+与真实梯度 $dK = \tau \cdot d\tilde{S}^T Q$ 恰好差一个因子 $\tau = \text{sm\_scale}$，因此第 449 行执行：<pre><code class="hljs language-python">dk *= sm_scale
+</code></pre>
+</li>
+<li><strong>计算 $dQ$</strong>：在 <code>_attn_bwd_dq</code> 第 358 行，右操作数 <code>tl.trans(kT)</code> 来自预缩放后的 $K_{\text{arg}} = \frac{\tau}{\ln 2} K$！因此累加得到的是
+\[\text{dq}_{\text{acc}} = d\tilde{S} \cdot K_{\text{arg}} = \frac{\tau}{\ln 2} d\tilde{S} K = \frac{1}{\ln 2} dQ\]
+与真实梯度 $dQ$ 恰好多了因子 $\frac{1}{\ln 2}$，因此第 499 行执行：<pre><code class="hljs language-python">dq *= LN2  <span class="hljs-comment"># LN2 = 0.6931471824645996 = ln(2)</span>
+</code></pre>
+将 $\frac{1}{\ln 2}$ 精确抵消！</li>
+</ol>
+<h3 id="3-为什么双循环拆开能消灭-global-atomic-add">3. 为什么双循环拆开能消灭 Global Atomic Add？</h3>
+<p>如果试图在单个循环里同时算完 $dK, dV, dQ$：</p>
+<ul>
+<li>固定 $(K_j, V_j)$ 遍历 $Q_i$ 时，$dK_j$ 和 $dV_j$ 是当前 CTA 独占的，但第 $i$ 行的 $dQ_i$ 会被所有 $j = 1, \dots, T_c$ 的 CTA 同时写入，被迫使用代价高昂的全局 <code>atomicAdd</code>（FlashAttention-1 的痛点）；</li>
+<li>反之，若固定 $Q_i$ 遍历 $(K_j, V_j)$，则更新 $dK_j, dV_j$ 又需要全局 <code>atomicAdd</code>。</li>
+</ul>
+<p>本教程的 <code>_attn_bwd</code> 采用了简洁高效的 <strong>Owner-Computes 双阶段分离策略</strong>：</p>
+<ul>
+<li>启动 <code>grid = (N_CTX // 128, 1, BATCH * N_HEAD)</code>，且令 <code>BLOCK_N1 == BLOCK_M2 == 128</code>。</li>
+<li>每个 <code>pid</code> 先把第 <code>pid</code> 块 $K, V$ 钉在 SRAM，扫描 $Q, dO$ 算出独占的 <code>DK[pid], DV[pid]</code>；随后把第 <code>pid</code> 块 $Q, dO, M$ 钉在 SRAM，扫描 $K, V$ 算出独占的 <code>DQ[pid]</code>。</li>
+<li>代价是重计算了一次 $QK^T$（反向总计 5 次 GEMM 相当于前向的 $2.5\times$ FLOPs），换来的是 <strong>100% 冲突无关的合并写回（Coalesced Store）</strong> 与 <strong>更小的单阶段活跃寄存器压力</strong>（因为 Phase 1 不必同时保活 <code>dq, q</code> 累加器，Phase 2 不必同时保活 <code>dk, dv, k, v</code> 累加器）。</li>
+</ul>
+<hr>
+<h2 id="六hopper-blackwell-前沿硬件特性tmawarp-specialization-与-fp8-布局">六、Hopper / Blackwell 前沿硬件特性：TMA、Warp Specialization 与 FP8 布局</h2>
+<p>现代 NVIDIA Hopper（SM90）与 Blackwell（SM100）GPU 在片上数据通路与异步计算单元上发生了代际演进。你可以通过下方交互架构面板直观对比三代架构的流水线与共享内存预算差异：</p>
+<div data-widget="triton-gluon-pipeline"></div>
+<h3 id="1-主机端-tma-描述符tensordescriptor与-autotune-pre-hook-协同">1. 主机端 TMA 描述符（<code>TensorDescriptor</code>）与 Autotune Pre-Hook 协同</h3>
+<p>在 Hopper/Blackwell 上，硬件 <strong>张量内存加速器（TMA）</strong> 允许单条指令异步把二维块从 HBM 搬运到 SMEM，并由硬件自动处理越界补零与 Swizzle 排布（消除 SMEM Bank Conflict），省去所有线程级地址算术与掩码谓词。</p>
+<p>然而，TMA 需要在主机端（Host）预先创建包含 <code>block_shape</code> 的描述符对象 <code>TensorDescriptor</code>，而 <code>BLOCK_M</code>、<code>BLOCK_N</code> 直到 <code>@triton.autotune</code> 遍历候选配置时才能确定。官方代码用一套“<strong>占位符 + <code>pre_hook</code></strong>”的优雅模式解耦了这一矛盾：</p>
+<ol>
+<li>在 <code>_attention.forward</code> 中先用 <code>dummy_block = [1, 1]</code> 创建 <code>desc_q, desc_k, desc_v, desc_o</code>；</li>
+<li>每个 <code>triton.Config</code> 绑定 <code>pre_hook=_host_descriptor_pre_hook</code>；</li>
+<li>Autotune 每次尝试新配置前回调 <code>_host_descriptor_pre_hook(nargs)</code>，即时将四个描述符的 <code>block_shape</code> 改写为当前配置的 <code>[BLOCK_M, HEAD_DIM]</code> / <code>[BLOCK_N, HEAD_DIM]</code>；</li>
+<li>若运行在“Hopper + <code>warp_specialize=True</code>”或 Ampere/HIP 等不走主机描述符的场景，外层直接传入原始张量指针，由核函数内的 <code>_maybe_make_tensor_desc</code> 统一调用 <code>tl.make_tensor_descriptor</code> 创建设备端描述符，并通过 <code>triton.set_allocator(alloc_fn)</code> 为设备端 TMA 元数据提供全局暂存空间。</li>
+</ol>
+<h3 id="2-warp-specialization-与-blackwell-寄存器tmem-极致微调">2. Warp Specialization 与 Blackwell 寄存器/TMEM 极致微调</h3>
+<p>代码中有三处极具实战价值的 Blackwell（SM100）特化优化：</p>
+<ol>
+<li><strong>内循环开启 <code>warp_specialize</code></strong>：
+<code>for start_n in tl.range(lo, hi, BLOCK_N, warp_specialize=warp_specialize):</code>
+Triton 编译器自动将 CTA 内的 Warp 划分为 <strong>Producer（专职发 TMA 拷贝）</strong> 与 <strong>Consumer（专职驱动 Tensor Core MMA 与 Softmax SFU）</strong>，两者通过硬件异步屏障（<code>mbarrier</code>）解耦重叠执行，彻底隐藏 HBM 延迟。</li>
+<li><strong>动态控制寄存器上限（<code>maxnreg</code>）</strong>：<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> is_blackwell() <span class="hljs-keyword">and</span> warp_specialize:
+    <span class="hljs-keyword">if</span> HEAD_DIM_K == <span class="hljs-number">128</span> <span class="hljs-keyword">and</span> q.dtype == torch.float16:
+        extra_kern_args[<span class="hljs-string">&quot;maxnreg&quot;</span>] = <span class="hljs-number">168</span>
+    <span class="hljs-keyword">else</span>:
+        extra_kern_args[<span class="hljs-string">&quot;maxnreg&quot;</span>] = <span class="hljs-number">80</span>
+</code></pre>
+在 Blackwell 上，矩阵乘累加器直接驻留于每 SM 独立的 <strong>256 KB 专用张量内存（TMEM）</strong> 而不再霸占通用寄存器堆！显式设定 <code>maxnreg</code> 可防止编译器过度分配通用寄存器导致 Occupancy 下降，同时为 <code>HEAD_DIM=128, FP16</code> 留出足够寄存器用于 Softmax 向量计算。</li>
+<li><strong>累加器两半拆分重缩放（Lines 85–91）</strong>：<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> IS_HOPPER <span class="hljs-keyword">and</span> warp_specialize <span class="hljs-keyword">and</span> BLOCK_M == <span class="hljs-number">128</span> <span class="hljs-keyword">and</span> HEAD_DIM == <span class="hljs-number">128</span>:
+    BM: tl.constexpr = acc.shape[<span class="hljs-number">0</span>]
+    BN: tl.constexpr = acc.shape[<span class="hljs-number">1</span>]
+    acc0, acc1 = acc.reshape([BM, <span class="hljs-number">2</span>, BN // <span class="hljs-number">2</span>]).permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>).split()
+    acc0 = acc0 * alpha[:, <span class="hljs-literal">None</span>]
+    acc1 = acc1 * alpha[:, <span class="hljs-literal">None</span>]
+    acc = tl.join(acc0, acc1).permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>).reshape([BM, BN])
+</code></pre>
+当 <code>BLOCK_M=128, HEAD_DIM=128</code> 时，FP32 累加器 <code>acc</code> 含 $16384$ 个浮点数（$64\ \text{KB}$）。在 Blackwell <code>tcgen05</code> 架构上，将 <code>acc</code> 沿列维对半切为 <code>acc0</code>、<code>acc1</code> 两个 <code>[128, 64]</code> 子块依次从 TMEM 读入寄存器乘以 <code>alpha</code> 再写回，可以将峰值通用寄存器占用直接砍半，并让编译器把第一半的向量缩放与第二半的 TMEM 加载流水线重叠！</li>
+</ol>
+<h3 id="3-fp8float8e5m2下-v-的物理转置布局秘密">3. FP8（<code>float8_e5m2</code>）下 $V$ 的物理转置布局秘密</h3>
+<p>在测试与基准代码中，FP8 模式对 $V$ 做了看似奇怪的“两次 permute”操作：</p>
+<pre><code class="hljs language-python">v = v.permute(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>).contiguous()  <span class="hljs-comment"># 物理内存重排为 [Z, H, HEAD_DIM, N_CTX] 连续</span>
+v = v.permute(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>)               <span class="hljs-comment"># 逻辑形状恢复为 [Z, H, N_CTX, HEAD_DIM]</span>
+v = v.to(torch.float8_e5m2)
+</code></pre>
+<p>为什么要这么做？</p>
+<ul>
+<li>在 Hopper WGMMA 指令集中，<strong>FP8 矩阵乘（<code>wgmma.mma_async.sync.aligned.m64nNk32.f32.e5m2.e5m2</code>）要求右操作数 $B$ 在共享内存中必须是 K-major（列主序/转置连续）布局</strong>，硬件不支持非转置的 FP8 右操作数！</li>
+<li>对于第一场矩阵乘 $Q K^T$，$K$ 原本按 <code>HEAD_DIM</code> 连续，转置后 $K^T$ 恰好满足 K-major 约束（代码 <code>desc_k.load([offsetk_y, 0]).T</code> 直接满足）。</li>
+<li>但对于第二场矩阵乘 $P V$，归约维是 <code>BLOCK_N</code>（即序列维 <code>N_CTX</code>）！若 $V$ 仍按行主序 <code>[N_CTX, HEAD_DIM]</code> 存储，则 <code>N_CTX</code> 维跨步为 <code>HEAD_DIM</code> 而非 <code>1</code>，违反 Hopper FP8 WGMMA 约束。</li>
+<li>因此，通过上述双 <code>permute</code> 让 $V$ 在物理内存中沿 <code>N_CTX</code> 连续（物理形状 <code>[Z*H*HEAD_DIM, N_CTX]</code>，跨步 <code>[N_CTX, 1]</code>），再令 <code>desc_v</code> 按 <code>block_shape = [HEAD_DIM, BLOCK_N]</code> 加载并转置：<pre><code class="hljs language-python">v = desc_v.load([off_hz * HEAD_DIM, start_n]).T
+</code></pre>
+这样 TMA 直接将 $V^T$ 连续搬入 SMEM，<code>.T</code> 仅改变布局元数据而零拷贝地满足 Hopper FP8 WGMMA 的 K-major 硬件要求！而代码注释也特别提醒：到了 Blackwell（<code>tcgen05</code>），硬件终于放开了这一限制，原生支持非转置 FP8 $V$。</li>
+</ul>
+<hr>
+<h2 id="七官方-8-组基准测试曲线深度硬件诊断">七、官方 8 组基准测试曲线深度硬件诊断</h2>
+<p>以下 8 张性能曲线来自 Triton 官方文档 CI 流水线的真实运行结果（<code>BATCH=4, N_HEADS=32</code>，<code>N_CTX</code> 从 $1024$ 扫描至 $16384$）。用系统性能工程的眼光审视这些真实图表，能看到远超普通教程的深层硬件真相：</p>
+<h3 id="第一组headdim-64前向与反向">第一组：<code>HEAD_DIM = 64</code>（前向与反向）</h3>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_06-fused-attention_001.png" alt="官方基准图 1：HEAD_DIM=64，前向，因果掩码（causal=True）；FP16 从 112 攀升至 164 TFLOPS，FP8 从 80 攀升至 122 TFLOPS" loading="lazy" /><figcaption>官方基准图 1：HEAD_DIM=64，前向，因果掩码（causal=True）；FP16 从 112 攀升至 164 TFLOPS，FP8 从 80 攀升至 122 TFLOPS</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_06-fused-attention_002.png" alt="官方基准图 2：HEAD_DIM=64，前向，非因果（causal=False）；FP16 从 142 攀升至 159 TFLOPS，FP8 从 105 攀升至 124 TFLOPS" loading="lazy" /><figcaption>官方基准图 2：HEAD_DIM=64，前向，非因果（causal=False）；FP16 从 142 攀升至 159 TFLOPS，FP8 从 105 攀升至 124 TFLOPS</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_06-fused-attention_003.png" alt="官方基准图 3：HEAD_DIM=64，反向，因果掩码（causal=True）；FP16/FP8 均走 FP16 反向路径，从 54 攀升至 93 TFLOPS" loading="lazy" /><figcaption>官方基准图 3：HEAD_DIM=64，反向，因果掩码（causal=True）；FP16/FP8 均走 FP16 反向路径，从 54 攀升至 93 TFLOPS</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_06-fused-attention_004.png" alt="官方基准图 4：HEAD_DIM=64，反向，非因果（causal=False）；从 74 攀升至 94 TFLOPS" loading="lazy" /><figcaption>官方基准图 4：HEAD_DIM=64，反向，非因果（causal=False）；从 74 攀升至 94 TFLOPS</figcaption></figure>
+<h3 id="第二组headdim-128前向与反向">第二组：<code>HEAD_DIM = 128</code>（前向与反向）</h3>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_06-fused-attention_005.png" alt="官方基准图 5：HEAD_DIM=128，前向，因果掩码（causal=True）；FP16 从 113 攀升至 167 TFLOPS，FP8 从 96 攀升至 136 TFLOPS" loading="lazy" /><figcaption>官方基准图 5：HEAD_DIM=128，前向，因果掩码（causal=True）；FP16 从 113 攀升至 167 TFLOPS，FP8 从 96 攀升至 136 TFLOPS</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_06-fused-attention_006.png" alt="官方基准图 6：HEAD_DIM=128，前向，非因果（causal=False）；FP16 从 143 攀升至 166 TFLOPS，FP8 从 119 攀升至 134 TFLOPS" loading="lazy" /><figcaption>官方基准图 6：HEAD_DIM=128，前向，非因果（causal=False）；FP16 从 143 攀升至 166 TFLOPS，FP8 从 119 攀升至 134 TFLOPS</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_06-fused-attention_007.png" alt="官方基准图 7：HEAD_DIM=128，反向，因果掩码（causal=True）；无 Autotune 且固定 NUM_STAGES=5 导致严重寄存器溢出，吞吐仅 2.33–2.58 TFLOPS" loading="lazy" /><figcaption>官方基准图 7：HEAD_DIM=128，反向，因果掩码（causal=True）；无 Autotune 且固定 NUM_STAGES=5 导致严重寄存器溢出，吞吐仅 2.33–2.58 TFLOPS</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_06-fused-attention_008.png" alt="官方基准图 8：HEAD_DIM=128，反向，非因果（causal=False）；同图 7，固定超参触发寄存器溢出，吞吐仅 2.48–2.59 TFLOPS" loading="lazy" /><figcaption>官方基准图 8：HEAD_DIM=128，反向，非因果（causal=False）；同图 7，固定超参触发寄存器溢出，吞吐仅 2.48–2.59 TFLOPS</figcaption></figure>
+<div class="callout"><p><strong>四大关键硬件现象深度诊断</strong>：</p>
+<ol>
+<li><strong>为什么图 1/2/5/6 中 FP8 反而比 FP16 慢（~122–136 vs ~164–167 TFLOPS）？</strong>
+观察曲线峰值（FP16 约 166 TFLOPS）可知，官方文档构建机使用的是 <strong>Ampere 架构 GPU（如 A100，FP16 Tensor Core 峰值 312 TFLOPS）</strong>。Ampere 缺乏原生 FP8 Tensor Core（Hopper SM90 才引入），Triton 在 SM80 上执行 FP8 <code>tl.dot</code> 时必须在寄存器内将其软件反量化（Upcast）回 FP16 再喂给 MMA 单元，多出的转换指令与寄存器压力反而拉低了吞吐！在 H100 / B200 上运行同一代码，原生 FP8 Tensor Core 可轻松将前向吞吐推至 FP16 的 <strong>1.8×–2.0×</strong>。</li>
+<li><strong>为什么短序列（<code>N_CTX=1024</code>）时 <code>causal=True</code> 明显低于 <code>causal=False</code>（图 1 112 vs 图 2 142 TFLOPS）？</strong>
+因果掩码下不同 <code>start_m</code> 的 CTA 工作量呈线性阶梯分布（第 0 块只算 1 步，最后一块算满 $N/B_M$ 步）。序列短时总 CTA 波次少，最后几个重负载 CTA 产生严重的<strong>尾延迟（Tail Effect）与负载不均</strong>；随着 <code>N_CTX</code> 增至 8K–16K，大量 CTA 填满多轮调度波次，负载不均被平摊，因果前向吞吐反超非因果（图 5 的 167 vs 图 6 的 166 TFLOPS）。</li>
+<li><strong>为什么图 3/4 中蓝线（FP8）和红线（FP16）完全重合？</strong>
+查看 <code>bench_flash_attention</code> 第 762 行：<code>if mode == &quot;fwd&quot; and &quot;fp8&quot; in provider:</code>——基准脚本仅在前向模式执行 FP8 转换，反向模式两条曲线运行的都是完全相同的 FP16 反向内核。</li>
+<li><strong>为什么图 7/8（<code>HEAD_DIM=128</code> 反向）断崖式暴跌至 2.5 TFLOPS？</strong>
+这是一个教科书级的<strong>非调优硬编码引发寄存器溢出（Register Spilling）案例</strong>！与前向拥有完整 <code>@triton.autotune</code> 不同，<code>_attn_bwd</code> 在 <code>backward()</code> 中硬编码了 <code>BLOCK_M1=32, BLOCK_N1=128, BLOCK_M2=128, BLOCK_N2=32, NUM_WARPS=4, NUM_STAGES=5</code>。当 <code>HEAD_DIM</code> 从 64 翻倍至 128 时，片上驻留的 <code>k, v</code>、<code>dk, dv</code> 以及 <code>NUM_STAGES=5</code> 级软件流水线缓冲的活跃变量瞬间冲破单线程 255 寄存器硬上限，触发灾难性的 Local Memory（HBM 溢出区）反复读写！工程实践中只需为 <code>_attn_bwd</code> 加上 <code>@triton.autotune</code> 并在 <code>HEAD_DIM=128</code> 时下调 <code>num_stages</code> 至 <code>2</code> 或 <code>3</code>（或增大 <code>num_warps=8</code> / 减小 <code>BLOCK_N1=64</code>），即可立刻恢复至 ~100+ TFLOPS。</li>
+</ol>
+</div>
+<hr>
+<h2 id="八深度推导与自测思考题">八、深度推导与自测思考题</h2>
+<details class="problem-details"><summary>自测题 1：在线 Softmax 归纳证明与 <code>l_i = 1.0</code> 初始化的数值边界分析</summary><div class="details-body"><p><strong>问题</strong>：</p>
+<ol>
+<li>请用数学归纳法严格证明：执行完 <code>_attn_fwd_inner</code> 全部 $T_c$ 次迭代并在尾声计算 <code>acc / l_i[:, None]</code> 后，所得结果与标准全局 Softmax 注意力 $O_i = \text{softmax}(\tau Q_i K^T) V$ 严格等价（忽略浮点舍入）。</li>
+<li>在 <code>_attn_fwd</code> 第 214–215 行，为何将 <code>l_i</code> 初始化为 <code>1.0</code> 而不是数学直觉上的 <code>0.0</code>？如果遇到某一行所有输入分数都被掩码为极小负值，二者表现有何差异？</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<p><strong>1. 数学归纳法证明</strong>：</p>
+<p>设第 $j$ 步后满足归纳假设：
+\[m^{(j)} = \max_{1 \le r \le j} \max_c s_c^{(r)}, \qquad l^{(j)} = \sum_{r=1}^{j} \sum_{c=1}^{B_N} 2^{s_c^{(r)} - m^{(j)}}, \qquad \tilde{o}^{(j)} = \sum_{r=1}^{j} \sum_{c=1}^{B_N} 2^{s_c^{(r)} - m^{(j)}} V_{r,c}\]</p>
+<ul>
+<li>
+<p><strong>基础步（$j = 1$）</strong>：
+初始 $m^{(0)} = -\infty,\ l^{(0)} = 1.0,\ \tilde{o}^{(0)} = \mathbf{0}$。假设第一块存在有限分数，则 $m^{(1)} = \max_c s_c^{(1)} > -\infty$，故 $\alpha^{(1)} = 2^{-\infty - m^{(1)}} = 0$。于是：
+\[l^{(1)} = 0 \cdot 1.0 + \sum_c 2^{s_c^{(1)} - m^{(1)}} = \sum_c 2^{s_c^{(1)} - m^{(1)}}, \qquad \tilde{o}^{(1)} = 0 \cdot \mathbf{0} + \sum_c 2^{s_c^{(1)} - m^{(1)}} V_{1,c}\]
+基础步严格成立。</p>
+</li>
+<li>
+<p><strong>归纳步（$j-1 \to j$）</strong>：
+令 $m^{(j)} = \max(m^{(j-1)}, \max_c s_c^{(j)})$，$\alpha^{(j)} = 2^{m^{(j-1)} - m^{(j)}}$。代入递推式：
+\[\begin{aligned}
+  l^{(j)} &= 2^{m^{(j-1)} - m^{(j)}} \sum_{r=1}^{j-1} \sum_c 2^{s_c^{(r)} - m^{(j-1)}} + \sum_c 2^{s_c^{(j)} - m^{(j)}} = \sum_{r=1}^{j} \sum_c 2^{s_c^{(r)} - m^{(j)}} \\
+  \tilde{o}^{(j)} &= 2^{m^{(j-1)} - m^{(j)}} \sum_{r=1}^{j-1} \sum_c 2^{s_c^{(r)} - m^{(j-1)}} V_{r,c} + \sum_c 2^{s_c^{(j)} - m^{(j)}} V_{j,c} = \sum_{r=1}^{j} \sum_c 2^{s_c^{(r)} - m^{(j)}} V_{r,c}
+  \end{aligned}\]
+指数项中的 $m^{(j-1)}$ 精确消去，归纳假设对所有 $j \in \{1, \dots, T_c\}$ 成立。</p>
+</li>
+<li>
+<p><strong>尾声除法</strong>：
+当 $j = T_c$ 时，分子分母同乘 $2^{m^{(T_c)}}$ 即得：
+\[\frac{\tilde{o}^{(T_c)}}{l^{(T_c)}} = \frac{\sum_{k=1}^{N} 2^{\tau' (QK^T)_{ik}} V_k}{\sum_{k=1}^{N} 2^{\tau' (QK^T)_{ik}}} = \frac{\sum_{k=1}^{N} e^{\tau (QK^T)_{ik}} V_k}{\sum_{k=1}^{N} e^{\tau (QK^T)_{ik}}} = O_i \quad \blacksquare\]</p>
+</li>
+</ul>
+<p><strong>2. 为何初始化 <code>l_i = 1.0</code></strong>：</p>
+<ul>
+<li>在正常有数据的第一轮迭代中，<code>alpha = exp2(-inf - m_ij) = 0.0</code>，由于 IEEE 754 中 <code>1.0 * 0.0 = 0.0</code>，<code>l_i = 1.0</code> 与 <code>l_i = 0.0</code> 在正常路径结果完全一致。</li>
+<li>区别出现在<strong>空循环或全被掩码的退化行</strong>（例如变长序列 padding 行、或自定义掩码导致某行没有任何合法 key）：如果循环未更新 <code>l_i</code>，初始化为 <code>0.0</code> 会导致尾声 <code>tl.math.log2(0.0) = -inf</code> 以及 <code>acc / 0.0 = 0.0 / 0.0 = NaN</code>，进而污染反向传播梯度；而初始化为 <code>1.0</code> 时，<code>log2(1.0) = 0.0</code> 且 <code>0.0 / 1.0 = 0.0</code>，安全避免除零产生 <code>NaN</code>。</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>自测题 2：反向传播 <code>2.5×</code> FLOPs 核算与 <code>BLK_SLICE_FACTOR</code> 对角分块机制</summary><div class="details-body"><p><strong>问题</strong>：</p>
+<ol>
+<li>在 <code>bench_flash_attention</code> 第 784–789 行中，为何反向传播的总 FLOPs 系数设定为前向的 <code>2.5</code> 倍（注释 <code># 2.0(bwd) + 0.5(recompute)</code>）？如果考虑 <code>_attn_bwd</code> 实际执行了 Phase 1 和 Phase 2 两次重计算，实际硬件执行的 GEMM 次数与基准统计口径有何异同？</li>
+<li>在 <code>_attn_bwd</code> 中，<code>BLOCK_N1 = 128, BLOCK_M1 = 32, BLK_SLICE_FACTOR = 2</code>。在 <code>CAUSAL=True</code> 模式下，请分别计算第 <code>pid</code> 个 CTA 在 Phase 1（<code>dK, dV</code>）中 <code>MASK=True</code> 与 <code>MASK=False</code> 两段各迭代了多少步？总计访问了多少行 $Q$？</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<p><strong>1. 基准口径 <code>2.5×</code> vs 实际执行 <code>3.0×</code> 的差异</strong>：</p>
+<ul>
+<li>标准注意力前向包含 <strong>2 次 GEMM</strong>：$S = QK^T$（$2N^2d$ FLOPs）与 $O = PV$（$2N^2d$ FLOPs），合计 $4N^2d$ FLOPs。</li>
+<li>标准注意力反向传播从数学定义上需要 <strong>4 次核心梯度 GEMM</strong>：$dV = P^T dO$、$dP = dO V^T$、$dK = dS^T Q$、$dQ = dS K$，合计 $8N^2d$ FLOPs（即前向的 <code>2.0×</code>）。</li>
+<li>FlashAttention 业界统一的有效算法 FLOPs 基准口径（与 Dao 的 FlashAttention-2 论文及官方 <code>flash_attn</code> 评测一致）额外计入 <strong>1 次重计算 $QK^T$</strong>（$2N^2d$ FLOPs，即前向的 <code>0.5×</code>），因此统一折算为 $2.0 + 0.5 = 2.5\times$（总计 $10N^2d$ FLOPs，因果模式下再乘 $0.5$）。</li>
+<li><strong>值得注意的工程细节</strong>：教程中的 <code>_attn_bwd</code> 为了彻底消除全局 <code>atomicAdd</code>，在 Phase 1（<code>_attn_bwd_dkdv</code>）重算了一次 <code>qkT = dot(k, qT)</code>，在 Phase 2（<code>_attn_bwd_dq</code>）又重算了一次 <code>qk = dot(q, kT)</code>，实际硬件共执行了 <strong>6 次 GEMM（$12N^2d$ FLOPs，即前向的 $3.0\times$）</strong>！基准脚本仍严格沿用业界统一的 <code>2.5×</code> 有效 FLOPs 分子（衡量端到端算法有效吞吐，确保与 <code>flash_attn</code> 公平对比），这也是为何反向 TFLOPS 看起来略低于前向的部分原因之一。</li>
+</ul>
+<p><strong>2. Phase 1（<code>dK, dV</code>）因果步数精确核算</strong>：</p>
+<ul>
+<li>已知 <code>BLOCK_N1 = 128</code>，<code>BLOCK_M1 = 32</code>，<code>BLK_SLICE_FACTOR = 2</code>，则对角掩码步长为 <code>MASK_BLOCK_M1 = 32 // 2 = 16</code>。</li>
+<li>当前 CTA 固定列区间 <code>[start_n, start_n + 128)</code>，其中 <code>start_n = pid * 128</code>。</li>
+<li><strong><code>MASK=True</code> 对角阶段</strong>：
+<ul>
+<li><code>start_m = start_n</code>；</li>
+<li><code>num_steps = BLOCK_N1 // MASK_BLOCK_M1 = 128 // 16 = 8</code> 步；</li>
+<li>覆盖行区间 <code>[start_n, start_n + 128)</code>（共 $128$ 行 $Q$），每步计算 <code>128 × 16</code> 的 <code>pT</code> 并应用下三角因果掩码 <code>offs_m &gt;= offs_n</code>。</li>
+</ul>
+</li>
+<li><strong><code>MASK=False</code> 非掩码阶段</strong>：
+<ul>
+<li><code>start_m</code> 推进至 <code>start_n + 8 * 16 = start_n + 128</code>；</li>
+<li><code>num_steps = (N_CTX - (start_n + 128)) // 32</code> 步；</li>
+<li>覆盖行区间 <code>[start_n + 128, N_CTX)</code>，此处恒有 $m \ge n$，零掩码指令全速推进。</li>
+</ul>
+</li>
+<li>两段合计精确访问 <code>[start_n, N_CTX)</code> 共 $N_{\text{CTX}} - 128 \cdot \text{pid}$ 行 $Q$，无任何遗漏或重叠。</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>自测题 3：片上 SRAM 容量估算与 <code>HEAD_DIM=128</code> 反向寄存器溢出（图 7/8）修复方案</summary><div class="details-body"><p><strong>问题</strong>：
+参考官方基准图 7 与图 8（<code>HEAD_DIM=128, mode=&quot;bwd&quot;</code> 暴跌至 ~2.5 TFLOPS），请计算当前 <code>_attn_bwd</code> 固定配置（<code>BLOCK_M1=32, BLOCK_N1=128, BLOCK_M2=128, BLOCK_N2=32, HEAD_DIM=128, NUM_WARPS=4, NUM_STAGES=5</code>）在 SMEM 与单线程寄存器堆上的资源消耗，解释为何触发性能雪崩，并给出具体的 Triton 代码修复方案。</p>
+<p><strong>参考解答</strong>：</p>
+<p><strong>1. 寄存器与 SMEM 资源定量分析</strong>：</p>
+<p>以 <code>HEAD_DIM = 128</code>、FP16 输入、FP32 累加器、<code>NUM_WARPS = 4</code>（共 $4 \times 32 = 128$ 个线程）为例：</p>
+<ul>
+<li><strong>Phase 1 仅累加器占用的通用寄存器</strong>：
+<ul>
+<li><code>dk</code> (<code>[128, 128]</code> FP32) $= 16384$ 个 32-bit 寄存器；</li>
+<li><code>dv</code> (<code>[128, 128]</code> FP32) $= 16384$ 个 32-bit 寄存器；</li>
+<li>仅 <code>dk + dv</code> 两个常驻累加器就消耗 $32768$ 个 32-bit 寄存器，均摊到 $128$ 个线程上，<strong>每线程仅累加器就已占满 $32768 / 128 = 256$ 个寄存器！</strong></li>
+</ul>
+</li>
+<li><strong>硬件硬上限冲突</strong>：NVIDIA GPU（从 Volta 到 Blackwell）单线程物理通用寄存器上限严格为 <strong>255 个 32-bit 寄存器</strong>！</li>
+<li>一旦加上循环内的 <code>k, v</code> 片段、<code>qT, do</code>、<code>qkT, pT, dpT, dsT</code>（<code>[128, 32]</code> FP32 又是 $4096$ 个值 $= 32$ 寄存器/线程）以及 <code>NUM_STAGES = 5</code> 级软件流水线所需的地址/状态寄存器，每线程需求超过 <strong>320+ 个寄存器</strong>，远远超出 255 上限！</li>
+<li><strong>后果</strong>：PTXAS 编译器被迫将大量累加器元素 <strong>Spill（溢出）到 Local Memory</strong>（物理上位于低速 HBM，走 L1/L2 缓存但带宽极低且放大访存量），在 <code>for blk_idx in range(num_steps)</code> 每次迭代中反复把 <code>dk, dv</code> 往返 HBM 读写，导致算力从 ~100 TFLOPS 断崖式暴跌至 ~2.5 TFLOPS（与图 7/8 实测完全吻合！）。</li>
+</ul>
+<p>而 <code>HEAD_DIM = 64</code> 时（图 3/4），<code>dk + dv</code> 合计仅 $2 \times 128 \times 64 / 128 = 128$ 寄存器/线程，完美留在 255 上限之内，因此能跑出 94 TFLOPS！</p>
+<p><strong>2. 生产级修复方案</strong>：</p>
+<ol>
+<li><strong>增加 <code>num_warps</code> 分摊寄存器压力</strong>：将 <code>HEAD_DIM=128</code> 时的 <code>NUM_WARPS</code> 从 <code>4</code> 提升至 <code>8</code>（$256$ 线程），<code>dk + dv</code> 均摊直接减半至 $128$ 寄存器/线程，彻底消除溢出；</li>
+<li><strong>缩小常驻块尺寸</strong>：或将 <code>BLOCK_N1</code> / <code>BLOCK_M2</code> 从 <code>128</code> 降至 <code>64</code>（<code>BLOCK_M1=32, BLOCK_N1=64, BLOCK_M2=64, BLOCK_N2=32</code>），使 <code>dk + dv</code> 同样降至 $128$ 寄存器/线程；</li>
+<li><strong>降低 <code>NUM_STAGES</code> 并接入 <code>@triton.autotune</code></strong>：将 <code>NUM_STAGES</code> 从硬编码的 <code>5</code> 调整为按 <code>HEAD_DIM</code> 搜索 <code>[2, 3]</code>，避免 5 级预取缓冲同时挤爆 SMEM 容量（<code>5 stages × (32×128×2B × 2 tensors) = 80 KB</code> + 驻留 <code>k, v</code> $64\ \text{KB} = 144\ \text{KB}$），从而在 A100/H100/B200 上都能自动落入无溢出、高 Occupancy 的最优甜点区。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../05-layer-norm/"><span class="pager-dir">← 上一节 (T05)</span><span class="pager-title">05 融合 LayerNorm 前反向</span></a>
+        <a class="pager-card next" href="../07-extern-functions/"><span class="pager-dir">下一节 (T07) →</span><span class="pager-title">07 外部 Libdevice 函数</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一系统栈定位为什么标准-attention-死于显存带宽">一、系统栈定位：为什么标准 Attention 死于显存带宽？</a></li><li class="toc-h2"><a href="#二前向核心数学推导online-safe-softmax-与-exp2-硬件加速">二、前向核心数学推导：Online Safe Softmax 与 exp2 硬件加速</a></li><li class="toc-h3"><a href="#1-为什么用-exp2-替换自然指数-exp">1. 为什么用 exp2 替换自然指数 exp？</a></li><li class="toc-h3"><a href="#2-分块在线递推公式逐行严格推导">2. 分块在线递推公式（逐行严格推导）</a></li><li class="toc-h3"><a href="#3-细节解剖无掩码分支的-fma-融合技巧">3. 细节解剖：无掩码分支的 FMA 融合技巧</a></li><li class="toc-h2"><a href="#三因果掩码两阶段拆分stage-amp-1-与-stage-amp-2-的零开销之道">三、因果掩码两阶段拆分：STAGE &amp;amp; 1 与 STAGE &amp;amp; 2 的零开销之道</a></li><li class="toc-h2"><a href="#四片上-sram-分块数据流图解前向-amp-反向">四、片上 SRAM 分块数据流图解（前向 &amp;amp; 反向）</a></li><li class="toc-h3"><a href="#1-前向内核-attnfwd单-cta-硬件执行流水线">1. 前向内核 _attn_fwd：单 CTA 硬件执行流水线</a></li><li class="toc-h3"><a href="#2-反向内核-attnbwd零原子写的两阶段片上驻留架构">2. 反向内核 _attn_bwd：零原子写的两阶段片上驻留架构</a></li><li class="toc-h2"><a href="#五反向传播代数全推导与神秘常数解密">五、反向传播代数全推导与“神秘常数”解密</a></li><li class="toc-h3"><a href="#1-注意力梯度的标准矩阵微积分">1. 注意力梯度的标准矩阵微积分</a></li><li class="toc-h3"><a href="#2-解密-argk-预缩放与-dk-smscale-dq-ln2">2. 解密 arg_k 预缩放与 dk *= sm_scale / dq *= LN2</a></li><li class="toc-h3"><a href="#3-为什么双循环拆开能消灭-global-atomic-add">3. 为什么双循环拆开能消灭 Global Atomic Add？</a></li><li class="toc-h2"><a href="#六hopper-blackwell-前沿硬件特性tmawarp-specialization-与-fp8-布局">六、Hopper / Blackwell 前沿硬件特性：TMA、Warp Specialization 与 FP8 布局</a></li><li class="toc-h3"><a href="#1-主机端-tma-描述符tensordescriptor与-autotune-pre-hook-协同">1. 主机端 TMA 描述符（TensorDescriptor）与 Autotune Pre-Hook 协同</a></li><li class="toc-h3"><a href="#2-warp-specialization-与-blackwell-寄存器tmem-极致微调">2. Warp Specialization 与 Blackwell 寄存器/TMEM 极致微调</a></li><li class="toc-h3"><a href="#3-fp8float8e5m2下-v-的物理转置布局秘密">3. FP8（float8_e5m2）下 $V$ 的物理转置布局秘密</a></li><li class="toc-h2"><a href="#七官方-8-组基准测试曲线深度硬件诊断">七、官方 8 组基准测试曲线深度硬件诊断</a></li><li class="toc-h3"><a href="#第一组headdim-64前向与反向">第一组：HEAD_DIM = 64（前向与反向）</a></li><li class="toc-h3"><a href="#第二组headdim-128前向与反向">第二组：HEAD_DIM = 128（前向与反向）</a></li><li class="toc-h2"><a href="#八深度推导与自测思考题">八、深度推导与自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

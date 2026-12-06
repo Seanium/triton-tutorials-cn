@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Triton &amp; Gluon 官方教程（2026 中文双版本） · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="完整涵盖 triton-lang/triton 全部 11 篇核心教程与 14 篇 Gluon 底层方言教程，逐篇源码精译与交互精学" />
+  <link rel="stylesheet" href="./assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="./index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./guide/" class="">交互精学版</a>
+        <a href="./index.html" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link active" href="./index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="./01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="./02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="./03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="./04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="./05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="./06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="./07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="./08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="./09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="./10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="./11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="./gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="./gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="./gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="./gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="./gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="./gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="./gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="./gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="./gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="./gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="./gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="./gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="./gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="./gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Overview · 源码精译版</div>
+        <h1 class="chapter-title">Triton &amp; Gluon 官方教程（2026 中文双版本）</h1>
+        <p class="chapter-subtitle">完整涵盖 triton-lang/triton 全部 11 篇核心教程与 14 篇 Gluon 底层方言教程，逐篇源码精译与交互精学</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="./guide/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本系列完整收录并精译自开源仓库 <a href="https://github.com/triton-lang/triton/tree/main/python/tutorials">triton-lang/triton</a>（2026 年 <code>main</code> 主干）的全部 <strong>25 篇官方教程</strong>，涵盖 <strong>11 篇 Triton 核心与前沿内核教程（01–11）</strong> 以及 <strong>14 篇 Gluon 底层 GPU 方言教程（G01–G14）</strong>。每一篇均保留完整可运行的官方 Python/Triton/Gluon 源码、基准测试脚本与性能图表，并按原汁原味的工程语义译为权威中文。</p>
+<div class="callout"><p><strong>双版本阅读说明</strong>：你当前正在阅读<strong>源码精译版（Full Translation Edition）</strong>，重点忠实还原官方教程的完整叙事、全部代码清单、命令行参数与实测基准。若希望结合交互式模拟器、硬件微架构图解、Roofline / Layout 线性代数推导与排障自测题系统掌握底层原理，可随时点击右上角切换至 <strong><a href="./guide/">交互精学版</a></strong>。</p>
+</div>
+<h2 id="官方教程总览与环境依赖readmerst-原文精译">官方教程总览与环境依赖（<code>README.rst</code> 原文精译）</h2>
+<p>以下是官方教程集（<code>python/tutorials/README.rst</code>）的原始导言与依赖安装指引：</p>
+<blockquote>
+<p>本目录汇集了使用 Triton 编写各类基础与高性能 GPU 算子的官方教程画廊（Gallery）。建议从最简单的算子起步，按编号顺序循序渐进地阅读与实践。</p>
+<p>如需安装运行本系列教程所需的 Python 依赖，请在 <code>triton</code> 源码根目录下执行：</p>
+</blockquote>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cd</span> triton
+pip install -r python/tutorials/requirements.txt
+</code></pre>
+<p>在 2026 年主干版本中，官方教程体系由两大递进层次构成：</p>
+<ol>
+<li><strong>Triton 标准高层块级编程（<code>python/tutorials/01</code>–<code>11</code>）</strong>：基于块级（Tile-based）SPMD 编程模型，开发者通过 <code>@triton.jit</code> 声明程序块（Program）对张量分块的计算逻辑，将线程映射、共享内存（SMEM）分配、Bank Conflict 消除、软件流水线与指令调度交由 Triton 编译器自动完成。教程覆盖从向量加法、融合 Softmax/LayerNorm/FlashAttention 到 MoE 分组 GEMM、TMA 持久矩阵乘、微缩放 MXFP4/NVFP4 以及程序化依赖启动（PDL）等全谱系生产内核。</li>
+<li><strong>Gluon 底层显式硬件方言（<code>python/tutorials/gluon/01</code>–<code>14</code>）</strong>：Gluon（<code>triton.experimental.gluon</code>）与 Triton 共享同一套 Python 前端与 MLIR/LLVM 编译基础设施，但将原本隐藏在编译器内部的 <strong>显式张量布局（Layouts）</strong>、<strong>显式共享内存与片上张量内存（SMEM / TMEM）分配</strong>、<strong>异步数据搬运（<code>cp.async</code> / TMA / <code>mbarrier</code>）</strong>、<strong>Warp Specialization</strong> 以及 <strong>Hopper WGMMA / Blackwell <code>tcgen05</code> / CLC / 2-CTA Multi-CTA</strong> 等底层硬件原语直接暴露给开发者，使高级工程师能够在不退回手写 PTX/CUTLASS C++ 模板的前提下，精细压榨现代 GPU 硬件极限。</li>
+</ol>
+<figure class="book-figure"><img src="./assets/images/grouped_vs_row_major_ordering.png" alt="分组调度与行优先调度下的 L2 Cache 块复用对比：通过 GROUP_SIZE_M 将并发 CTA 聚集为近正方形子矩阵块，显著减少 A 与 B 矩阵块从 HBM 到 L2 的重复加载" loading="lazy" /><figcaption>分组调度与行优先调度下的 L2 Cache 块复用对比：通过 GROUP_SIZE_M 将并发 CTA 聚集为近正方形子矩阵块，显著减少 A 与 B 矩阵块从 HBM 到 L2 的重复加载</figcaption></figure>
+<h2 id="硬件与运行环境要求">硬件与运行环境要求</h2>
+<p>不同教程依赖的 GPU 微架构特性存在差异。下表列出了运行全部 25 篇教程所需的计算能力（Compute Capability）与后端支持：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">教程范围</th>
+<th style="text-align:left">目标架构 / 计算能力</th>
+<th style="text-align:left">关键硬件特性依赖</th>
+<th style="text-align:left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>01</code>–<code>05</code>, <code>07</code>, <code>08</code>, <code>G01</code>–<code>G03</code></td>
+<td style="text-align:left">NVIDIA SM80+（Ampere 及以上）或 AMD CDNA2/3</td>
+<td style="text-align:left">Tensor Cores / MFMA、<code>cp.async</code>、Libdevice</td>
+<td style="text-align:left">通用性强，可在 A100/RTX 30/40/H100/B200 及 MI250/MI300 上运行</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>06</code>, <code>09</code>, <code>11</code>, <code>G04</code>, <code>G05</code>, <code>G07</code>, <code>G08</code></td>
+<td style="text-align:left">NVIDIA SM90+（Hopper 及以上）</td>
+<td style="text-align:left">TMA（Tensor Memory Accelerator）、WGMMA、Warp Specialization、PDL（<code>griddepcontrol</code>）</td>
+<td style="text-align:left"><code>06</code> 与 <code>09</code> 同时包含面向 Ampere/CDNA 的回退路径</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>10</code>, <code>G06</code>, <code>G09</code>–<code>G14</code></td>
+<td style="text-align:left">NVIDIA SM100+（Blackwell）及部分 AMD CDNA4</td>
+<td style="text-align:left">第五代张量核 <code>tcgen05</code>、256 KB 专用 TMEM、微缩放 FP4/FP8、TMA Gather/Scatter/Im2col、CLC、2-CTA Cluster</td>
+<td style="text-align:left">需要 CUDA 12.8+、PTX 8.7+ 及最新 Triton Nightly / <code>main</code> 构建</td>
+</tr>
+</tbody>
+</table></div>
+<p>运行方式说明：</p>
+<ul>
+<li><strong>标准 Triton 教程（<code>01</code>–<code>11</code>）</strong>：大多以独立可执行脚本形式提供（<code>python 03-matrix-multiplication.py</code>），内置正确性验证与 <code>@triton.testing.perf_report</code> 基准绘图；其中 <code>10-block-scaled-matmul.py</code> 支持 <code>--format nvfp4|mxfp4|mxfp8</code> 与 <code>--clc</code>、<code>--bench</code> 等 CLI 参数。</li>
+<li><strong>Gluon 教程（<code>G01</code>–<code>G14</code>）</strong>：同时兼容 <code>pytest</code> 单元测试驱动（如 <code>pytest gluon/01-intro.py</code>）与直接运行基准测试（如 <code>python gluon/06-tcgen05.py</code>）。</li>
+</ul>
+<h2 id="全部-25-篇官方教程完整目录">全部 25 篇官方教程完整目录</h2>
+<h3 id="模块-i-triton-核心编程教程0107">模块 I · Triton 核心编程教程（01–07）</h3>
+<p>从零建立 Triton 块级 SPMD 编程直觉，覆盖指针算术、边界掩码、片上 SRAM 融合、L2 Cache 分组调度、无状态伪随机数生成、前反向融合归约、FlashAttention-2 在线 Softmax 以及外部 LLVM Bitcode / Libdevice 扩展。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">编号</th>
+<th style="text-align:left">教程页面（点击阅读）</th>
+<th style="text-align:left">上游源码路径</th>
+<th style="text-align:left">核心原语与关键技术</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>T01</strong></td>
+<td style="text-align:left"><a href="01-vector-add/">01 向量加法（Vector Addition）</a></td>
+<td style="text-align:left"><code>python/tutorials/01-vector-add.py</code></td>
+<td style="text-align:left"><code>@triton.jit</code>、<code>tl.program_id</code>、<code>tl.arange</code>、越界 <code>mask</code>、<code>triton.cdiv</code> 与 <code>perf_report</code> 基准测试</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T02</strong></td>
+<td style="text-align:left"><a href="02-fused-softmax/">02 融合 Softmax（Fused Softmax）</a></td>
+<td style="text-align:left"><code>python/tutorials/02-fused-softmax.py</code></td>
+<td style="text-align:left">算子融合将 HBM 访存从 $8MN$ 降至 $2MN$、单行片上 SRAM 驻留、静态编译预热与 Occupancy 驱动持久行循环</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T03</strong></td>
+<td style="text-align:left"><a href="03-matrix-multiplication/">03 矩阵乘法与 L2 Swizzle（GEMM）</a></td>
+<td style="text-align:left"><code>python/tutorials/03-matrix-multiplication.py</code></td>
+<td style="text-align:left">二维分块矩阵乘、<code>GROUP_SIZE_M</code> L2 Cache 分组重排、<code>@triton.autotune</code> 搜索空间与 FP8 累加</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T04</strong></td>
+<td style="text-align:left"><a href="04-low-memory-dropout/">04 低显存 Dropout（Seeded Philox）</a></td>
+<td style="text-align:left"><code>python/tutorials/04-low-memory-dropout.py</code></td>
+<td style="text-align:left"><code>tl.rand</code> 并行 Philox PRNG，以单个整型种子替代全尺寸二进制掩码张量，大幅削减激活显存</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T05</strong></td>
+<td style="text-align:left"><a href="05-layer-norm/">05 融合 LayerNorm 前反向</a></td>
+<td style="text-align:left"><code>python/tutorials/05-layer-norm.py</code></td>
+<td style="text-align:left">前向均值/方差融合、反向 $\mathrm{d}x$ 单遍计算、基于原子自旋锁（Spin-Lock）的两阶段 $\mathrm{d}w/\mathrm{d}b$ 并行归约</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T06</strong></td>
+<td style="text-align:left"><a href="06-fused-attention/">06 融合注意力（Fused FlashAttention）</a></td>
+<td style="text-align:left"><code>python/tutorials/06-fused-attention.py</code></td>
+<td style="text-align:left">在线 Safe Softmax 重缩放、因果掩码分块跳算、Hopper TMA/Warp Specialization、FP8 前向与重计算反向</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T07</strong></td>
+<td style="text-align:left"><a href="07-extern-functions/">07 外部 Libdevice 函数扩展</a></td>
+<td style="text-align:left"><code>python/tutorials/07-extern-functions.py</code></td>
+<td style="text-align:left"><code>tl.extra.cuda.libdevice</code>、<code>tl.extra.hip.libdevice</code> 与自定义 LLVM Bitcode / <code>extern_elementwise</code> 链接机制</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="模块-ii-triton-前沿内核工程0811">模块 II · Triton 前沿内核工程（08–11）</h3>
+<p>聚焦大模型 MoE 推理训练与 Hopper/Blackwell 旗舰卡上的前沿内核技术，涵盖多尺寸分组矩阵乘、消除 Wave Quantization 的持久 GEMM、硬件微缩放低比特计算与核间重叠启动。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">编号</th>
+<th style="text-align:left">教程页面（点击阅读）</th>
+<th style="text-align:left">上游源码路径</th>
+<th style="text-align:left">核心原语与关键技术</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>T08</strong></td>
+<td style="text-align:left"><a href="08-grouped-gemm/">08 分组矩阵乘法（Grouped GEMM）</a></td>
+<td style="text-align:left"><code>python/tutorials/08-grouped-gemm.py</code></td>
+<td style="text-align:left">设备端指针表与尺寸表、单 Kernel 融合多组异构尺寸 GEMM、持久 Tile 动态分配，面向 MoE 专家并行</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T09</strong></td>
+<td style="text-align:left"><a href="09-persistent-matmul/">09 持久 GEMM 与 TMA 流水线</a></td>
+<td style="text-align:left"><code>python/tutorials/09-persistent-matmul.py</code></td>
+<td style="text-align:left">Persistent Kernel 消除尾波量化、主机/设备端 <code>TensorDescriptor</code> TMA 异步拷贝、Warp Specialization 与 Epilogue 子分块</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T10</strong></td>
+<td style="text-align:left"><a href="10-block-scaled-matmul/">10 块缩放 GEMM（MXFP8 / MXFP4 / NVFP4）</a></td>
+<td style="text-align:left"><code>python/tutorials/10-block-scaled-matmul.py</code></td>
+<td style="text-align:left">OCP Microscaling 与 NVFP4 协议、Scale Tensor 5D 预重排布局、<code>tl.dot_scaled</code> 与 Blackwell 第五代张量核 / AMD CDNA4 加速</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T11</strong></td>
+<td style="text-align:left"><a href="11-programmatic-dependent-launch/">11 程序化依赖启动（PDL）</a></td>
+<td style="text-align:left"><code>python/tutorials/11-programmatic-dependent-launch.py</code></td>
+<td style="text-align:left">Hopper/Blackwell <code>launch_pdl=True</code>、<code>tl.extra.cuda.gdc_launch_dependents()</code> 与 <code>gdc_wait()</code> 实现相邻 Kernel 尾声与序言硬件重叠</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="模块-iii-gluon-底层方言与内存布局g01g06">模块 III · Gluon 底层方言与内存布局（G01–G06）</h3>
+<p>正式进入 Triton 底层显式方言 Gluon（<code>@gluon.jit</code>）。本模块自底向上剖析显式张量布局数学、异步拷贝指令、TMA 硬件屏障与两代张量核（Hopper WGMMA 与 Blackwell <code>tcgen05</code> / TMEM）的显式编排。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">编号</th>
+<th style="text-align:left">教程页面（点击阅读）</th>
+<th style="text-align:left">上游源码路径</th>
+<th style="text-align:left">核心原语与关键技术</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>G01</strong></td>
+<td style="text-align:left"><a href="gluon-01-intro/">G01 Gluon 底层方言导论</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/01-intro.py</code></td>
+<td style="text-align:left"><code>@gluon.jit</code>、Triton 与 Gluon 的编译边界、<code>gl.load</code>/<code>gl.store</code> 标量与 1D 拷贝内核及 <code>@triton.autotune</code> 集成</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G02</strong></td>
+<td style="text-align:left"><a href="gluon-02-layouts/">G02 显式张量布局与线性代数</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/02-layouts.py</code></td>
+<td style="text-align:left"><code>BlockedLayout</code>、<code>SliceLayout</code>、<code>NVMMASharedLayout</code>、Linear Layout 数学基向量、SMEM Bank Conflict Swizzle 与 Layout 转换代价</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G03</strong></td>
+<td style="text-align:left"><a href="gluon-03-async-copy/">G03 <code>cp.async</code> 异步拷贝流水线</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/03-async-copy.py</code></td>
+<td style="text-align:left">Ampere 级绕过寄存器直写 SMEM、<code>cp.async</code> 异步提交/等待组（<code>commit_group</code>/<code>wait_group</code>）与多级软件流水线主循环</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G04</strong></td>
+<td style="text-align:left"><a href="gluon-04-tma/">G04 TMA 异步拷贝与 <code>mbarrier</code></a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/04-tma.py</code></td>
+<td style="text-align:left"><code>TensorDescriptor</code> 硬件多维张量寻址与越界零填充、<code>mbarrier</code> 事务字节计数（<code>expect_barrier</code>）与零地址算术拷贝</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G05</strong></td>
+<td style="text-align:left"><a href="gluon-05-wgmma/">G05 Hopper WGMMA 异步矩阵乘</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/05-wgmma.py</code></td>
+<td style="text-align:left">4-Warp Warpgroup 异步矩阵乘、共享内存矩阵描述符、WGMMA 流水线深度重叠与寄存器累加器显式布局</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G06</strong></td>
+<td style="text-align:left"><a href="gluon-06-tcgen05/">G06 Blackwell <code>tcgen05</code> 与 TMEM</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/06-tcgen05.py</code></td>
+<td style="text-align:left">单线程发射 <code>tcgen05_mma</code>、<code>allocate_tensor_memory</code> 分配每 SM 256 KB 专用 TMEM、<code>tcgen05_commit</code> 与 TMEM 读回写回</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="模块-iv-gluon-blackwell-极限优化g07g14">模块 IV · Gluon Blackwell 极限优化（G07–G14）</h3>
+<p>综合运用持久调度、生产者-消费者 Warp 分工、非连续稀疏 TMA、直通 TMEM 拷贝、底层微缩放矩阵乘、硬件动态任务窃取、隐式卷积与跨 SM 2-CTA 协同，达到媲美甚至追平顶尖手写汇编库（cuBLAS / CUTLASS）的 Blackwell 极限吞吐。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">编号</th>
+<th style="text-align:left">教程页面（点击阅读）</th>
+<th style="text-align:left">上游源码路径</th>
+<th style="text-align:left">核心原语与关键技术</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>G07</strong></td>
+<td style="text-align:left"><a href="gluon-07-persistence/">G07 Gluon 持久内核调度</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/07-persistence.py</code></td>
+<td style="text-align:left">在 Gluon 中手写跨输出 Tile 无缝衔接的持久循环、Prologue/Epilogue 重叠与全芯片 SM 负载均衡</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G08</strong></td>
+<td style="text-align:left"><a href="gluon-08-warp-specialization/">G08 Warp Specialization 角色分离</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/08-warp-specialization.py</code></td>
+<td style="text-align:left"><code>gl.warp_specialize</code> 多角色分区、Producer/Consumer 异步环形队列双屏障与动态寄存器重配（<code>setmaxnreg</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G09</strong></td>
+<td style="text-align:left"><a href="gluon-09-tma-gather-scatter/">G09 TMA Gather / Scatter 非连续访存</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/09-tma-gather-scatter.py</code></td>
+<td style="text-align:left">Blackwell 索引驱动行级 TMA Gather4/Scatter4 异步硬件指令，加速 Embedding 查表与 MoE Token 路由搬运</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G10</strong></td>
+<td style="text-align:left"><a href="gluon-10-tcgen05-copy/">G10 <code>tcgen05.cp</code>（SMEM 直通 TMEM）</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/10-tcgen05-copy.py</code></td>
+<td style="text-align:left">绕过寄存器堆将共享内存张量或缩放因子直接异步搬入 TMEM 的专用数据通路与指令同步</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G11</strong></td>
+<td style="text-align:left"><a href="gluon-11-tcgen05-mma-scaled/">G11 <code>tcgen05.mma.scaled</code> 底层微缩放</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/11-tcgen05-mma-scaled.py</code></td>
+<td style="text-align:left">MXFP8/MXFP4/NVFP4 缩放因子 TMEM 布局、<code>tcgen05.cp</code> 协同装填与极速低比特 Blackwell GEMM 实战</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G12</strong></td>
+<td style="text-align:left"><a href="gluon-12-cluster-launch-control/">G12 Blackwell CLC 硬件动态调度</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/12-cluster-launch-control.py</code></td>
+<td style="text-align:left">Cluster Launch Control（<code>clc.try_cancel</code> / <code>load_result</code> / <code>is_canceled</code>）异步取消未发射 CTA 块并动态窃取工作，消除长尾</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G13</strong></td>
+<td style="text-align:left"><a href="gluon-13-conv-im2col/">G13 TMA Im2col 硬件隐式卷积</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/13-conv-im2col.py</code></td>
+<td style="text-align:left">零显存膨胀的硬件级 5D TMA Im2col 描述符映射、卷积边界自动补零与 <code>tcgen05</code> 隐式 GEMM 融合</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>G14</strong></td>
+<td style="text-align:left"><a href="gluon-14-multicta/">G14 Blackwell 2-CTA / Multi-CTA 协同 GEMM</a></td>
+<td style="text-align:left"><code>python/tutorials/gluon/14-multicta.py</code></td>
+<td style="text-align:left">Thread Block Cluster（CGA）、<code>cga_layout</code> / <code>LinearEncoding(block=...)</code>、TMA Multicast 广播、Distributed SMEM 与 2-CTA 协同矩阵乘</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="推荐阅读与实践建议">推荐阅读与实践建议</h2>
+<ol>
+<li><strong>循序渐进运行源码</strong>：建议在配备 NVIDIA Ampere/Hopper/Blackwell GPU 或 AMD Instinct GPU 的环境中，从 <a href="01-vector-add/">Tutorial 01</a> 开始逐篇运行脚本并观察 <code>triton.testing.perf_report</code> 生成的带宽（GB/s）或算力（TFLOPS）曲线。</li>
+<li><strong>善用双版本对照</strong>：源码精译版完整保留了每一行代码、注释与参数默认值，适合查表与直接复现；遇到不熟悉的硬件概念（如 L2 Swizzle 公式、Online Softmax 数学证明、Linear Layout 矩阵基、TMEM 列映射或 2-CTA <code>mbarrier</code> 协议）时，直接点击页眉「交互精学版」获取逐步推导与图解。</li>
+<li><strong>配合编译器 IR 检视</strong>：学习模块 III 与模块 IV 时，可在环境变量中设置 <code>MLIR_ENABLE_DUMP=1</code> 或调用 <code>kernel.asm[&quot;ttgir&quot;]</code> / <code>kernel.asm[&quot;ptx&quot;]</code>，将 Gluon 代码与实际生成的 TTGIR 及 PTX 指令一一对照验证。</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <div></div>
+        <a class="pager-card next" href="./01-vector-add/"><span class="pager-dir">下一节 (T01) →</span><span class="pager-title">01 向量加法 (Vector Add)</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#官方教程总览与环境依赖readmerst-原文精译">官方教程总览与环境依赖（README.rst 原文精译）</a></li><li class="toc-h2"><a href="#硬件与运行环境要求">硬件与运行环境要求</a></li><li class="toc-h2"><a href="#全部-25-篇官方教程完整目录">全部 25 篇官方教程完整目录</a></li><li class="toc-h3"><a href="#模块-i-triton-核心编程教程0107">模块 I · Triton 核心编程教程（01–07）</a></li><li class="toc-h3"><a href="#模块-ii-triton-前沿内核工程0811">模块 II · Triton 前沿内核工程（08–11）</a></li><li class="toc-h3"><a href="#模块-iii-gluon-底层方言与内存布局g01g06">模块 III · Gluon 底层方言与内存布局（G01–G06）</a></li><li class="toc-h3"><a href="#模块-iv-gluon-blackwell-极限优化g07g14">模块 IV · Gluon Blackwell 极限优化（G07–G14）</a></li><li class="toc-h2"><a href="#推荐阅读与实践建议">推荐阅读与实践建议</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="./assets/app.js"></script>
+  
+</body>
+</html>

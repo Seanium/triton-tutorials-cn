@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 08：Warp Specialization——生产者/消费者分工与动态寄存器重配 · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="gl.warp_specialize 多分区并发、异步双屏障环形队列与 Hopper/Blackwell 寄存器配比" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../gluon-08-warp-specialization/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link active" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G08 · 交互精学版</div>
+        <h1 class="chapter-title">Gluon 08：Warp Specialization——生产者/消费者分工与动态寄存器重配</h1>
+        <p class="chapter-subtitle">gl.warp_specialize 多分区并发、异步双屏障环形队列与 Hopper/Blackwell 寄存器配比</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../gluon-08-warp-specialization/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在 NVIDIA Hopper（<code>sm_90</code>）与 Blackwell（<code>sm_100</code>）架构上，单靠传统的<strong>同构 Warp 软件流水线（Homogeneous Software Pipelining）</strong>或提高<strong>多 CTA 占用率（Occupancy &gt; 1）</strong>已无法触及 Tensor Core 与 HBM3e 的硬件极限——持久化大 Tile GEMM 会把 SM 的共享内存（SMEM，228 KB）与张量内存（TMEM，256 KB）几乎占满，强制内核以 <code>Occupancy = 1</code> 运行。<strong>Warp 特化（Warp Specialization）</strong>通过将同一个 CTA 内的不同 Warp 划分为专职的<strong>生产者（TMA Load）</strong>、<strong>发射者（MMA Issue）</strong>与<strong>消费者（Compute / Epilogue）</strong>，并结合硬件级<strong>动态寄存器重分配（<code>setmaxnreg.dec</code> / <code>setmaxnreg.inc</code>）</strong>与<strong>双屏障环形队列（Dual-Barrier Ring Buffer）</strong>，彻底消除了跨阶段指令发射阻塞，让 Blackwell 持久化 <code>tcgen05</code> GEMM 的实测算力一举逼近 cuBLAS 的 <strong>99.3%</strong>（1291.56 vs. 1301.11 TFLOPS）。</p>
+<hr>
+<h2 id="1-全栈定位为什么解耦-tma-mma-epilogue-能消除发射停顿">1. 全栈定位：为什么解耦 TMA / MMA / Epilogue 能消除发射停顿？</h2>
+<p>在前置教程（<code>03-async-copy</code>、<code>04-tma</code>、<code>07-persistence</code>）中，我们通过<strong>单角色软件流水线</strong>与<strong>多 CTA 占用率</strong>两种手段隐藏延迟，但二者在现代 Hopper/Blackwell 旗舰算子中都会撞上硬性的微架构天花板：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">并发范式</th>
+<th style="text-align:left">资源共享能力</th>
+<th style="text-align:left">延迟隐藏机制</th>
+<th style="text-align:left">核心微架构瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>多 CTA 占用率（Occupancy &gt; 1）</strong></td>
+<td style="text-align:left">独立 CTA 彼此不可见，无法共享 SMEM/TMEM，无法协调硬件单元争抢</td>
+<td style="text-align:left">SM 调度器在不同 CTA 的 Warp 间切换</td>
+<td style="text-align:left">高算力 GEMM 的大 Tile（如 <code>128x256x64</code>）几乎吃满 SMEM（208 KB）与 TMEM（256 KB），硬件上<strong>只能以 <code>Occupancy = 1</code> 运行</strong>，彻底失去 CTA 间切换空间</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单角色软件流水线（Homogeneous Pipelining）</strong></td>
+<td style="text-align:left">CTA 内所有 Warp 共享 SMEM，但执行<strong>同一条指令流</strong></td>
+<td style="text-align:left">依靠静态展开与 SASS 指令交织重叠 Async Load 与计算</td>
+<td style="text-align:left">1. <strong>记分牌级联停顿（Scoreboard Stall）</strong>：一旦 Warp 在 <code>mbarrier.wait</code> 或长延迟 Epilogue（FP32$\to$FP16、SMEM 写回）上阻塞，整条流水线停止向前发射新的 TMA Load 或 MMA；<br>2. <strong>寄存器峰值叠加</strong>：同一 Warp 同时承载 TMA 地址、主循环与 Epilogue 状态，极易触发寄存器溢出（Register Spilling）；<br>3. <strong>过度依赖易碎的 SASS 交织</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>CTA 内 Warp 特化（Warp Specialization）</strong></td>
+<td style="text-align:left">CTA 内所有 Warp 共享 SMEM、TMEM 与 <code>mbarrier</code>，但<strong>各分区执行独立指令流</strong></td>
+<td style="text-align:left">将 TMA Load、MMA Issue、Epilogue 拆至独立 Warp，由 SM 四个子分区（SMSP）的硬件 Warp 调度器<strong>动态重叠发射</strong></td>
+<td style="text-align:left">引入 <code>mbarrier</code> 同步开销、环形缓冲区 SMEM 需求，以及非对称寄存器配额管理复杂度</td>
+</tr>
+</tbody>
+</table></div>
+<p>从单个 SM 内部硬件流水线的视角来看，一次迭代的关键路径总延迟可拆解为：</p>
+<ul>
+<li><strong>单角色同构流水线</strong>：由于 Load、MMA、Epilogue 的发射指令串行混排在同一批 Warp 的指令窗口内，任何非异步操作（如 FP32 累加器读取、降精度转换、SMEM 写回）都会直接拉长主循环发射周期，产生<strong>Tile 切换气泡（Epilogue Bubble）</strong>：
+\[T_{\text{tile}}^{\text{homo}} \approx \max\!\left(T_{\text{TMA}},\; T_{\text{MMA}}\right) + T_{\text{epilogue}} + T_{\text{stall}}\]</li>
+<li><strong>Warp 特化三级解耦流水线</strong>：TMA Load 分区、MMA Issue 分区、Epilogue 分区分别只保留极短的专职关键路径，硬件 Warp 调度器在任意时钟周期都可以无阻塞地把就绪的 TMA 指令送入 TMA 引擎、把 <code>tcgen05</code> 指令送入 Tensor Core、把 Epilogue 转换与存储指令送入 FP32/LSU 管线。配合双缓冲 TMEM 累加器，上一个 Tile 的 Epilogue 与当前 Tile 的 MMA 主循环彻底重叠：
+\[T_{\text{tile}}^{\text{ws}} \approx \max\!\left(T_{\text{TMA}},\; T_{\text{MMA}},\; T_{\text{epilogue}}\right)\]</li>
+</ul>
+<p>这正是教程中点出的核心架构洞察：<strong>Warp 特化本质上是在单个 CTA 内“把多个彼此协同的程序融合进同一个内核”，让它们显式共享片上存储并精准编排硬件功能单元。</strong></p>
+<hr>
+<h2 id="2-硬件微架构深度拆解warpgroup-与动态寄存器重分配setmaxnreg">2. 硬件微架构深度拆解：Warpgroup 与动态寄存器重分配（<code>setmaxnreg</code>）</h2>
+<p>传统 GPU 编译器（Ampere 及以前）在内核启动时为 CTA 内的<strong>每一个线程分配完全相同数量的静态寄存器</strong>。这在 Warp 特化场景下会引发灾难性的资源错配：</p>
+<ul>
+<li>TMA Load 分区与 Blackwell MMA Issue 分区只处理标量循环变量、缓冲区索引和描述符地址，实际只需要 <strong>24–40 个寄存器/线程</strong>；</li>
+<li>Compute / WGMMA / Epilogue 分区需要暂存大块张量分片与降精度中间值，动辄需要 <strong>200–255 个寄存器/线程</strong>。</li>
+</ul>
+<p>如果按“平均主义”分配，假设 CTA 有 12 个 Warp（384 线程），在每 SM 固定 <strong>65,536 个 32-bit 寄存器（256 KB）</strong> 的硬上限下，每个线程最多只能分到：</p>
+<p>\[R_{\text{uniform}} = \left\lfloor \frac{65{,}536}{384} \right\rfloor_{\text{align 8}} = 168\ \text{regs/thread}\]</p>
+<p>这既让仅需 24–40 个寄存器的 Producer 浪费了超过 $75\%$ 的物理寄存器，又把急需 232 个寄存器的 Consumer 逼进了 Local Memory 溢出深渊！</p>
+<h3 id="21-hopper-blackwell-动态寄存器重分配原语">2.1 Hopper / Blackwell 动态寄存器重分配原语</h3>
+<p>从 Hopper（<code>sm_90</code>）起，NVIDIA 引入了 <strong>Warpgroup（连续 4 个 Warp = 128 线程）</strong> 粒度的动态寄存器重分配硬件机制，对应两条 PTX 同步指令：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">PTX 指令</th>
+<th style="text-align:left">执行主体</th>
+<th style="text-align:left">硬件微架构行为</th>
+<th style="text-align:center">典型配额值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>setmaxnreg.dec.sync.aligned.u32 imm</code></td>
+<td style="text-align:left">轻量级工作分区（Producer / Load / MMA Issue）</td>
+<td style="text-align:left">Warpgroup 内 128 线程同步，将自身最大寄存器配额<strong>主动削减</strong>至 <code>imm</code>（最小 <code>24</code>，8 的倍数），多余寄存器立即归还给 SM 的硬件寄存器池</td>
+<td style="text-align:center"><code>24</code> 或 <code>40</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>setmaxnreg.inc.sync.aligned.u32 imm</code></td>
+<td style="text-align:left">重状态默认分区（Consumer / WGMMA / Epilogue）</td>
+<td style="text-align:left">Warpgroup 内 128 线程阻塞等待，直到 SM 硬件寄存器池中有足够空闲寄存器，随后<strong>动态扩容</strong>自身配额至 <code>imm</code>（硬件上限 <code>255</code>，按 8 对齐常用 <code>232</code>/<code>240</code>）</td>
+<td style="text-align:center"><code>232</code> 或 <code>240</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="22-精确算术推导65536-寄存器池的完美拼图">2.2 精确算术推导：65,536 寄存器池的完美拼图</h3>
+<h4>案例 A：经典 Hopper/Blackwell 3-Warpgroup 非对称预算（40 vs. 232）</h4>
+<p>考虑一个经典的 12-Warp（3 Warpgroups = 384 线程）Warp 特化内核，包含 1 个 Producer Warpgroup（每线程 <code>40</code> 寄存器）与 2 个 Consumer Warpgroup（每线程 <code>232</code> 寄存器）：</p>
+<p>\[R_{\text{Producer}} = 4 \times 32 \times 40 = 5{,}120\]</p>
+<p>\[R_{\text{Consumer}} = 8 \times 32 \times 232 = 59{,}392\]</p>
+<p>\[R_{\text{total}} = 5{,}120 + 59{,}392 = \mathbf{64{,}512} \le 65{,}536\quad (\text{SM 寄存器利用率 } 98.4\%)\]</p>
+<p>相比无重分配时的 <code>168 regs/thread</code>，动态重分配在<strong>零增加总寄存器预算</strong>的前提下，直接为每个 Consumer 线程多挤出了 <strong>$+64$ 个物理寄存器（$+38.1\%$）</strong>！</p>
+<h4>案例 B：<code>08-warp-specialization.py</code> 中 <code>gl.warp_specialize</code> 的配额核算</h4>
+<p>在 Gluon 中，调用：</p>
+<pre><code class="hljs language-python">gl.warp_specialize([
+    (default_fn, default_args),
+    (worker_fn_1, worker_args_1),
+    (worker_fn_2, worker_args_2),
+], worker_num_warps, worker_num_regs)
+</code></pre>
+<p>编译器遵循如下三条硬性硬件规则：</p>
+<ol>
+<li><strong>Warpgroup 向上取整规则</strong>：硬件寄存器重分配只能按 <strong>Warpgroup（4 个连续 Warp）</strong> 为单位操作。因此，所有工作分区的总 Warp 数会被打包并向上取整到 4 的倍数：
+\[W_{\text{workers\_padded}} = 4 \cdot \left\lceil \frac{\sum_k \text{worker\_num\_warps}[k]}{4} \right\rceil\]
+在教程的两个内核中，<code>worker_num_warps = [1, 1]</code>，虽然只声明了 2 个工作 Warp，但物理上会占据 <strong>1 个完整的 Warpgroup（4 个 Warp）</strong>（其中 2 个 Warp 处于空闲填充态），因此 CTA 总 Warp 数为：
+\[W_{\text{total}} = \text{num\_warps} + W_{\text{workers\_padded}} = \text{num\_warps} + 4\]</li>
+<li><strong>启动器 <code>maxnreg</code> 决定 CTA 初始总寄存器池</strong>：
+启动器传入的 <code>maxnreg</code>（若不显式指定，Warp 特化内核默认假设 <code>maxnreg = 256</code>）决定了 CUDA 驱动为该 CTA 静态预留的初始物理寄存器总量：
+\[R_{\text{CTA}} = \text{maxnreg} \times W_{\text{total}} \times 32 = \text{maxnreg} \times (\text{num\_warps} + 4) \times 32\]</li>
+<li><strong>默认分区接管全部“剩余寄存器”</strong>：
+当工作分区 Warpgroup 通过 <code>setmaxnreg.dec</code> 降至 <code>24</code> 寄存器/线程后，默认分区（<code>num_warps</code> 个 Warp）通过 <code>setmaxnreg.inc</code> 获得的单线程最大寄存器上限为：
+\[R_{\text{default/thread}} = \min\!\left(255,\; \left\lfloor \frac{R_{\text{CTA}} - R_{\text{workers}}}{32 \cdot \text{num\_warps}} \right\rfloor_{\text{align 8}}\right)\]</li>
+</ol>
+<p>将公式代入教程中的两个实战内核，结果一目了然：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">内核</th>
+<th style="text-align:center"><code>num_warps</code>（Default）</th>
+<th style="text-align:center"><code>worker_num_warps</code>（取整后）</th>
+<th style="text-align:center"><code>worker_num_regs</code></th>
+<th style="text-align:center">启动 <code>maxnreg</code></th>
+<th style="text-align:center">CTA 预留总寄存器 $R_{\text{CTA}}$</th>
+<th style="text-align:center">理论最高 Occupancy</th>
+<th style="text-align:center">Default 每线程可得寄存器</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>elementwise_add_warp_specialized</code></strong></td>
+<td style="text-align:center">4</td>
+<td style="text-align:center"><code>[1, 1]</code> $\to$ 4</td>
+<td style="text-align:center"><code>[24, 24]</code></td>
+<td style="text-align:center"><strong>128</strong>（显式指定）</td>
+<td style="text-align:center">$128 \times 8 \times 32 = \mathbf{32{,}768}$</td>
+<td style="text-align:center"><strong>2 CTAs/SM</strong></td>
+<td style="text-align:center">$(32768 - 128 \times 24)/128 = \mathbf{232}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>elementwise_add</code>（若漏设 <code>maxnreg</code>）</strong></td>
+<td style="text-align:center">4</td>
+<td style="text-align:center"><code>[1, 1]</code> $\to$ 4</td>
+<td style="text-align:center"><code>[24, 24]</code></td>
+<td style="text-align:center"><strong>256</strong>（默认值）</td>
+<td style="text-align:center">$256 \times 8 \times 32 = \mathbf{65{,}536}$</td>
+<td style="text-align:center"><strong>1 CTA/SM（腰斩！）</strong></td>
+<td style="text-align:center">上限 <strong>255</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>matmul_warp_specialized</code>（Blackwell）</strong></td>
+<td style="text-align:center">4（Epilogue）</td>
+<td style="text-align:center"><code>[1, 1]</code> $\to$ 4（Load+MMA）</td>
+<td style="text-align:center"><code>[24, 24]</code></td>
+<td style="text-align:center"><strong>256</strong>（持久化独享）</td>
+<td style="text-align:center">$256 \times 8 \times 32 = \mathbf{65{,}536}$</td>
+<td style="text-align:center"><strong>1 CTA/SM（设计目标）</strong></td>
+<td style="text-align:center">上限 <strong>255</strong>（完美支撑 TMEM Epilogue）</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>为什么 Blackwell <code>tcgen05</code> GEMM 的 MMA 分区只需要 1 个 Warp、24 个寄存器，而 Hopper <code>WGMMA</code> 需要 2 个 Consumer Warpgroup（8 Warps、232 寄存器）？</strong></p>
+<p>这是 Hopper 到 Blackwell 最深刻的微架构代差：</p>
+<ul>
+<li>在 <strong>Hopper（<code>sm_90</code>）</strong> 上，<code>wgmma.mma_async</code> 必须由整个 Warpgroup（4 个 Warp）协同发射，且 FP32 累加器直接驻留在通用寄存器文件（RMEM）中，因此通常需要 1 个 Producer Warpgroup（40 regs）+ 2 个 Consumer Warpgroup（232 regs）构成 12-Warp 配置；</li>
+<li>在 <strong>Blackwell（<code>sm_100</code>）</strong> 上，<code>tcgen05_mma</code> 是<strong>单线程发射、单 Warp 驱动</strong>的异步指令，且 FP32 累加器彻底迁移至专用的 <strong>256 KB 张量内存（TMEM）</strong> 中！因此 MMA 发射分区彻底轻量化为 1 个仅需 <strong>24 个寄存器</strong> 的标量 Warp，与 1 个 Load Warp 打包进同一个 Worker Warpgroup，把全部 4 个高寄存器 Default Warp 留给重负载的 Epilogue 写回！</li>
+</ul>
+</div>
+<hr>
+<h2 id="3-双屏障生产者-消费者环形队列dual-barrier-ring-buffer">3. 双屏障生产者-消费者环形队列（Dual-Barrier Ring Buffer）</h2>
+<p>为了在两个独立执行的 Warp 分区（Producer 与 Consumer）之间无锁、高吞吐地传递 $S$ 个共享缓冲区槽位（<code>bufs[0..S-1]</code>），单组屏障是不够的——如果只有 <code>ready_bars</code>，Producer 不知道 Consumer 何时读完旧数据，下一轮写入会直接踩踏正在被消费的数据（WAR 冒险）。</p>
+<p>因此，Warp 特化的标准同步范式是<strong>双屏障环形队列</strong>：为每个缓冲区槽位 $s \in \{0, \dots, S-1\}$ 配对分配两枚硬件 <code>mbarrier</code>：</p>
+<ul>
+<li><strong><code>empty_bars[s]</code>（空槽屏障）</strong>：由 <strong>Consumer 到达（Arrive）</strong>，由 <strong>Producer 等待（Wait）</strong>，表示“槽位 $s$ 的旧数据已被消费完毕，可以安全覆写”。</li>
+<li><strong><code>ready_bars[s]</code>（就绪屏障，亦称 <code>full_bars[s]</code>）</strong>：由 <strong>Producer 到达（Arrive / TMA Tx Complete / <code>tcgen05_commit</code>）</strong>，由 <strong>Consumer 等待（Wait）</strong>，表示“槽位 $s$ 的新数据已完全落盘，可以安全读取”。</li>
+</ul>
+<p>通过下面的交互式流水线模拟器，直观体验 Warp 特化下的多级环形缓冲区状态流转、双屏障相位翻转与跨分区指令重叠：</p>
+<div data-widget="triton-gluon-pipeline"></div>
+<h3 id="31-相位翻转数学原理为什么-emptybars-必须从-phase-1相位-1开始等待">3.1 相位翻转数学原理：为什么 <code>empty_bars</code> 必须从 <code>phase ^ 1</code>（相位 1）开始等待？</h3>
+<p>NVIDIA 硬件 <code>mbarrier</code> 内部维护一个 1-bit 的<strong>当前相位位（Current Phase Bit）</strong> $P_{\text{hw}} \in \{0, 1\}$ 以及到达/事务计数器。</p>
+<ul>
+<li>当调用 <code>mbarrier.init(bar, count=C)</code> 时，硬件将 <code>bar</code> 初始化为 <strong>$P_{\text{hw}} = 0$（进行中）</strong>，这意味着其对偶相位 <strong>$1$ 已经处于“已完成（Complete）”状态</strong>。</li>
+<li><code>mbarrier.wait(bar, expected_phase)</code> 的精确硬件语义是：<strong>阻塞当前线程，直到 <code>bar</code> 的 <code>expected_phase</code> 阶段彻底完成（即硬件相位已翻转脱离 <code>expected_phase</code>）</strong>。
+<ul>
+<li>若此时 $P_{\text{hw}} \ne \text{expected\_phase}$，说明 <code>expected_phase</code> 早已完成，<code>wait</code> <strong>立即零周期返回</strong>！</li>
+<li>若此时 $P_{\text{hw}} == \text{expected\_phase}$，线程进入低功耗阻塞态，直到到达计数与预期事务字节数（<code>tx_count</code>）双双归零，硬件自动将 $P_{\text{hw}} \leftarrow P_{\text{hw}} \oplus 1$，随即唤醒等待线程。</li>
+</ul>
+</li>
+</ul>
+<p>设缓冲区深度为 $S$（<code>num_buffers</code>），在第 $i$ 次迭代（$i = 0, 1, 2, \dots$）中，槽位索引与圈数奇偶相位定义为：</p>
+<p>\[\text{idx}(i) = i \bmod S, \qquad \phi(i) = \left\lfloor \frac{i}{S} \right\rfloor \bmod 2\]</p>
+<p>对应的等效状态机即源码中的 <code>@gluon.aggregate class Counter</code>：每调用 <code>next()</code> 将 <code>index</code> 加 1，当 <code>index == S</code> 发生回绕（<code>rollover</code>）时重置 <code>index = 0</code> 并翻转 <code>phase ^= 1</code>。</p>
+<p>下面以 $S = 2$（双缓冲）为例，逐拍追踪 <code>empty_bar</code> 与 <code>ready_bar</code> 在前 5 轮迭代中的硬件状态变迁：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">迭代 $i$</th>
+<th style="text-align:center">槽位 <code>idx</code></th>
+<th style="text-align:center">圈相位 $\phi(i)$</th>
+<th style="text-align:center">Producer 等待 <code>empty_bar[idx]</code> 传入相位</th>
+<th style="text-align:left">Producer 行为（是否阻塞？）</th>
+<th style="text-align:center">Consumer 等待 <code>ready_bar[idx]</code> 传入相位</th>
+<th style="text-align:left">Consumer 完成消费后对 <code>empty_bar[idx]</code> 触发的硬件相位翻转</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>0</strong></td>
+<td style="text-align:center">0</td>
+<td style="text-align:center">0</td>
+<td style="text-align:center">$\phi \oplus 1 = \mathbf{1}$</td>
+<td style="text-align:left">$P_{\text{hw}}=0 \ne 1$：<strong>立刻通过！</strong> 发起 TMA Load 0</td>
+<td style="text-align:center">$\phi = \mathbf{0}$</td>
+<td style="text-align:left">消费完 0 后 <code>arrive</code> $\Rightarrow$ <code>empty[0]</code>: $P_{\text{hw}}: 0 \to 1$</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>1</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">0</td>
+<td style="text-align:center">$\phi \oplus 1 = \mathbf{1}$</td>
+<td style="text-align:left">$P_{\text{hw}}=0 \ne 1$：<strong>立刻通过！</strong> 发起 TMA Load 1</td>
+<td style="text-align:center">$\phi = \mathbf{0}$</td>
+<td style="text-align:left">消费完 1 后 <code>arrive</code> $\Rightarrow$ <code>empty[1]</code>: $P_{\text{hw}}: 0 \to 1$</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>2</strong></td>
+<td style="text-align:center">0</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">$\phi \oplus 1 = \mathbf{0}$</td>
+<td style="text-align:left">若 Consumer 未消费完 0，则 $P_{\text{hw}}=0 == 0$ <strong>阻塞</strong>；消费完后 $P_{\text{hw}}=1 \ne 0$ 放行！</td>
+<td style="text-align:center">$\phi = \mathbf{1}$</td>
+<td style="text-align:left">消费完 2 后 <code>arrive</code> $\Rightarrow$ <code>empty[0]</code>: $P_{\text{hw}}: 1 \to 0$</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>3</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">$\phi \oplus 1 = \mathbf{0}$</td>
+<td style="text-align:left">等待 <code>empty[1]</code> 完成 Phase 0（即迭代 1 消费完）后放行</td>
+<td style="text-align:center">$\phi = \mathbf{1}$</td>
+<td style="text-align:left">消费完 3 后 <code>arrive</code> $\Rightarrow$ <code>empty[1]</code>: $P_{\text{hw}}: 1 \to 0$</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>4</strong></td>
+<td style="text-align:center">0</td>
+<td style="text-align:center">0</td>
+<td style="text-align:center">$\phi \oplus 1 = \mathbf{1}$</td>
+<td style="text-align:left">等待 <code>empty[0]</code> 完成 Phase 1（即迭代 2 消费完）后放行</td>
+<td style="text-align:center">$\phi = \mathbf{0}$</td>
+<td style="text-align:left">消费完 4 后 <code>arrive</code> $\Rightarrow$ <code>empty[0]</code>: $P_{\text{hw}}: 0 \to 1$</td>
+</tr>
+</tbody>
+</table></div>
+<p>可以看到：</p>
+<ul>
+<li><strong>冷启动第 0 圈（$i < S$）</strong>：Producer 无需 Consumer 预先发送任何冗余 <code>arrive</code>，仅凭等待相位取反（<code>phase ^ 1</code> 或 <code>Counter.create(1, S)</code>）就能一口气将全部 $S$ 级管道填满；</li>
+<li><strong>稳态循环（$i \ge S$）</strong>：每一圈 Producer 等待的恰恰是<strong>上一圈 Consumer 在该槽位触发翻转前的旧相位</strong>，严格保证最多 $S$ 步的超前预取（Prefetch Distance $= S$），彻底杜绝覆盖未消费数据。</li>
+</ul>
+<h3 id="32-两种硬件到达arrival语义与-count-设定辨析">3.2 两种硬件到达（Arrival）语义与 <code>count</code> 设定辨析</h3>
+<p>观察本教程源码中的三类 <code>mbarrier</code> 到达调用，它们分别对应 Hopper/Blackwell 上三种不同的硬件信号通路：</p>
+<ol>
+<li><strong>TMA 事务字节到达（<code>mbarrier.expect</code> + <code>tma.async_load</code>）</strong>：<pre><code class="hljs language-python">mbarrier.expect(load_ready_bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+tma.async_load(a_desc, [xoff, yoff], load_ready_bar, a_buf)
+tma.async_load(b_desc, [xoff, yoff], load_ready_bar, b_buf)
+</code></pre>
+<code>load_ready_bar</code> 初始化为 <code>count=1</code>。<code>mbarrier.expect</code> 在底层对应 PTX <code>mbarrier.arrive.expect_tx</code>，由选举出的单个代表线程执行两件事：（1）将 <code>tx_count</code> 增加 <code>nbytes(A) + nbytes(B)</code>；（2）消耗掉 1 次线程到达计数（使线程计数归 0）。随后两条 <code>tma.async_load</code> 异步执行，每当 TMA 引擎把数据写入 SMEM，硬件自动扣减 <code>tx_count</code>；当两个张量块<strong>全部字节落盘</strong>、<code>tx_count</code> 归 0 时，<code>load_ready_bar</code> 自动翻转相位，唤醒消费者！</li>
+<li><strong>Tensor Core 异步管线提交（<code>tcgen05_commit</code>）</strong>：<pre><code class="hljs language-python">tcgen05_mma(a_buf, b_buf, acc_buf, use_acc=use_acc)
+tcgen05_commit(load_empty_bar)
+</code></pre>
+<code>tcgen05_mma</code> 发射后立即返回，并不阻塞 MMA Warp。紧随其后的 <code>tcgen05_commit(load_empty_bar)</code> 将一条硬件完成追踪指令压入 Tensor Core 异步队列：当 Tensor Core 真正读完 <code>a_buf</code> 与 <code>b_buf</code> 后，<strong>由硬件异步对 <code>load_empty_bar</code> 执行 1 次 Arrive</strong>。同理，整个 $K$ 循环结束后调用 <code>tcgen05_commit(acc_ready_bar)</code>，待整块 FP32 累加结果写入 TMEM 后由硬件异步唤醒 Epilogue 分区。</li>
+<li><strong>通用分区显式到达（<code>mbarrier.arrive(bar, count=1)</code>）与多 Warp 消费者计数语义</strong>：
+在原生 PTX/CUTLASS 中，如果一个消费者分区包含 $W_c$ 个 Warp（$32 W_c$ 个线程）各自并行读取 <code>a_buf</code> 的不同分片，那么在<strong>最后一个消费者线程</strong>完成读取前，都不能放行 Producer 覆写 <code>a_buf</code>。因此原生实现有两种等价写法：
+<ul>
+<li><strong>法一（多到达计数）</strong>：初始化 <code>empty_bar</code> 为消费者总线程数 <code>count = 32 * W_c</code>（或每 Warp 选 1 线程到达，<code>count = W_c</code>），每个消费者线程/Warp 读完后直接 <code>mbarrier.arrive</code>；</li>
+<li><strong>法二（分区内同步 + 单代表到达）</strong>：在 Gluon 的高层抽象中，当整个多 Warp 分区统一调用 <code>mbarrier.arrive(load_empty_bar, count=1)</code> 时，编译器会在降低到 PTX 时自动保证分区内所有 Warp 均已完成前述共享内存加载（插入分区级 <code>bar.sync</code> 并选举单线程提交 <code>arrive</code>，或等价地将计数扩展匹配分区线程数），从而让上层 Gluon 代码统一以简洁的 <code>count=1</code> 编写，避免手写容易出错的硬编码线程总数。</li>
+</ul>
+</li>
+</ol>
+<h3 id="33-跨分区必须插入-fenceasyncshared-的内存一致性根源">3.3 跨分区必须插入 <code>fence_async_shared()</code> 的内存一致性根源</h3>
+<p>在 Hopper/Blackwell 上，共享内存存在两套独立的硬件访存代理（Memory Proxy）：</p>
+<ul>
+<li><strong>Generic Proxy（通用代理）</strong>：常规 CUDA 线程执行的 <code>ld.shared</code>（<code>smem.load()</code>）与 <code>st.shared</code>（<code>smem.store()</code>）；</li>
+<li><strong>Async Proxy（异步代理）</strong>：TMA 硬件引擎执行的 <code>cp.async.bulk.tensor</code>（<code>tma.async_load</code> / <code>tma.async_store</code>）。</li>
+</ul>
+<p><strong>关键硬件陷阱</strong>：<code>mbarrier.arrive</code> 与 <code>mbarrier.wait</code> <strong>仅建立执行先后顺序，并不自动刷新 Generic Proxy 与 Async Proxy 之间的写缓冲区或读完成队列</strong>！哪怕两次访存位于完全不同的 Warp 分区且已经被 <code>mbarrier</code> 严格串行化，仍必须显式插入 <code>fence_async_shared()</code>（PTX <code>fence.proxy.async.shared::cta</code>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据流方向</th>
+<th style="text-align:center">风险类型</th>
+<th style="text-align:left">合法的跨分区排序链</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Generic Store $\to$ TMA Store</strong>（如 <code>compute_partition</code> $\to$ <code>store_partition</code>，或 <code>epilogue</code> 内 <code>acc_smem.store</code> $\to$ <code>tma.async_store</code>）</td>
+<td style="text-align:center"><strong>RAW 脏读</strong>：TMA 引擎可能读到尚未从通用写队列刷入 SMEM 的陈旧字节</td>
+<td style="text-align:left"><code>smem.store(val)</code> $\to$ <strong><code>fence_async_shared()</code></strong> $\to$ <code>mbarrier.arrive(ready)</code> $\to$ <code>mbarrier.wait(ready)</code> $\to$ <code>tma.async_store(...)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Generic Load $\to$ TMA Load</strong>（如 <code>compute_partition</code> $\to$ <code>load_partition</code> 复用 <code>a_buf</code>/<code>b_buf</code>）</td>
+<td style="text-align:center"><strong>WAR 提前覆写</strong>：通用读指令的流水线尚未把旧值真正取回寄存器，TMA 已把下一轮新数据写坏该地址</td>
+<td style="text-align:left"><code>val = smem.load()</code> $\to$ <strong><code>fence_async_shared()</code></strong> $\to$ <code>mbarrier.arrive(empty)</code> $\to$ <code>mbarrier.wait(empty)</code> $\to$ <code>tma.async_load(...)</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="4-blackwell-warp-特化持久化-tcgen05-gemm-全景架构剖析">4. Blackwell Warp 特化持久化 <code>tcgen05</code> GEMM 全景架构剖析</h2>
+<p>下面我们将教程第二部分的 <code>matmul_warp_specialized_kernel</code>（<code>BLOCK_M=128, BLOCK_N=256, BLOCK_K=64, num_buffers=4, SUBTILE_FACTOR=4, num_warps=4</code>）完整映射到 Blackwell 单 SM 物理微架构上。</p>
+<h3 id="41-blackwell-单-sm-warp-特化架构与数据流图">4.1 Blackwell 单 SM Warp 特化架构与数据流图</h3>
+<pre><code class="hljs language-text">╔══════════════════════════════════════════════════════════════════════════════════════════╗
+║             NVIDIA Blackwell SM (Occupancy = 1 Persistent CTA, 8 Warps = 256T)           ║
+║             Total SM Register File: 65,536 x 32-bit  |  SMEM: 228 KB  |  TMEM: 256 KB    ║
+╠══════════════════════════════════════════════════════════════════════════════════════════╣
+║                                                                                          ║
+║  ┌──────────────────────────────────────┐    ┌────────────────────────────────────────┐  ║
+║  │  Worker Warpgroup (Warps 4..7, 128T) │    │  Default Warpgroup (Warps 0..3, 128T)  │  ║
+║  │  PTX: setmaxnreg.dec.sync 24         │    │  PTX: setmaxnreg.inc.sync 255          │  ║
+║  │  (3,072 regs total)                  │    │  (up to 32,640 regs; zero spill!)      │  ║
+║  │                                      │    │                                        │  ║
+║  │  [Warp 4] matmul_load_partition      │    │  [Warps 0..3] matmul_epilogue_partition│  ║
+║  │   • SchedulerImpl (Grouped Tile)     │    │   • SchedulerImpl (exact same order)   │  ║
+║  │   • wait(load_empty[s], phase)       │    │   • wait(acc_ready[a], phase)          │  ║
+║  │   • expect(load_ready[s], 48 KB)     │    │   • acc = acc_bufs[a].load()  (TMEM)   │  ║
+║  │   • tma.async_load(A, B -&gt; SMEM[s])  │    │   • _split_n(acc, 4) -&gt; 4x [128, 64]   │  ║
+║  │                                      │    │   • for i in 0..3:                     │  ║
+║  │  [Warp 5] matmul_mma_partition       │    │       cast FP32-&gt;FP16 (overlap wait)   │  ║
+║  │   • wait(acc_empty[a], phase)        │    │       tma.store_wait(0)                │  ║
+║  │   • wait(load_ready[s], phase)       │    │       acc_smem.store(subtile_i)        │  ║
+║  │   • tcgen05_mma(A[s], B[s], acc[a])  │    │       if i==0: arrive(acc_empty[a])    │  ║
+║  │   • tcgen05_commit(load_empty[s])    │    │       fence_async_shared()             │  ║
+║  │   • [end K] tcgen05_commit(acc_rdy)  │    │       tma.async_store(C, off_n+64*i)   │  ║
+║  │  [Warps 6..7] Warpgroup Padding      │    │                                        │  ║
+║  └──────────┬──────────────────┬────────┘    └──────────────▲───────────────┬─────────┘  ║
+║             │                  │                            │               │            ║
+║             ▼ (TMA Load)       ▼ (tcgen05 issue)            │ (TMEM Load)   ▼ (TMA Store)║
+║  ┌──────────────────┐  ┌──────────────────────────┐  ┌──────┴────────────┐  ┌─────────┐  ║
+║  │  TMA Engine (Rx) │  │   tcgen05 Tensor Core    │  │  TMEM (256 KB)    │  │ TMA(Tx) │  ║
+║  │  HBM3e ──► SMEM  │  │   SMEM(A,B) ──► TMEM     │  │  Double-Buffered  │  │ SMEM──► │  ║
+║  └────────┬─────────┘  └──────▲────────────┬──────┘  │  acc_bufs[0]:128KB│  │  HBM3e  │  ║
+║           │                   │            └────────►│  acc_bufs[1]:128KB│  └────▲────┘  ║
+║           ▼                   │                      └───────────────────┘       │       ║
+║  ┌────────────────────────────┴──────────────────────────────────────────────────┴────┐  ║
+║  │              Shared Memory (SMEM) Layout: 208 KB used / 228 KB limit               │  ║
+║  │  • a_bufs[4 x 128 x 64 FP16]  =  64 KB   │  • load_empty_bars[4] &amp; load_ready[4]   │  ║
+║  │  • b_bufs[4 x  64 x 256 FP16] = 128 KB   │  • acc_empty_bars[2]  &amp; acc_ready[2]    │  ║
+║  │  • acc_smem[128 x 64 FP16]    =  16 KB   │    (Subtiled 1/4 Epilogue Buffer!)      │  ║
+║  └────────────────────────────────────────────────────────────────────────────────────┘  ║
+╚══════════════════════════════════════════════════════════════════════════════════════════╝
+</code></pre>
+<h3 id="42-片上存储毫米级预算为什么必须-subtilefactor-4">4.2 片上存储毫米级预算：为什么必须 <code>SUBTILE_FACTOR = 4</code>？</h3>
+<p>为了隐藏 HBM3e 访存延迟并喂饱 Blackwell <code>tcgen05</code> Tensor Core，我们希望操作数环形缓冲区深度达到 <code>num_buffers = 4</code>，同时使用双缓冲累加器将 Epilogue 完全重叠。下面精确核算 SMEM 与 TMEM 容量：</p>
+<ol>
+<li>
+<p><strong>SMEM 容量核算（Blackwell 上限 = 228 KB / SM）</strong>：</p>
+<ul>
+<li>单级 $A$ 块大小：$128 \times 64 \times 2\text{ B} = 16\text{ KB}$</li>
+<li>单级 $B$ 块大小：$64 \times 256 \times 2\text{ B} = 32\text{ KB}$</li>
+<li>4 级操作数环形缓冲总计：
+\[\text{SMEM}_{A+B} = 4 \times (16 + 32)\text{ KB} = \mathbf{192\text{ KB}}\]</li>
+<li>留给 Epilogue 输出缓冲区 <code>acc_smem</code> 与 <code>mbarrier</code> 的剩余空间仅剩 $228 - 192 = \mathbf{36\text{ KB}}$！</li>
+<li>若直接分配完整 <code>[128, 256]</code> FP16 输出缓冲：
+\[\text{SMEM}_{\text{epi, full}} = 128 \times 256 \times 2\text{ B} = 64\text{ KB} \implies 192 + 64 = 256\text{ KB} > 228\text{ KB}\quad (\textbf{超限！})\]</li>
+<li>引入 <strong><code>SUBTILE_FACTOR = 4</code></strong> 将输出沿 $N$ 维拆分为 4 块 <code>[128, 64]</code>，复用同一块小型 <code>acc_smem</code>：
+\[\text{SMEM}_{\text{epi, sub4}} = 128 \times \frac{256}{4} \times 2\text{ B} = \mathbf{16\text{ KB}} \implies 192 + 16 = \mathbf{208\text{ KB}} \le 228\text{ KB}\quad (\textbf{完美装入！})\]</li>
+<li>同时，宿主机在创建输出 TMA 描述符 <code>c_desc</code> 时，<strong>必须</strong>同步把块形状设为 <code>[BLOCK_M, BLOCK_N // SUBTILE_FACTOR]</code>（即 <code>[128, 64]</code>），才能分 4 次向 <code>[off_m, off_n + 64 * i]</code> 发起合法 TMA 写回。</li>
+</ul>
+</li>
+<li>
+<p><strong>TMEM 容量核算（Blackwell 硬件固定 256 KB / SM = 128 行 × 512 列 × 4 B）</strong>：</p>
+<ul>
+<li>双缓冲 FP32 累加器 <code>allocate_tensor_memory(gl.float32, [2, 128, 256], tmem_layout)</code>：
+\[\text{TMEM}_{\text{acc}} = 2 \times 128 \times 256 \times 4\text{ B} = 262{,}144\text{ B} = \mathbf{256\text{ KB}}\]</li>
+<li>恰好 <strong>100.0% 吃满 Blackwell 全部 512 列张量内存</strong>（Slot 0 占第 0–255 列，Slot 1 占第 256–511 列），实现了 MMA 写 Slot <code>a</code> 与 Epilogue 读 Slot <code>a ^ 1</code> 的零冲突完全重叠。</li>
+</ul>
+</li>
+</ol>
+<h3 id="43-epilogue-的三处高阶编译优化细节">4.3 Epilogue 的三处高阶编译优化细节</h3>
+<h4>细节 1：<code>_split_n</code> 为何必须 <code>reshape(M, 2, N//2).permute(0, 2, 1).split()</code>？</h4>
+<p>Gluon 的 <code>.split()</code> 只能沿张量的<strong>最后一维（大小为 2）</strong>拆分成两个张量。对于一个行内连续元素向量 $[x_0, x_1, \dots, x_{N-1}]$：</p>
+<ul>
+<li>若错误地写成 <code>reshape(M, N // 2, 2).split()</code>：元素会被按奇偶索引交错拆成 $[x_0, x_2, x_4, \dots]$ 和 $[x_1, x_3, x_5, \dots]$，破坏了连续块语义；</li>
+<li>正确写法 <code>reshape(M, 2, N // 2).permute(0, 2, 1).split()</code>：先将前半段 $[x_0, \dots, x_{N/2-1}]$ 与后半段 $[x_{N/2}, \dots, x_{N-1}]$ 置于第 1 维，再转置到最后一维后执行 <code>.split()</code>，精确得到连续的左半块与右半块！递归执行 $\log_2(4) = 2$ 次，即得 4 个严格连续的 <code>[128, 64]</code> 子块，且在 <code>BLOCK_M=128, num_warps=4</code> 布局下不引发任何跨线程 Shuffle 通信。</li>
+</ul>
+<h4>细节 2：TMEM 加载交织与 <code>i == 0</code> 提前释放 <code>acc_empty_bar</code></h4>
+<p>算一笔寄存器账：整个 <code>[128, 256]</code> FP32 累加器共有 $32{,}768$ 个 FP32 元素，分摊给 Default Epilogue 分区的 4 个 Warp（128 线程），<strong>每线程独占 $32{,}768 / 128 = 256$ 个 FP32 寄存器</strong>——光这一份张量就已超过硬件单线程 255 个寄存器的硬上限！
+如果先一口气把 256 个 FP32 全部加载进寄存器再做类型转换，必然发生严重寄存器溢出（Spilling）。为此，源码将循环静态展开（<code>gl.static_range(4)</code>），并依赖 <code>ptxas</code> 后端把每个子块（64 个 FP32 $\to$ 32 个 FP16x2 寄存器）的 <code>tcgen05.ld</code>、FP32$\to$FP16 降精度（同时与前一个子块的 <code>tma.store_wait(0)</code> 重叠）以及 <code>st.shared</code> 交织调度；同时在第 1 个子块写入 <code>acc_smem</code> 后（<code>if i == 0:</code>）便发出 <code>mbarrier.arrive(acc_empty_bars...)</code>，尽量缩短 MMA 分区等待 TMEM 槽位释放的时间窗口。</p>
+<h4>细节 3：<code>store_partition</code> 的 <code>outstanding_stores = num_buffers - 1</code> 软件流水线</h4>
+<p>在逐元素加法的 <code>store_partition</code> 中，为了避免每次 <code>tma.async_store</code> 后立刻同步等待 <code>store_wait(0)</code> 导致吞吐暴跌，源码令最多 <code>outstanding_stores = num_buffers - 1</code> 个 TMA 写回保持在途（In-Flight）：</p>
+<pre><code class="hljs language-python">tma.async_store(c_desc, [xoff, yoff], c_buf)
+tma.store_wait(outstanding_stores, deps=[c_bufs])
+c_empty_bar = c_empty_bars.index((i - outstanding_stores) % num_buffers)
+mbarrier.arrive(c_empty_bar, count=<span class="hljs-number">1</span>, pred=i &gt;= outstanding_stores)
+</code></pre>
+<p><code>tma.store_wait(k)</code> 的含义是：“阻塞直到尚未读完 SMEM 的在途 TMA Store 数量 $\le k$”。由于此时刚发射了第 $i$ 次写回，当在途数 $\le \text{outstanding\_stores}$ 时，说明第 $i - \text{outstanding\_stores}$ 次写回（及其之前的所有写回）<strong>已经安全读完对应的 <code>c_buf</code></strong>，于是即可通过谓词 <code>pred = i &gt;= outstanding_stores</code> 精确通知对应的 <code>c_empty_bar</code> 释放该槽位给 <code>compute_partition</code> 复用！</p>
+<h3 id="44-blackwell-gemm-基准曲线解读为什么小-k-略逊于-cublas大-k-逼近-993">4.4 Blackwell GEMM 基准曲线解读（为什么小 $K$ 略逊于 cuBLAS，大 $K$ 逼近 99.3%？）</h3>
+<p>回顾教程中在 Blackwell（$M = N = 8192$）上测得的对比数据：</p>
+<ul>
+<li><strong>$K = 512$（仅 $512 / 64 = 8$ 步内层 $K$ 循环）</strong>：<code>1004.18</code> vs. <code>1191.77 TFLOPS</code>（84.3%）。原因在于内层循环步数极短，<strong>流水线填充/排空开销（Prologue/Drain）以及 Epilogue 时间占比显著放大</strong>；同时 4 级缓冲区的预填充深度已达总步数的一半，这也是教程指出“对于极小的 $K$，采用 Stealing B 策略可能仍更优”的原因。</li>
+<li><strong>$K = 2048 \sim 8192$（32–128 步 $K$ 循环）</strong>：稳态吞吐充分展开，Epilogue 被双缓冲 TMEM 彻底隐藏，性能攀升至 <strong>1317.58 TFLOPS</strong>（$K=4096$），在 $K=8192$ 处达到 cuBLAS 的 <strong>99.3%</strong>（1291.56 vs. 1301.11 TFLOPS）。</li>
+<li><strong>超越 cuBLAS 的最后一块拼图</strong>：当前内核每个 CTA 仍独立从 HBM 加载完整的 $A$ 与 $B$，尚未利用 Blackwell <strong>Multi-CTA（Cluster 2-CTA <code>tcgen05</code> 协作与 TMA Multicast）</strong>将 $A/B$ 加载带宽减半并将 MMA 粒度翻倍——这将在教程 <code>14-multicta.py</code> 中进一步攻克。</li>
+</ul>
+<hr>
+<h2 id="5-工程避坑指南warp-特化五大高频-bug-与诊断">5. 工程避坑指南：Warp 特化五大高频 Bug 与诊断</h2>
+<div class="callout"><p><strong>Warp 特化调试第一铁律：先查“相位与循环次数对称性”，再查“Proxy 栅栏”，最后调 <code>maxnreg</code>！</strong></p>
+<p>传统内核写错最多算错数值，而 Warp 特化内核只要任意一处 <code>mbarrier</code> 相位、谓词或循环次数不匹配，GPU 就会直接进入<strong>永久挂起（Illegal Hang / Deadlock）</strong>，直到触发 CUDA Timeout。</p>
+</div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">经典陷阱</th>
+<th style="text-align:left">典型现象</th>
+<th style="text-align:left">根因定位与修复方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. <code>empty_bar</code> 未对相位取反</strong></td>
+<td style="text-align:left">内核启动瞬间 100% 死锁</td>
+<td style="text-align:left">Producer 写成了 <code>mbarrier.wait(empty_bar, phase)</code>（第 0 轮等 Phase 0），而 <code>empty_bar</code> 初始正在 Phase 0 等 Consumer 到达，Consumer 却在等 Producer，形成经典闭环死锁。<strong>必须传 <code>phase ^ 1</code> 或 <code>Counter.create(1, N)</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. 忘记 <code>fence_async_shared()</code></strong></td>
+<td style="text-align:left">偶尔出现随机数值错误（多缓冲或高负载下复现）</td>
+<td style="text-align:left">误以为 <code>mbarrier.arrive</code>/<code>wait</code> 自动涵盖 Async Proxy 可见性。<strong>通用写 $\to$ TMA 写</strong>与<strong>通用读 $\to$ TMA 读</strong>之间均必须插入 <code>fence_async_shared()</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. 各分区循环次数不一致</strong></td>
+<td style="text-align:left">特定矩阵边界尺寸下死锁</td>
+<td style="text-align:left">例如 Load 分区遍历了全部 Tile，而 MMA/Epilogue 分区因提前 <code>break</code> 或调度器参数不一致少跑了一轮，导致生产者卡死在 <code>empty_bar</code> 或消费者卡死在 <code>ready_bar</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4. 漏设 <code>maxnreg</code> 参数</strong></td>
+<td style="text-align:left">非持久化内核性能不升反降</td>
+<td style="text-align:left">Gluon Warp 特化默认 <code>maxnreg=256</code>，导致 $256 \times (\text{num\_warps}+4) \times 32 = 65{,}536$ 直接吃满整颗 SM，Occupancy 被迫跌至 1。非持久化带宽受限内核必须显式调低 <code>maxnreg</code>（如 <code>128</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>5. Subtile Epilogue 未缩小 <code>c_desc</code> 块形状</strong></td>
+<td style="text-align:left">非法显存访问或输出矩阵大面积错位</td>
+<td style="text-align:left"><code>acc_smem</code> 已缩减为 <code>[BLOCK_M, BLOCK_N // SUBTILE_FACTOR]</code>，若宿主机 <code>TensorDescriptor.from_tensor(C, ...)</code> 仍保留 <code>[BLOCK_M, BLOCK_N]</code>，TMA 会按 4 倍大小越界读取 SMEM 并覆写邻近输出列</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="6-深度推导与自测思考题">6. 深度推导与自测思考题</h2>
+<details class="problem-details"><summary>思考题 1：动态寄存器重分配（setmaxnreg）与 Occupancy 精确核算</summary><div class="details-body"><p><strong>题目</strong>：假设在 Hopper/Blackwell GPU（每 SM 共 65,536 个 32-bit 寄存器，单线程硬件上限 255，寄存器分配对齐粒度为 8）上编写一个 Gluon Warp 特化内核：</p>
+<ul>
+<li>默认分区 <code>num_warps = 4</code>；</li>
+<li>工作分区配置为 <code>worker_num_warps = [1, 1, 2]</code>，<code>worker_num_regs = [24, 24, 40]</code>。</li>
+</ul>
+<p>请计算：</p>
+<ol>
+<li>整个 CTA 物理占用的总 Warp 数 $W_{\text{total}}$ 是多少？</li>
+<li>若希望单颗 SM 至少能够并发驻留 <strong>2 个 CTA（Occupancy = 2）</strong>，宿主机启动时可设置的<strong>最大合法 <code>maxnreg</code></strong>（按 8 对齐）是多少？</li>
+<li>在第 2 问的 <code>maxnreg</code> 配置下，若编译器将三个工作分区打包进同一个 Warpgroup 并统一按其最高需求 <code>40 regs/thread</code> 执行 <code>setmaxnreg.dec</code>，默认分区的 4 个 Warp 最多能通过 <code>setmaxnreg.inc</code> 获得多少个寄存器/线程？</li>
+</ol>
+<p><strong>精讲解答</strong>：</p>
+<ol>
+<li><strong>总 Warp 数计算</strong>：
+工作分区声明的 Warp 总数为 $1 + 1 + 2 = 4$ 个，刚好凑满 <strong>1 个完整的 Warpgroup</strong>（无需额外填充 Warp）：
+\[W_{\text{workers\_padded}} = 4 \cdot \left\lceil \frac{4}{4} \right\rceil = 4, \qquad W_{\text{total}} = \text{num\_warps} + 4 = 8\ \text{warps}\ (256\ \text{threads})\]</li>
+<li><strong>满足 Occupancy = 2 的最大 <code>maxnreg</code></strong>：
+单个 CTA 预留的物理寄存器数不得超过 SM 总寄存器池的一半（$65{,}536 / 2 = 32{,}768$）：
+\[\text{maxnreg} \times W_{\text{total}} \times 32 \le 32{,}768 \implies \text{maxnreg} \le \frac{32{,}768}{256} = \mathbf{128}\]
+因此最大可设置 <code>maxnreg = 128</code>（注意：若工作分区总 Warp 数为 5，则向上取整为 8 个 Warp，$W_{\text{total}} = 12$，最大 <code>maxnreg</code> 会骤降至 $\lfloor 32768 / 384 \rfloor_{\text{align 8}} = 80$！这就是为什么设计工作分区时应尽量让其总 Warp 数不超过 4 的倍数）。</li>
+<li><strong>默认分区实际可得寄存器数</strong>：
+Worker Warpgroup（128 线程）通过 <code>setmaxnreg.dec 40</code> 后实际占用寄存器数为：
+\[R_{\text{worker}} = 128 \times 40 = 5{,}120\]
+单 CTA 池中剩余给 Default Warpgroup（4 Warps = 128 线程）的寄存器总数为：
+\[R_{\text{default}} = 32{,}768 - 5{,}120 = 27{,}648\]
+分摊到每个默认分区线程：
+\[R_{\text{default/thread}} = \frac{27{,}648}{128} = \mathbf{216\ \text{regs/thread}}\]
+216 既是 8 的整数倍又 $\le 255$，因此默认分区可直接通过 <code>setmaxnreg.inc.sync.aligned.u32 216</code> 获得 <strong>216 regs/thread</strong>，比静态均匀分配的 128 regs/thread 高出整整 <strong>68.75%</strong>。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 2：store_partition 流水线深度与谓词 pred=i &gt;= outstanding_stores 的严密证明</summary><div class="details-body"><p><strong>题目</strong>：回顾逐元素加法 <code>store_partition</code> 的核心同步代码：</p>
+<pre><code class="hljs language-python">outstanding_stores: gl.constexpr = num_buffers - <span class="hljs-number">1</span>
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(gl.cdiv(ynumel, YBLOCK)):
+    ...
+    mbarrier.wait(c_ready_bar, phase)
+    tma.async_store(c_desc, [xoff, yoff], c_buf)
+    tma.store_wait(outstanding_stores, deps=[c_bufs])
+    c_empty_bar = c_empty_bars.index((i - outstanding_stores) % num_buffers)
+    mbarrier.arrive(c_empty_bar, count=<span class="hljs-number">1</span>, pred=i &gt;= outstanding_stores)
+</code></pre>
+<p>请回答以下两个问题：</p>
+<ol>
+<li>为什么 <code>outstanding_stores</code> 最大只能设为 <code>num_buffers - 1</code>，而<strong>不能</strong>设为 <code>num_buffers</code>？</li>
+<li>设 <code>num_buffers = 2</code>（故 <code>outstanding_stores = 1</code>）。如果在第 184 行<strong>误删了谓词 <code>pred=i &gt;= outstanding_stores</code></strong>（即无条件执行 <code>mbarrier.arrive</code>），请逐拍追踪 $i = 0, 1, 2$ 时 <code>c_empty_bars[0]</code> 和 <code>c_empty_bars[1]</code> 的相位变化，指出程序会在哪一步发生什么灾难性错误！</li>
+</ol>
+<p><strong>精讲解答</strong>：</p>
+<ol>
+<li><strong>为何不能设 <code>outstanding_stores = num_buffers</code></strong>：
+假设 <code>num_buffers = 2</code> 且 <code>outstanding_stores = 2</code>。当 $i = 0, 1$ 发射两次 <code>tma.async_store</code> 后，两块缓冲区 <code>c_buf[0]</code> 和 <code>c_buf[1]</code> 均处于在途未确认状态，但 <code>tma.store_wait(2)</code> 允许 2 个在途请求同时存在而直接放行，且如果按 <code>i &gt;= 2</code> 才触发 <code>c_empty_bar.arrive</code>，则 <code>compute_partition</code> 在生产第 $i = 2$ 块时永远等不到 <code>c_empty_bar[0]</code> 释放——形成<strong>彻底死锁</strong>！反之，若在 $i = 1$ 就贸然释放 <code>c_empty_bar[0]</code>，此时 <code>tma.store_wait(2)</code> 并未保证第 0 次 TMA Store 已读完 <code>c_buf[0]</code>，导致 <code>compute_partition</code> 覆写正在被 TMA 读取的内存（<strong>静默数据损坏</strong>）。因此，对于深度为 $N$ 的环形输出队列，最多只能保持 $N - 1$ 个未确认的在途存储，留出至少 1 个刚确认读完的槽位释放给生产者。</li>
+<li><strong>误删 <code>pred=i &gt;= 1</code> 时的逐拍崩溃追踪（<code>num_buffers = 2</code>, <code>outstanding_stores = 1</code>）</strong>：
+<ul>
+<li>初始状态：<code>c_empty_bars[0]</code> 和 <code>c_empty_bars[1]</code> 的硬件相位均为 $P_{\text{hw}} = 0$。</li>
+<li><strong>当 <code>store_partition</code> 执行 $i = 0$ 时</strong>：
+<ul>
+<li>发起 <code>tma.async_store(c_buf[0])</code>，执行 <code>tma.store_wait(1)</code>（当前仅有 1 个在途，立即返回）；</li>
+<li>计算索引 <code>(0 - 1) % 2 = 1</code>，即指向 <strong><code>c_empty_bars[1]</code></strong>！</li>
+<li>若没有 <code>pred=i &gt;= 1</code>，此时会<strong>错误地对 <code>c_empty_bars[1]</code> 提前执行 1 次 <code>arrive</code></strong>，导致 <code>c_empty_bars[1]</code> 的硬件相位从 $0 \to \mathbf{1}$！</li>
+</ul>
+</li>
+<li><strong>此时看 <code>compute_partition</code> 的行为</strong>：
+<ul>
+<li>$i = 1$（<code>store_idx=1, store_phase=0</code>）：<code>wait(c_empty_bars[1], 1)</code>。糟了！刚才 <code>store_partition</code> 已经把 <code>c_empty_bars[1]</code> 翻转到了 $P_{\text{hw}} = 1$（Phase 1 正在进行中），因此 <code>compute_partition</code> 原本应该立即通过的首次等待，现在因为 $P_{\text{hw}} == 1$ <strong>竟然被直接阻塞了！</strong></li>
+<li>而 <code>store_partition</code> 接下来在 $i = 1$ 会阻塞在 <code>wait(c_ready_bars[1], 0)</code> 上，等待 <code>compute_partition</code> 生产第 1 块数据！</li>
+<li><strong>结果</strong>：二者在第 $i = 1$ 步瞬间陷入<strong>永久双向死锁</strong>！这充分说明了 <code>pred=i &gt;= outstanding_stores</code> 是维持双屏障相位严格同步的必要条件。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：Blackwell SMEM / TMEM 约束下的多级缓冲与子分块联合容量设计</summary><div class="details-body"><p><strong>题目</strong>：在 Blackwell（每 SM 共享内存上限 228 KB，张量内存 TMEM 上限 256 KB）上，考虑将本教程的持久化 Warp 特化 GEMM 从 FP16 扩展到以下两种配置变体，请分别核算 SMEM 与 TMEM 占用，判断配置是否合法并给出可行调整方案：</p>
+<ul>
+<li><strong>变体 A</strong>：保持 FP16 输入输出与 <code>BLOCK_M=128, BLOCK_N=256, BLOCK_K=64</code>，希望把 <code>SUBTILE_FACTOR</code> 从 <code>4</code> 降为 <code>2</code>（减少一半 Epilogue 循环次数与 TMA Store 发射次数），同时保持 <code>num_buffers = 4</code> 与双缓冲 TMEM。</li>
+<li><strong>变体 B</strong>：改为 <strong>FP8（1 字节）输入、FP16（2 字节）输出、FP32（4 字节）累加</strong>，并将 <code>BLOCK_K</code> 加倍至 <code>128</code>（保持 <code>BLOCK_M=128, BLOCK_N=256</code>），同时期望将操作数环形缓冲区提升到 <code>num_buffers = 5</code> 且保持 <code>SUBTILE_FACTOR = 4</code>。</li>
+</ul>
+<p><strong>精讲解答</strong>：</p>
+<ul>
+<li><strong>变体 A 核算</strong>：
+<ul>
+<li><strong>TMEM</strong>：双缓冲 FP32 累加器仍为 $2 \times 128 \times 256 \times 4\text{ B} = 256\text{ KB} \le 256\text{ KB}$（合法）。</li>
+<li><strong>SMEM</strong>：
+<ul>
+<li>操作数环形缓冲（4 级）：$4 \times (128 \times 64 + 64 \times 256) \times 2\text{ B} = 4 \times 48\text{ KB} = 192\text{ KB}$；</li>
+<li>子分块 Epilogue 缓冲（<code>SUBTILE_FACTOR = 2</code>，形状 <code>[128, 128]</code> FP16）：$128 \times 128 \times 2\text{ B} = 32\text{ KB}$；</li>
+<li>总计：$192 + 32 = \mathbf{224\text{ KB}} \le 228\text{ KB}$！</li>
+</ul>
+</li>
+<li><strong>工程判断</strong>：算上少量 <code>mbarrier</code>（仅数百字节）与编译器对齐开销，224 KB 处于 228 KB 的极限红线边缘（仅剩 4 KB 余量），<strong>在物理上刚好勉强合法</strong>；但若存在其他持久化元数据或需要更宽裕的 <code>acc_smem</code> 双缓冲，建议维持 <code>SUBTILE_FACTOR = 4</code>（208 KB）或将 <code>num_buffers</code> 降为 3（$144 + 32 = 176\text{ KB}$）。</li>
+</ul>
+</li>
+<li><strong>变体 B 核算</strong>：
+<ul>
+<li><strong>单级操作数大小（FP8 = 1 B，<code>BLOCK_K = 128</code>）</strong>：
+<ul>
+<li>$A$ 块：$128 \times 128 \times 1\text{ B} = 16\text{ KB}$；</li>
+<li>$B$ 块：$128 \times 256 \times 1\text{ B} = 32\text{ KB}$；</li>
+<li>单级操作数仍为 $16 + 32 = \mathbf{48\text{ KB}}$（FP8 字节减半正好抵消 <code>BLOCK_K</code> 加倍！）。</li>
+</ul>
+</li>
+<li><strong>5 级环形缓冲 SMEM 总额</strong>：
+<ul>
+<li>操作数缓冲：$5 \times 48\text{ KB} = \mathbf{240\text{ KB}} > 228\text{ KB}$！</li>
+<li>加上 <code>SUBTILE_FACTOR = 4</code> 的 FP16 <code>acc_smem</code>（$16\text{ KB}$），总计高达 <strong>$256\text{ KB} > 228\text{ KB}$</strong>，<strong>严重超限，无法编译运行</strong>！</li>
+</ul>
+</li>
+<li><strong>可行调整方案</strong>：
+<ol>
+<li>保持 <code>num_buffers = 4</code>（总 SMEM 回到 $192 + 16 = 208\text{ KB} \le 228\text{ KB}$），此时由于单步 <code>BLOCK_K = 128</code> 使单次 <code>tcgen05_mma</code> 计算量翻倍，4 级缓冲的算术掩盖窗口本身已扩大至 FP16 的 2 倍，完全足够隐藏 HBM 延迟；</li>
+<li>或结合 Blackwell <strong>2-CTA Cluster 协作（Tutorial 14）</strong>：两个 CTA 各加载一半 $B$ 矩阵（每个 CTA 的 $B$ 块从 32 KB 减半至 16 KB，单级操作数降至 $16 + 16 = 32\text{ KB}$），此时即便上到 <strong><code>num_buffers = 6</code></strong> 也仅需 $6 \times 32 + 16 = 208\text{ KB} \le 228\text{ KB}$！</li>
+</ol>
+</li>
+</ul>
+</li>
+</ul>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-07-persistence/"><span class="pager-dir">← 上一节 (G07)</span><span class="pager-title">G07 Gluon 持久内核调度</span></a>
+        <a class="pager-card next" href="../gluon-09-tma-gather-scatter/"><span class="pager-dir">下一节 (G09) →</span><span class="pager-title">G09 TMA Gather4/Scatter4 访存</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-全栈定位为什么解耦-tma-mma-epilogue-能消除发射停顿">1. 全栈定位：为什么解耦 TMA / MMA / Epilogue 能消除发射停顿？</a></li><li class="toc-h2"><a href="#2-硬件微架构深度拆解warpgroup-与动态寄存器重分配setmaxnreg">2. 硬件微架构深度拆解：Warpgroup 与动态寄存器重分配（setmaxnreg）</a></li><li class="toc-h3"><a href="#21-hopper-blackwell-动态寄存器重分配原语">2.1 Hopper / Blackwell 动态寄存器重分配原语</a></li><li class="toc-h3"><a href="#22-精确算术推导65536-寄存器池的完美拼图">2.2 精确算术推导：65,536 寄存器池的完美拼图</a></li><li class="toc-h2"><a href="#3-双屏障生产者-消费者环形队列dual-barrier-ring-buffer">3. 双屏障生产者-消费者环形队列（Dual-Barrier Ring Buffer）</a></li><li class="toc-h3"><a href="#31-相位翻转数学原理为什么-emptybars-必须从-phase-1相位-1开始等待">3.1 相位翻转数学原理：为什么 empty_bars 必须从 phase ^ 1（相位 1）开始等待？</a></li><li class="toc-h3"><a href="#32-两种硬件到达arrival语义与-count-设定辨析">3.2 两种硬件到达（Arrival）语义与 count 设定辨析</a></li><li class="toc-h3"><a href="#33-跨分区必须插入-fenceasyncshared-的内存一致性根源">3.3 跨分区必须插入 fence_async_shared() 的内存一致性根源</a></li><li class="toc-h2"><a href="#4-blackwell-warp-特化持久化-tcgen05-gemm-全景架构剖析">4. Blackwell Warp 特化持久化 tcgen05 GEMM 全景架构剖析</a></li><li class="toc-h3"><a href="#41-blackwell-单-sm-warp-特化架构与数据流图">4.1 Blackwell 单 SM Warp 特化架构与数据流图</a></li><li class="toc-h3"><a href="#42-片上存储毫米级预算为什么必须-subtilefactor-4">4.2 片上存储毫米级预算：为什么必须 SUBTILE_FACTOR = 4？</a></li><li class="toc-h3"><a href="#43-epilogue-的三处高阶编译优化细节">4.3 Epilogue 的三处高阶编译优化细节</a></li><li class="toc-h3"><a href="#44-blackwell-gemm-基准曲线解读为什么小-k-略逊于-cublas大-k-逼近-993">4.4 Blackwell GEMM 基准曲线解读（为什么小 $K$ 略逊于 cuBLAS，大 $K$ 逼近 99.3%？）</a></li><li class="toc-h2"><a href="#5-工程避坑指南warp-特化五大高频-bug-与诊断">5. 工程避坑指南：Warp 特化五大高频 Bug 与诊断</a></li><li class="toc-h2"><a href="#6-深度推导与自测思考题">6. 深度推导与自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

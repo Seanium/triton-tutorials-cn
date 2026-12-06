@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 03：高性能矩阵乘法（GEMM）与 L2 Cache 分组调度 · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="二维分块、GROUP_SIZE_M L2 复用优化、Autotune 搜索空间与 FP8 扩展" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../03-matrix-multiplication/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link active" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T03 · 交互精学版</div>
+        <h1 class="chapter-title">Tutorial 03：高性能矩阵乘法（GEMM）与 L2 Cache 分组调度</h1>
+        <p class="chapter-subtitle">二维分块、GROUP_SIZE_M L2 复用优化、Autotune 搜索空间与 FP8 扩展</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../03-matrix-multiplication/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在深度学习与科学计算的 GPU 执行栈中，通用矩阵乘法（GEMM，$C_{M \times N} = A_{M \times K} B_{K \times N}$）占据了训练与推理阶段 <strong>70%–90%</strong> 的总算力时间。与前两篇教程中受限于显存带宽（Memory-Bound）的 Vector Add 与 Fused Softmax 不同，GEMM 是典型的<strong>计算密集型（Compute-Bound）</strong>算子——前提是你的分块策略与调度顺序能把片外 HBM 带宽压力彻底压制到 Tensor Core 算力拐点之下。本精学指南将从 Roofline 算术强度出发，逐层拆解 <strong>L2 Cache Swizzling 复用数学推导</strong>、<strong>二维指针广播与编译器对齐提示</strong>、<strong>K 维多级软件流水线与 Tensor Core 指令降级</strong>，以及 <strong>Autotune 硬件资源约束建模</strong>。</p>
+<hr>
+<h2 id="1-全栈定位与-roofline-算术强度分析">1. 全栈定位与 Roofline 算术强度分析</h2>
+<p>为什么一个朴素的三重循环 GEMM 只能跑到 GPU 峰值算力的不到 5%，而经过二维分块（2D Tiling）与 L2 分组调度的 Triton 内核可以逼近 cuBLAS 的 240+ TFLOPS？核心在于<strong>多级存储层次（HBM → L2 Cache → Shared Memory/SRAM → Register File）的数据复用倍数</strong>。</p>
+<h3 id="11-全局与分块级算术强度arithmetic-intensity">1.1 全局与分块级算术强度（Arithmetic Intensity）</h3>
+<p>对于 $C = A \times B$（$A \in \mathbb{R}^{M \times K}$，$B \in \mathbb{R}^{K \times N}$，$C \in \mathbb{R}^{M \times N}$，输入元素字节宽 $b_{\text{in}}$，输出元素字节宽 $b_{\text{out}}$）：</p>
+<ul>
+<li><strong>总浮点运算量</strong>：$2MNK$ FLOPs（每个输出元素执行 $K$ 次乘加 FMA，计 2 FLOPs）。</li>
+<li><strong>片上单 Tile（$B_M \times B_N$ 输出块）在 K 维每步的访存与计算</strong>：
+<ul>
+<li>每步加载 $A$ 子块 $[B_M, B_K]$ 与 $B$ 子块 $[B_K, B_N]$，访存量为 $(B_M B_K + B_K B_N) \cdot b_{\text{in}}$ 字节。</li>
+<li>每步在 Tensor Core 上执行 $2 B_M B_N B_K$ FLOPs。</li>
+<li>因此，单个 CTA（Program 实例）相对于 L2/HBM 的<strong>分块算术强度（Tile Arithmetic Intensity）</strong>为：</li>
+</ul>
+</li>
+</ul>
+<p>\[\text{AI}_{\text{tile}} = \frac{2 B_M B_N B_K}{(B_M B_K + B_K B_N) \cdot b_{\text{in}}} = \frac{2}{b_{\text{in}} \left(\frac{1}{B_N} + \frac{1}{B_M}\right)} = \frac{2 B_M B_N}{b_{\text{in}} (B_M + B_N)}\]</p>
+<p>注意到分子分母中的 $B_K$ 恰好约去！这个简洁的等式揭示了两条核心硬件规律：</p>
+<ol>
+<li><strong>大输出 Tile 决定是否进入 Compute-Bound</strong>：以 NVIDIA A100（FP16 Tensor Core 峰值 $312\text{ TFLOPS}$，HBM2e 带宽 $2.0\text{ TB/s}$，Roofline 拐点 $\text{AI}^* = 312 / 2.0 = 156\text{ FLOPs/Byte}$）为例。当 $b_{\text{in}} = 2$（FP16）：
+<ul>
+<li>若取小分块 $B_M = B_N = 32$，则 $\text{AI}_{\text{tile}} = 16\text{ FLOPs/Byte} \ll 156$，算子彻底沦为 HBM 带宽瓶颈！</li>
+<li>若取大分块 $B_M = 128, B_N = 256$，则 $\text{AI}_{\text{tile}} = \frac{2 \times 128 \times 256}{2 \times (128 + 256)} = 85.3\text{ FLOPs/Byte}$。<strong>单靠单 CTA 的片上 SMEM 复用（85.3）仍低于 A100 的 HBM Roofline 拐点（156）</strong>！</li>
+</ul>
+</li>
+<li><strong>跨 CTA 的 L2 Cache 复用是冲过 156 FLOPs/Byte 拐点的最后一公里</strong>：由于单个 CTA 的共享内存与寄存器容量受限，无法把 $B_M, B_N$ 无限做大（如 $512 \times 512$），因此必须让<strong>同时驻留在所有 SM 上并发执行的数十至上百个 CTA 在 L2 Cache 层级共享同一批 $A$ 行条带和 $B$ 列条带</strong>，从而把真正的 HBM 读取流量再降低 $3\times\text{--}8\times$！</li>
+</ol>
+<div class="callout"><p><strong>系统架构视角：为什么单 CTA 分块还不够？</strong>
+在 A100 上，即使取 $B_M=128, B_N=256$，单 CTA 算术强度也只有 $85.3\text{ FLOPs/Byte}$，而 A100 的 FP16 算力/HBM 带宽比高达 $156\text{ FLOPs/Byte}$。只有把多个并发 CTA 聚集在 $C$ 的二维局部子区域内，使它们从 L2 Cache（A100 拥有 40 MB L2，带宽约 $5\text{ TB/s}$）命中彼此读取的 $A, B$ 分块，才能将有效 HBM 算术强度推升至 $300+\text{ FLOPs/Byte}$，真正吃满 Tensor Core 流水线。</p>
+</div>
+<hr>
+<h2 id="2-l2-cache-swizzling-分组调度精确数学推导与交互模拟">2. L2 Cache Swizzling 分组调度：精确数学推导与交互模拟</h2>
+<h3 id="21-行优先g1与分组重排groupsizem-g的复用公式推导">2.1 行优先（$G=1$）与分组重排（<code>GROUP_SIZE_M = G</code>）的复用公式推导</h3>
+<p>设矩阵按分块尺寸划分为 $M_{\text{blk}} = \lceil M / B_M \rceil$ 行、$N_{\text{blk}} = \lceil N / B_N \rceil$ 列，沿 $K$ 维共有 $K_{\text{blk}} = \lceil K / B_K \rceil$ 步。假设 GPU 在同一时间窗口（例如一个 SM 执行波次 Wave）内并发调度了 $W$ 个连续编号的 Program（$\text{pid} = 0, 1, \dots, W-1$），且 $W \le N_{\text{blk}}$（或在一个完整分组宽度内）。</p>
+<ol>
+<li><strong>朴素行优先调度（Row-Major，$G = 1$）</strong>：
+<ul>
+<li>这 $W$ 个 Program 全部落在第 $0$ 块行（$\text{pid}_m = 0$），横跨 $W$ 个不同的块列（$\text{pid}_n = 0, 1, \dots, W-1$）。</li>
+<li>沿整个 $K$ 维，它们共同需要从 HBM 加载到 L2 的<strong>去重分块数</strong>为：
+<ul>
+<li>$A$：$1$ 个块行，即 $1 \times K_{\text{blk}}$ 块；</li>
+<li>$B$：$W$ 个块列，即 $W \times K_{\text{blk}}$ 块。</li>
+</ul>
+</li>
+<li>总去重加载块数：</li>
+</ul>
+</li>
+</ol>
+<p>\[L_{\text{row}}(W) = (1 + W) \cdot K_{\text{blk}}\]</p>
+<ol start="2">
+<li><strong>超级分组调度（Grouped Swizzle，$\text{GROUP\_SIZE\_M} = G$）</strong>：
+<ul>
+<li>假设 $G \mid W$ 且 $W / G \le N_{\text{blk}}$。由于组内按<strong>列优先（Column-Major）</strong>编号，前 $W$ 个 Program 紧密填充在 $C$ 中一个高 $G$、宽 $W/G$ 的二维矩形子网格内！</li>
+<li>沿整个 $K$ 维，它们共同需要从 HBM 加载到 L2 的去重分块数为：
+<ul>
+<li>$A$：$G$ 个块行，即 $G \times K_{\text{blk}}$ 块；</li>
+<li>$B$：$W / G$ 个块列，即 $(W / G) \times K_{\text{blk}}$ 块。</li>
+</ul>
+</li>
+<li>总去重加载块数：</li>
+</ul>
+</li>
+</ol>
+<p>\[L_{\text{group}}(G; W) = \left(G + \frac{W}{G}\right) \cdot K_{\text{blk}}\]</p>
+<p>将官方示例参数（$M_{\text{blk}} = N_{\text{blk}} = K_{\text{blk}} = 9$，并发窗口 $W = 9$）代入：</p>
+<ul>
+<li><strong>行优先（$G=1$）</strong>：$L_{\text{row}}(9) = (1 + 9) \times 9 = 9 + 81 = \mathbf{90}$ 块；</li>
+<li><strong>分组重排（$G=3$）</strong>：$L_{\text{group}}(3; 9) = (3 + 9/3) \times 9 = 27 + 27 = \mathbf{54}$ 块。</li>
+<li><strong>L2/HBM 流量缩减率</strong>：$(90 - 54) / 90 = \mathbf{40\%}$！</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/images/grouped_vs_row_major_ordering.png" alt="行优先调度（9+81=90 块）与分组调度（27+27=54 块）在 9×9 分块矩阵乘法中的 L2 缓存数据复用对比" loading="lazy" /><figcaption>行优先调度（9+81=90 块）与分组调度（27+27=54 块）在 9×9 分块矩阵乘法中的 L2 缓存数据复用对比</figcaption></figure>
+<h3 id="22-一般非正方形分块下的最优长宽比推导">2.2 一般非正方形分块下的最优长宽比推导</h3>
+<p>在实际的 Autotune 配置中，分块往往不是正方形（例如 $B_M = 128, B_N = 256$）。此时每个 $A$ 块与每个 $B$ 块的字节数并不相等，真正应当最小化的是<strong>字节加载总量</strong> $V(G)$ 而非单纯的块数：</p>
+<p>\[V(G) = b_{\text{in}} \cdot K \cdot \left(G \cdot B_M + \frac{W}{G} \cdot B_N\right)\]</p>
+<p>对 $G$ 求导并令一阶导数为零（或直接应用算术-几何平均不等式 AM-GM）：</p>
+<p>\[\frac{dV}{dG} = b_{\text{in}} K \left(B_M - \frac{W B_N}{G^2}\right) = 0 \implies G^* = \sqrt{W \cdot \frac{B_N}{B_M}}\]</p>
+<p>代回可知，在最优点 $G^*$ 处必然满足：</p>
+<p>\[G^* B_M = \left(\frac{W}{G^*}\right) B_N = \sqrt{W B_M B_N}\]</p>
+<p>也就是说：<strong>最优 L2 复用发生在并发窗口在输出矩阵 $C$ 上所覆盖的像素/元素区域呈几何正方形（而非分块个数呈正方形）之时！</strong></p>
+<p>以 A100（108 个 SM，单波次并发 $W \approx 108$ 个 CTA）为例：</p>
+<ul>
+<li>若 $B_M = B_N = 128$，则 $G^* = \sqrt{108} \approx 10.4$，取 2 的幂次近似即为 <code>GROUP_SIZE_M = 8</code>；</li>
+<li>若 $B_M = 128, B_N = 256$，则 $G^* = \sqrt{108 \times 2} \approx 14.7$，但在较小的 $M$（如 $M=1024 \Rightarrow M_{\text{blk}}=8$）下过大的 $G$ 会导致整列退化，因此官方 CUDA 配置折中将 <code>GROUP_SIZE_M</code> 统一设为 <code>8</code>（HIP 设为 <code>4</code> 或 <code>6</code>）。</li>
+</ul>
+<h3 id="23-交互式-l2-swizzling-调度模拟器">2.3 交互式 L2 Swizzling 调度模拟器</h3>
+<p>调节下方滑块中的 $M$/$N$ 方向分块数以及 <code>GROUP_SIZE_M</code>，实时观察并发窗口内前序 CTA 在输出矩阵 $C$ 中的分布形态、去重加载的 $A+B$ 块数以及计算/访存复用比变化：</p>
+<div data-widget="triton-l2-swizzle"></div>
+<h3 id="24-一维-pid-到二维-pidm-pidn-重映射与尾组边界处理">2.4 一维 <code>pid</code> 到二维 <code>(pid_m, pid_n)</code> 重映射与尾组边界处理</h3>
+<p>官方代码中通过 7 行纯整数算术实现分组重排与非整除尾组截断：</p>
+<pre><code class="hljs language-text">假设 num_pid_m = 5, num_pid_n = 4, GROUP_SIZE_M = 3
+  =&gt; num_pid_in_group = 3 * 4 = 12
+
+Group 0 (group_id = 0, first_pid_m = 0, group_size_m = min(5 - 0, 3) = 3):
+  pid_n:    0    1    2    3
+  pid_m=0 [ 0] [ 3] [ 6] [ 9]   &lt;-- 组内按列优先：pid_m = 0 + (local_pid % 3)
+  pid_m=1 [ 1] [ 4] [ 7] [10]                      pid_n = local_pid // 3
+  pid_m=2 [ 2] [ 5] [ 8] [11]
+
+Group 1 (group_id = 1, first_pid_m = 3, group_size_m = min(5 - 3, 3) = 2):
+  pid_n:    0    1    2    3
+  pid_m=3 [12] [14] [16] [18]   &lt;-- 尾组自动收缩为 2 行！
+  pid_m=4 [13] [15] [17] [19]       若不取 min(..., GROUP_SIZE_M)，pid 14 会越界到 pid_m=5
+</code></pre>
+<p>关键细节在于第 267 行：<code>group_size_m = min(num_pid_m - first_pid_m, GROUP_SIZE_M)</code>。因为一维总网格大小精确等于 <code>num_pid_m * num_pid_n</code>（不额外发射冗余空块），所以最后一个分组可能不足 <code>GROUP_SIZE_M</code> 行。用 <code>group_size_m</code> 代替常量 <code>GROUP_SIZE_M</code> 计算组内局部行号和列号，确保尾组依然在 2 行内紧密按列优先排布，完全无越界、无空洞。</p>
+<hr>
+<h2 id="3-二维指针广播取模填充与编译器对齐提示">3. 二维指针广播、取模填充与编译器对齐提示</h2>
+<h3 id="31-步长广播stride-broadcast的地址空间追踪">3.1 步长广播（Stride Broadcast）的地址空间追踪</h3>
+<p>在 Triton 中，矩阵子块的内存访问被表达为<strong>二维指针张量（Tensor of Pointers）</strong>：</p>
+<pre><code class="hljs language-python">offs_am = (pid_m * BLOCK_SIZE_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)) % M   <span class="hljs-comment"># shape: [B_M]</span>
+offs_bn = (pid_n * BLOCK_SIZE_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)) % N   <span class="hljs-comment"># shape: [B_N]</span>
+offs_k  = tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_K)                                <span class="hljs-comment"># shape: [B_K]</span>
+
+a_ptrs = a_ptr + (offs_am[:, <span class="hljs-literal">None</span>] * stride_am + offs_k[<span class="hljs-literal">None</span>, :] * stride_ak)
+<span class="hljs-comment">#                  [B_M, 1]                      [1, B_K]       --&gt; [B_M, B_K]</span>
+
+b_ptrs = b_ptr + (offs_k[:, <span class="hljs-literal">None</span>] * stride_bk + offs_bn[<span class="hljs-literal">None</span>, :] * stride_bn)
+<span class="hljs-comment">#                  [B_K, 1]                     [1, B_N]        --&gt; [B_K, B_N]</span>
+</code></pre>
+<p>这一设计的精妙之处在于<strong>布局无关性（Layout Agnosticism）</strong>：</p>
+<ul>
+<li>若 $A$ 为行优先（<code>stride_am = K, stride_ak = 1</code>），沿 <code>offs_k</code> 方向相邻指针步长为 1 个元素，满足 128-bit 向量化合并访存（Coalescing）；</li>
+<li>若 $B$ 为行优先（FP16 默认，<code>stride_bk = N, stride_bn = 1</code>），沿 <code>offs_bn</code> 方向合并访存；</li>
+<li>若 $B$ 为列优先（FP8 预转置 <code>b = b.T</code>，<code>stride_bk = 1, stride_bn = K</code>），沿 <code>offs_k</code> 方向合并访存——<strong>内核代码一行不用改</strong>，Triton 编译器会自动根据步长是否为编译期常量 <code>1</code>（由运行时特化 <code>divisibility</code> / <code>equal_to_1</code> 识别）生成对应轴向的向量加载指令！</li>
+</ul>
+<h3 id="32-为什么-mn-用取模-m-回绕而-k-维必须用掩码-mask">3.2 为什么 <code>M</code>/<code>N</code> 用取模 <code>% M</code> 回绕，而 <code>K</code> 维必须用掩码 <code>mask</code>？</h3>
+<p>这是一个极易被初学者忽略的数学正确性区别：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">越界处理机制</th>
+<th style="text-align:left">原因分析</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>M</code> 维与 <code>N</code> 维</strong></td>
+<td style="text-align:left">加载时取模回绕 <code>% M</code>、<code>% N</code>；仅在最终 <code>tl.store</code> 时施加二维掩码 <code>c_mask</code></td>
+<td style="text-align:left">输出元素 $C_{i,j}$ 仅依赖 $A$ 的第 $i$ 行和 $B$ 的第 $j$ 列，行间、列间互不耦合。越界行（$i \ge M$）回绕读取 $A[i \bmod M, :]$ 只是借用了合法地址空间内的任意有限值，最终在 <code>tl.store</code> 时被 <code>offs_cm[:, None] &lt; M</code> 丢弃，既避免了 <code>tl.load</code> 上的二维掩码比较开销，又保证不会触发非法访存（Illegal Memory Access）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>K</code> 维</strong></td>
+<td style="text-align:left"><code>tl.load(..., mask=offs_k &lt; K - k * BLOCK_SIZE_K, other=0.0)</code></td>
+<td style="text-align:left">沿 $K$ 维执行的是<strong>求积累加</strong> $\sum_{k=0}^{K-1} A_{i,k} B_{k,j}$。若越界位置不做清零掩码而回绕，会把多余项累加进有效输出 $C_{i,j}$，直接破坏数值正确性！因此必须在 <code>tl.load</code> 中显式置 <code>other=0.0</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>工程边界提醒</strong>：取模回绕 <code>% M</code> / <code>% N</code> 隐含了一个前提——输入的 <code>A</code> 和 <code>B</code> 内部不包含 <code>NaN</code>/<code>Inf</code>（虽然越界行最终不被写回，但若 <code>M &lt; BLOCK_SIZE_M</code> 仅读取合法行不会影响有效行）。此外，在 <code>tl.cdiv(K, BLOCK_SIZE_K)</code> 迭代中，把条件写成 <code>offs_k &lt; K - k * BLOCK_SIZE_K</code> 而非 <code>k * BLOCK_SIZE_K + offs_k &lt; K</code>，能减少一次向量加法并让编译器识别出循环不变量 <code>offs_k</code>。</p>
+</blockquote>
+<h3 id="33-编译器整数与对齐提示tlassumetlmultipleof-与-tlmaxcontiguous">3.3 编译器整数与对齐提示：<code>tl.assume</code>、<code>tl.multiple_of</code> 与 <code>tl.max_contiguous</code></h3>
+<p>GPU 全局访存性能高度依赖能否发射 <strong>128-bit（16 字节）向量化加载指令</strong>（例如 <code>ld.global.v4.b32</code> 或 Ampere 异步拷贝 <code>cp.async.cg.shared.global.L2::128B</code>）。如果编译器无法在静态分析阶段（Triton MLIR 的 <code>AxisInfoAnalysis</code>）证明指针块的连续性与对齐性，就会退化为逐元素的 16-bit/8-bit 标量加载，导致带宽腰斩甚至暴跌 4 倍。</p>
+<p>在 Triton GEMM 的演进历程中，有三类核心编译器提示原语协同工作：</p>
+<ol>
+<li><strong><code>tl.assume(...)</code>（本版官方内核第 275–282 行）</strong>：<pre><code class="hljs language-python">tl.assume(pid_m &gt;= <span class="hljs-number">0</span>)
+tl.assume(pid_n &gt;= <span class="hljs-number">0</span>)
+tl.assume(stride_am &gt; <span class="hljs-number">0</span>)
+tl.assume(stride_ak &gt; <span class="hljs-number">0</span>)
+tl.assume(stride_bn &gt; <span class="hljs-number">0</span>)
+tl.assume(stride_bk &gt; <span class="hljs-number">0</span>)
+tl.assume(stride_cm &gt; <span class="hljs-number">0</span>)
+tl.assume(stride_cn &gt; <span class="hljs-number">0</span>)
+</code></pre>
+<ul>
+<li><strong>作用</strong>：Triton 的整型参数默认为有符号整数（<code>i32</code>/<code>i64</code>）。若未知 <code>pid_m &gt;= 0</code> 或 <code>stride &gt; 0</code>，LLVM 在优化 <code>% M</code>、地址偏移乘法和循环归纳变量强度削减（Strength Reduction）时必须保守保留负数符号扩展和有符号取余路径。注入 <code>tl.assume</code> 后，后端可直接将其降级为更轻量的无符号/非负算术与高效的指针增量寻址。</li>
+</ul>
+</li>
+<li><strong><code>tl.multiple_of(x, v)</code> 与 <code>tl.max_contiguous(x, v)</code>（经典 Triton 向量化对齐提示）</strong>：
+在许多生产级 GEMM 变体（以及早期官方教程与自定义非对齐内核）中，常会在构造指针前显式标注：<pre><code class="hljs language-python">offs_am = tl.max_contiguous(tl.multiple_of(offs_am, BLOCK_SIZE_M), BLOCK_SIZE_M)
+offs_bn = tl.max_contiguous(tl.multiple_of(offs_bn, BLOCK_SIZE_N), BLOCK_SIZE_N)
+</code></pre>
+<ul>
+<li><strong><code>tl.multiple_of(x, v)</code></strong>：向 <code>AxisInfoAnalysis</code> 承诺 <code>x</code> 的起始值（即索引 0 处的元素）能被编译期常量 <code>v</code> 整除。结合运行时特化（Triton 默认对所有张量指针和整除 16 的标量参数生成 <code>divisibility_16</code> 特化版本），编译器由此证明基址满足 <strong>16 字节对齐</strong>，解锁 <code>cp.async.cg</code> 128-bit 异步拷贝。</li>
+<li><strong><code>tl.max_contiguous(x, v)</code></strong>：向 <code>AxisInfoAnalysis</code> 承诺张量 <code>x</code> 中连续 <code>v</code> 个元素在数值上严格公差为 1（即 <code>x[i+1] == x[i] + 1</code>）。为什么需要它？因为当经过 <code>% M</code> 取模后，静态分析器保守认为模运算可能在中途发生“回绕跳变”（例如从 $M-1$ 跳回 $0$），从而丧失连续性证明！</li>
+<li><strong>前提警告</strong>：只有当你确认或能保证 <code>M</code> 是 <code>BLOCK_SIZE_M</code> 的整数倍（或至少在向量宽 8/16 元素粒度内不会跨边界回绕）时，才能对取模后的 <code>offs_am</code> 施加 <code>tl.max_contiguous</code>；否则编译器若基于虚假的连续性假设发射越界向量加载，会导致读到错误数据！因此，最新官方教程在保留通用任意 <code>(M, N, K)</code> 正确性的同时，改用安全的 <code>tl.assume</code> 配合 Triton 后端自动的 16 字节对齐特化与现代 <code>AxisInfo</code> 传播来兼顾正确性与极致向量化。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="4-tensor-core-降级k-维软件流水线与融合尾声epilogue">4. Tensor Core 降级、K 维软件流水线与融合尾声（Epilogue）</h2>
+<h3 id="41-多级异步软件流水线software-pipelining">4.1 多级异步软件流水线（Software Pipelining）</h3>
+<p>在 <code>matmul_kernel</code> 的主循环中，看似是串行的 <code>tl.load -&gt; tl.dot -&gt; ptr += ...</code>，但实际上 Triton 编译器会根据 <code>num_stages</code> 参数自动将其重构为<strong>多级环形缓冲区（Ring Buffer）异步软件流水线</strong>（在 Ampere/Ada 上通过 <code>cp.async</code> 实现，在 Hopper/Blackwell 上通过 TMA 实现）：</p>
+<pre><code class="hljs language-text">Shared Memory 环形缓冲（以 num_stages = 3 为例：Slot 0, Slot 1, Slot 2）
+
+时间步      异步访存引擎 (HBM -&gt; SMEM, cp.async)     Tensor Core (SMEM -&gt; RF -&gt; mma.sync)
+-----------------------------------------------------------------------------------------
+Prologue 0  Load Tile k=0  --&gt; SMEM[0]               (等待数据预取)
+Prologue 1  Load Tile k=1  --&gt; SMEM[1]               (流水线填充)
+-----------------------------------------------------------------------------------------
+Loop k=0    Load Tile k=2  --&gt; SMEM[2]   ||  并发  || Wait(SMEM[0]); acc += dot(A[0], B[0])
+Loop k=1    Load Tile k=3  --&gt; SMEM[0]   ||  并发  || Wait(SMEM[1]); acc += dot(A[1], B[1])
+Loop k=2    Load Tile k=4  --&gt; SMEM[1]   ||  并发  || Wait(SMEM[2]); acc += dot(A[2], B[2])
+  ...                    ...             ||  并发  ||                 ...
+-----------------------------------------------------------------------------------------
+Epilogue    (无 HBM 加载)                            排空 SMEM[last-1], SMEM[last]
+            Fused leaky_relu(acc in FP32) -&gt; acc.to(FP16) -&gt; Masked tl.store to HBM
+</code></pre>
+<ul>
+<li><strong>隐藏访存延迟的定量条件</strong>：HBM 访存延迟约 $400\text{--}600$ 个时钟周期。增大 <code>num_stages</code> 可以同时在飞（In-flight）发起更多步的 <code>cp.async</code> 预取，把 HBM 延迟彻底掩盖在 Tensor Core 计算时间内；代价是 Shared Memory 占用随 <code>num_stages</code> 线性倍增。</li>
+</ul>
+<h3 id="42-tldot-的硬件指令降级fp32-累加与-fp8-tn-布局">4.2 <code>tl.dot</code> 的硬件指令降级、FP32 累加与 FP8 <code>TN</code> 布局</h3>
+<ol>
+<li><strong>硬件矩阵核心降级</strong>：
+<ul>
+<li><strong>NVIDIA CUDA</strong>：<code>tl.dot(a, b, accumulator)</code> 在 Ampere/Ada 上被编译为 Warp 级同步矩阵乘指令 <code>mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32</code>（FP16 输入、FP32 累加）或 <code>m16n8k32</code>（FP8 输入）；在 Hopper 上对大 Tile 可进一步降级为 Warpgroup 异步指令 <code>wgmma.mma_async</code>。</li>
+<li><strong>AMD ROCm/HIP</strong>：降级为 CDNA 架构的矩阵融合乘加指令（MFMA），例如 <code>v_mfma_f32_16x16x16_f16</code>。HIP Autotune 配置中的 <code>matrix_instr_nonkdim: 16</code> 正是在指示编译器选用 $16 \times 16$（而非 $32 \times 32$）非 $K$ 维形状的 MFMA 指令，以优化寄存器压力和波前（Wavefront）吞吐。</li>
+</ul>
+</li>
+<li><strong>为什么必须用 FP32 累加（<code>dtype=tl.float32</code>）？</strong>
+<ul>
+<li>FP16 仅有 10 位尾数（精度约 $10^{-3}$），FP8（<code>e5m2</code>）更是只有 2 位尾数！当 $K = 4096$ 时，如果直接在 FP16/FP8 中做 4096 次点积累加，极易发生大数吃小数（Swamping）和数值溢出。</li>
+<li>在 A100/H100/CDNA 上，FP16/FP8 输入配 <strong>FP32 累加</strong>的 Tensor Core 吞吐量与纯 FP16 累加完全相同（或仅在消费级卡上有折减），属于“免费的高精度”。</li>
+</ul>
+</li>
+<li><strong>为什么 FP8 测试中要显式执行 <code>b = b.T</code>（预转置）？</strong>
+<ul>
+<li>观察代码第 385–387 行与第 435–437 行：<pre><code class="hljs language-python">a = a.to(torch.float8_e5m2)
+<span class="hljs-comment"># pre-transpose b for efficiency.</span>
+b = b.T
+b = b.to(torch.float8_e5m2)
+</code></pre>
+</li>
+<li>NVIDIA Tensor Core 的 FP8 MMA 指令仅原生支持 <strong><code>TN</code> 布局</strong>（即 $A$ 为行优先、$K$ 维连续；$B$ 为列优先、$K$ 维连续，PTX 记为 <code>.row.col</code>）。对于 FP16，硬件提供 <code>ldmatrix.trans</code> 指令在从 SMEM 加载到寄存器时顺便完成 16-bit 矩阵转置；但 <strong>硬件没有 8-bit 粒度的 <code>ldmatrix.trans</code></strong>！如果 FP8 矩阵 $B$ 按行优先存储，内核不得不在寄存器/SMEM 中执行昂贵的软件字节重排（Byte Permute），性能大幅退化。预先使 $B$ 的 $K$ 维连续（<code>stride_bk == 1</code>），就能直接走最高效的硬件 <code>TN</code> 数据通路。</li>
+<li><strong>注意</strong>：官方示例针对方阵 $M=N=K$，因此对 <code>(K, N)</code> 张量直接 <code>b = b.T</code> 后维度仍为 <code>(K, N)</code> 且步长变为 <code>(1, K)</code>（PyTorch <code>.to()</code> 对非连续 2D 张量保留原始步长）。若扩展至<strong>非方阵</strong> $K \ne N$，绝不能直接 <code>b = b.T</code>（会改变形状导致断言失败），而应先构造 <code>(N, K)</code> 的连续张量转成 FP8 后再 <code>.T</code>（详见文末练习 3）。</li>
+</ul>
+</li>
+<li><strong>零额外显存开销的 Epilogue 融合（<code>leaky_relu</code>）</strong>：
+<ul>
+<li>在主循环结束后、<code>accumulator.to(tl.float16)</code> 之前，整块 <code>[BLOCK_SIZE_M, BLOCK_SIZE_N]</code> 累加结果仍然驻留在 SM 的<strong>片上寄存器文件（Register File）</strong>中，且保持完整 FP32 精度。</li>
+<li>此时调用 <code>@triton.jit def leaky_relu(x)</code> 执行 <code>tl.where(x &gt;= 0, x, 0.01 * x)</code>，无需将中间结果写回 HBM 再起一个单独的逐元素 Kernel 读取，<strong>彻底省去 $2MN$ 元素的 HBM 往返流量</strong>，同时避免先截断为 FP16 再激活带来的二次量化误差。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="5-autotune-搜索空间与硬件资源预算smem-寄存器-occupancy">5. Autotune 搜索空间与硬件资源预算（SMEM / 寄存器 / Occupancy）</h2>
+<h3 id="51-cuda-fp16cuda-fp8-与-hip-配置空间对比">5.1 CUDA FP16、CUDA FP8 与 HIP 配置空间对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">目标平台 / 精度</th>
+<th style="text-align:left"><code>BLOCK_SIZE_M × N</code> 范围</th>
+<th style="text-align:left"><code>BLOCK_SIZE_K</code></th>
+<th style="text-align:left"><code>GROUP_SIZE_M</code></th>
+<th style="text-align:left"><code>num_stages</code></th>
+<th style="text-align:left"><code>num_warps</code></th>
+<th style="text-align:left">设计动机</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>CUDA FP16</strong>（前 8 组）</td>
+<td style="text-align:left"><code>128×256</code> 到 <code>32×64</code></td>
+<td style="text-align:left"><code>32</code> 或 <code>64</code></td>
+<td style="text-align:left"><code>8</code></td>
+<td style="text-align:left"><code>3</code>–<code>5</code></td>
+<td style="text-align:left"><code>2</code>–<code>8</code></td>
+<td style="text-align:left">大矩阵选大 Tile 吃满 Tensor Core；小矩阵选 <code>32×64</code> / <code>64×32</code> 提高网格并行度与 <code>num_stages=5</code> 隐藏延迟</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>CUDA FP8</strong>（后 8 组）</td>
+<td style="text-align:left"><code>256×128</code> / <code>128×256</code> 到 <code>128×32</code></td>
+<td style="text-align:left"><code>64</code> 或 <code>128</code></td>
+<td style="text-align:left"><code>8</code></td>
+<td style="text-align:left"><code>3</code>–<code>4</code></td>
+<td style="text-align:left"><code>4</code>–<code>8</code></td>
+<td style="text-align:left">FP8 单元素 1 Byte（FP16 的一半），同等 SMEM 容量下将 <code>BLOCK_SIZE_K</code> 翻倍至 <code>128</code>，使 K 循环次数减半并匹配 <code>m16n8k32</code> 指令</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>AMD HIP</strong>（8 组）</td>
+<td style="text-align:left"><code>32×32</code> 到 <code>256×256</code></td>
+<td style="text-align:left"><code>64</code></td>
+<td style="text-align:left"><code>4</code> 或 <code>6</code></td>
+<td style="text-align:left"><code>2</code></td>
+<td style="text-align:left"><code>8</code></td>
+<td style="text-align:left">适配 AMD CDNA 64 KB LDS（Shared Memory）容量限制（因此 <code>num_stages=2</code>）与 Wave64 架构，附加 <code>matrix_instr_nonkdim=16</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="52-共享内存smem与寄存器堆register-file精确核算">5.2 共享内存（SMEM）与寄存器堆（Register File）精确核算</h3>
+<p>为什么大 Tile 必须配 <code>num_warps = 8</code> 且 <code>num_stages = 3</code>，而中等 Tile 配 <code>num_warps = 4</code> 且 <code>num_stages = 4</code>？由两道硬性物理天花板共同决定：</p>
+<ol>
+<li><strong>共享内存约束（Shared Memory Ceiling）</strong>：
+每个 CTA 的多级流水线缓冲占用约为：</li>
+</ol>
+<p>\[\text{SMEM}_{\text{CTA}} \approx \text{num\_stages} \times (B_M B_K + B_K B_N) \times b_{\text{in}}\]</p>
+<ul>
+<li>检验第一组 FP16 配置（<code>128×256×64</code>, <code>num_stages=3</code>, $b_{\text{in}}=2$）：
+\[\text{SMEM} = 3 \times (128 \times 64 + 64 \times 256) \times 2\text{ B} = 3 \times 49{,}152\text{ B} = \mathbf{144\text{ KB}}\]
+正好落入 NVIDIA A100 单 SM <strong>164 KB</strong> 的共享内存上限之内（Occupancy = 1 CTA/SM）！如果贸然把 <code>num_stages</code> 加到 4，就需要 $192\text{ KB} > 164\text{ KB}$，直接编译/启动失败。</li>
+<li>检验 FP8 对应配置（<code>128×256×128</code>, <code>num_stages=3</code>, $b_{\text{in}}=1$）：
+\[\text{SMEM} = 3 \times (128 \times 128 + 128 \times 256) \times 1\text{ B} = 3 \times 49{,}152\text{ B} = \mathbf{144\text{ KB}}\]
+在完全相同的 144 KB 预算下，<code>BLOCK_SIZE_K</code> 完美翻倍至 128！</li>
+</ul>
+<ol start="2">
+<li><strong>寄存器堆约束（Register File Ceiling &amp; Spill 风险）</strong>：
+每个 SM 共有 $65{,}536$ 个 32-bit 寄存器，且<strong>单线程上限为 255 个 32-bit 寄存器</strong>。仅 FP32 <code>accumulator</code> 一项就需要 $B_M \times B_N$ 个 32-bit 寄存器，均摊到 <code>num_warps × 32</code> 个线程上：</li>
+</ol>
+<p>\[R_{\text{acc/thread}} = \frac{B_M \times B_N}{32 \times \text{num\_warps}}\]</p>
+<ul>
+<li>对 <code>128×256</code>、<code>num_warps = 8</code>（256 线程）：$R_{\text{acc/thread}} = \frac{32{,}768}{256} = \mathbf{128}$ 寄存器/线程。留出 127 个寄存器用于存放 $A/B$ MMA 片段、指针和循环控制变量，刚好无溢出（Zero Register Spill）。</li>
+<li>若将 <code>128×256</code> 错误地配给 <code>num_warps = 4</code>（128 线程）：仅累加器就需要 $32{,}768 / 128 = \mathbf{256} > 255$ 寄存器/线程，必然触发毁灭性的 <strong>Register Spill（寄存器溢出至 Local Memory/HBM）</strong>，性能瞬间暴跌！</li>
+<li>对 <code>128×128</code>、<code>num_warps = 4</code>（128 线程）：$R_{\text{acc/thread}} = 16{,}384 / 128 = 128$ 寄存器/线程，恰到好处。</li>
+</ul>
+<div class="callout"><p><strong>性能曲线里的“锯齿现象（Wave Quantization）”解析</strong>
+观察下方 FP16 与 FP8 基准曲线，你会发现在 $M \in [1200, 4096]$ 区间内，无论是 cuBLAS 还是 Triton 都存在周期性的锯齿状性能起伏（例如 $M=2304$ 高于 $M=2432$）。这并非测量噪声，而是典型的<strong>波次量化效应（Wave Quantization）</strong>：假设单 SM 可驻留 1 个 CTA，A100 共有 108 个 SM。当输出总块数 $N_{\text{CTA}} = \lceil M/B_M \rceil \times \lceil N/B_N \rceil$ 恰好是 108 的整数倍（如 216 块 = 2 满波）时，所有 SM 满载；而当矩阵稍大一点导致 $N_{\text{CTA}} = 220$ 块时，最后多出的 4 个块不得不开启第 3 个波次，此时 104 个 SM 处于空转等待状态，直接拉低整体有效 TFLOPS！这一痛点将在 <strong>Tutorial 09（Persistent Matmul）</strong> 中通过持久化网格与动态任务切分加以解决。</p>
+</div>
+<h3 id="53-官方基准测试表现解读">5.3 官方基准测试表现解读</h3>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_03-matrix-multiplication_001.png" alt="FP16 方阵矩阵乘法性能基准（matmul-performance-fp16）：绿色曲线为 cuBLAS，蓝色曲线为 Triton，展示 M=N=K∈[256, 4096] 区间的 TFLOPS 对比与 Wave Quantization 锯齿特征" loading="lazy" /><figcaption>FP16 方阵矩阵乘法性能基准（matmul-performance-fp16）：绿色曲线为 cuBLAS，蓝色曲线为 Triton，展示 M=N=K∈[256, 4096] 区间的 TFLOPS 对比与 Wave Quantization 锯齿特征</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_03-matrix-multiplication_002.png" alt="FP8（float8_e5m2）方阵矩阵乘法性能基准（matmul-performance-fp8）：绿色曲线为 Triton FP8 内核在 M=N=K∈[256, 4096] 区间的 TFLOPS 吞吐表现" loading="lazy" /><figcaption>FP8（float8_e5m2）方阵矩阵乘法性能基准（matmul-performance-fp8）：绿色曲线为 Triton FP8 内核在 M=N=K∈[256, 4096] 区间的 TFLOPS 吞吐表现</figcaption></figure>
+<p>另需注意基准测试代码第 444 行中的一个经典细节：</p>
+<pre><code class="hljs language-python">perf = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">2</span> * M * N * K * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+<span class="hljs-keyword">return</span> perf(ms), perf(max_ms), perf(min_ms)
+</code></pre>
+<p>由于吞吐量（TFLOPS）与耗时（<code>ms</code>）成<strong>反比</strong>，耗时越长（<code>max_ms</code>，80% 分位）对应的吞吐量越低，耗时越短（<code>min_ms</code>，20% 分位）对应的吞吐量越高，因此 <code>perf_report</code> 返回的三元组 <code>(median, min_perf, max_perf)</code> 必须写成 <code>(perf(ms), perf(max_ms), perf(min_ms))</code>，将 <code>max_ms</code> 与 <code>min_ms</code> 对调位置。</p>
+<hr>
+<h2 id="6-深度推导与工程实战自测">6. 深度推导与工程实战自测</h2>
+<details class="problem-details"><summary>思考题 1：非正方形分块（128×256）在 A100 上的最优 GROUP_SIZE_M 推导与边界验证</summary><div class="details-body"><p><strong>题目</strong>：在 NVIDIA A100（108 个 SM，假设单波次并发执行 $W = 108$ 个 CTA）上运行 FP16 GEMM，选用配置 <code>BLOCK_SIZE_M = 128, BLOCK_SIZE_N = 256</code>，矩阵尺寸 $M = 4096, N = 4096, K = 4096$。</p>
+<ol>
+<li>请计算单波次（$W = 108$ 个 CTA）在理论最优值 $G^*$、默认配置 $G = 8$ 以及朴素行优先 $G = 1$ 下，各自需要从 HBM 加载到 L2 的去重总字节数 $V(G)$；</li>
+<li>若矩阵尺寸改为 $M = 1280, N = 4096$（即 <code>num_pid_m = 10, num_pid_n = 16</code>）且 <code>GROUP_SIZE_M = 8</code>，请手动追踪 <code>pid = 129</code> 对应的 <code>(group_id, first_pid_m, group_size_m, pid_m, pid_n)</code>。</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<p><strong>第 1 问</strong>：首先计算网格总块数：$M_{\text{blk}} = 4096/128 = 32$，$N_{\text{blk}} = 4096/256 = 16$。</p>
+<ul>
+<li><strong>最优分组大小</strong>（忽略 $N_{\text{blk}}=16$ 上限约束时）：
+\[G^* = \sqrt{W \cdot \frac{B_N}{B_M}} = \sqrt{108 \times \frac{256}{128}} = \sqrt{216} \approx 14.70\]
+取邻近整数 $G = 15$（此时覆盖列数 $\lceil 108 / 15 \rceil = 8 \le 16$，合法）：
+\[V(15) = 2 \times 4096 \times (15 \times 128 + 8 \times 256) = 8192 \times (1920 + 2048) = \mathbf{32.51\text{ MB}}\]
+（正好可以完全装进 A100 的 40 MB L2 Cache！）</li>
+<li><strong>官方默认配置 $G = 8$</strong>：覆盖 $8$ 个块行、$\lceil 108 / 8 \rceil = 14 \le 16$ 个块列：
+\[V(8) = 8192 \times (8 \times 128 + 14 \times 256) = 8192 \times (1024 + 3584) = \mathbf{37.75\text{ MB}}\]
+同样小于 A100 的 40 MB L2 容量，且在更小 $M$ 上不易退化。</li>
+<li><strong>朴素行优先 $G = 1$</strong>：前 108 个 CTA 将铺满 $\lceil 108 / 16 \rceil = 7$ 个块行，并且横跨<strong>全部 16 个块列</strong>！
+\[V(1) = 8192 \times (7 \times 128 + 16 \times 256) = 8192 \times (896 + 4096) = \mathbf{40.89\text{ MB}}\]
+注意在 $N_{\text{blk}}$ 更大的宽矩阵（如 $N = 16384 \Rightarrow N_{\text{blk}} = 64$）上，行优先差距会急剧扩大：$V(1) = 8192 \times (2 \times 128 + 64 \times 256) = 136.3\text{ MB}$（完全击穿 40 MB L2！），而 $V(8)$ 依然只需 <strong>37.75 MB</strong>，流量减少超过 <strong>72%</strong>！</li>
+</ul>
+<p><strong>第 2 问</strong>：已知 <code>num_pid_m = 10</code>, <code>num_pid_n = 16</code>, <code>GROUP_SIZE_M = 8</code>, <code>pid = 129</code>：</p>
+<ul>
+<li><code>num_pid_in_group = 8 * 16 = 128</code></li>
+<li><code>group_id = 129 // 128 = 1</code>（进入尾组）</li>
+<li><code>first_pid_m = 1 * 8 = 8</code></li>
+<li><code>group_size_m = min(10 - 8, 8) = 2</code>（尾组仅剩 2 行）</li>
+<li><code>local_pid = 129 % 128 = 1</code></li>
+<li><code>pid_m = 8 + (1 % 2) = 9</code></li>
+<li><code>pid_n = 1 // 2 = 0</code></li>
+</ul>
+<p>验证结果：<code>pid = 128</code> 计算 <code>(8, 0)</code>，<code>pid = 129</code> 计算 <code>(9, 0)</code>，<code>pid = 130</code> 计算 <code>(8, 1)</code>，尾组按 2 行高紧密列优先扫描，无越界。</p>
+</div></details>
+<details class="problem-details"><summary>思考题 2：诊断一个同时触发 SMEM 超限与 Register Spill 的非法 Autotune 配置</summary><div class="details-body"><p><strong>题目</strong>：某工程师在 NVIDIA A100（每 SM 最大共享内存 $164\text{ KB}$，每 SM 寄存器总数 $65{,}536 \times 32\text{ bit}$，单线程最大寄存器 $255$）上为 FP16 <code>matmul_kernel</code> 添加了如下候选配置：</p>
+<pre><code class="hljs language-python">triton.Config(
+    {<span class="hljs-string">&#x27;BLOCK_SIZE_M&#x27;</span>: <span class="hljs-number">128</span>, <span class="hljs-string">&#x27;BLOCK_SIZE_N&#x27;</span>: <span class="hljs-number">256</span>, <span class="hljs-string">&#x27;BLOCK_SIZE_K&#x27;</span>: <span class="hljs-number">64</span>, <span class="hljs-string">&#x27;GROUP_SIZE_M&#x27;</span>: <span class="hljs-number">8</span>},
+    num_stages=<span class="hljs-number">4</span>, num_warps=<span class="hljs-number">4</span>
+)
+</code></pre>
+<p>请定量计算该配置在 <strong>共享内存</strong> 与 <strong>寄存器堆</strong> 两个维度上的硬件开销，指出哪两项约束被违反，并给出两种可行的修复方案及其对应的理论 Occupancy（每 SM 常驻 CTA 数）。</p>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>
+<p><strong>共享内存开销核算</strong>：
+\[\text{SMEM}_{\text{CTA}} = 4 \times (128 \times 64 + 64 \times 256) \times 2\text{ B} = 4 \times 49{,}152\text{ B} = \mathbf{192\text{ KB}} > 164\text{ KB}\]
+<strong>结论 1</strong>：违反单 SM 共享内存硬件上限，内核无法在该配置下正常发射（或在编译/运行期报错 <code>OutOfResources: shared memory</code>）。</p>
+</li>
+<li>
+<p><strong>寄存器堆开销核算</strong>：</p>
+<ul>
+<li>总线程数：$4 \times 32 = 128$ 线程/CTA。</li>
+<li>仅 FP32 <code>accumulator</code> 所需寄存器：$128 \times 256 = 32{,}768$ 个 32-bit 寄存器。</li>
+<li>均摊到每线程：$32{,}768 / 128 = \mathbf{256\text{ regs/thread}} > 255$！</li>
+<li>加上 $A/B$ MMA 操作数片段与地址指针（通常另需 $40\text{--}64$ 个寄存器），总需求高达 $300+\text{ regs/thread}$。
+<strong>结论 2</strong>：严重违反每线程 255 寄存器上限，编译期将被迫把数十个累加器寄存器溢出（Spill）到本地内存（Local Memory），导致每个 $K$ 步都伴随额外显存读写，算力断崖式暴跌。</li>
+</ul>
+</li>
+<li>
+<p><strong>两种可行修复方案</strong>：</p>
+<ul>
+<li><strong>方案 A（保持大 Tile，扩大并行 Warp 并缩减流水级数）</strong>：改为 <code>num_stages=3, num_warps=8</code>（即官方第 1 组配置）。
+<ul>
+<li>$\text{SMEM} = 144\text{ KB} \le 164\text{ KB}$；</li>
+<li>$R_{\text{acc/thread}} = 32{,}768 / 256 = 128 \le 255$（总占用约 $256 \times 200 \approx 51{,}200 \le 65{,}536$）；</li>
+<li>理论 Occupancy：$\min(\lfloor 164/144 \rfloor, \lfloor 65536/51200 \rfloor) = \mathbf{1\text{ CTA/SM}}$。</li>
+</ul>
+</li>
+<li><strong>方案 B（保持 <code>num_stages=4, num_warps=4</code>，将输出 Tile 减半）</strong>：改为 <code>BLOCK_SIZE_M=128, BLOCK_SIZE_N=128, BLOCK_SIZE_K=32</code>（即官方第 3 组配置）。
+<ul>
+<li>$\text{SMEM} = 4 \times (128\times 32 + 32\times 128) \times 2 = \mathbf{64\text{ KB}} \le 164\text{ KB}$；</li>
+<li>$R_{\text{acc/thread}} = 16{,}384 / 128 = 128$（总占用约 $128 \times 200 = 25{,}600$）；</li>
+<li>理论 Occupancy：$\min(\lfloor 164/64 \rfloor, \lfloor 65536/25600 \rfloor) = \mathbf{2\text{ CTAs/SM}}$，可在中等尺寸矩阵上获得更好的延迟掩盖。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：工程陷阱排查——将 FP8 预转置扩展至非方阵，并融合 Bias + GELU Epilogue</summary><div class="details-body"><p><strong>题目</strong>：</p>
+<ol>
+<li>在官方单元测试与基准脚本中，FP8 输入使用 <code>b = b.T; b = b.to(torch.float8_e5m2)</code>。如果将测试矩阵改为非方阵 $A \in \mathbb{R}^{512 \times 1024}$、$B \in \mathbb{R}^{1024 \times 256}$，直接复用这三行代码会发生什么错误？应如何正确构造符合硬件 <code>TN</code> 布局的非方阵 FP8 矩阵 $B$？</li>
+<li>请写出在 <code>matmul_kernel</code> 中将偏置向量 <code>bias</code>（形状 <code>[N]</code>）与近似 GELU 激活函数同时融合在 FP32 Epilogue 中的关键 Triton 代码，并说明 <code>bias</code> 加载时应如何处理 <code>N</code> 维边界。</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<p><strong>第 1 问（非方阵 FP8 预转置陷阱）</strong>：</p>
+<ul>
+<li>若先按 <code>(K, N) = (1024, 256)</code> 创建 <code>b</code> 再执行 <code>b = b.T</code>，则 <code>b.shape</code> 变为 <code>(256, 1024)</code>，调用 <code>matmul(a, b)</code> 时立即触发 <code>assert a.shape[1] == b.shape[0]</code>（<code>1024 != 256</code>）报错！</li>
+<li>正确做法是按转置后的逻辑形状 <code>(N, K)</code> 创建连续权重（这也与 PyTorch <code>nn.Linear.weight</code> 的 <code>(out_features, in_features)</code> 存储方式完全一致），先量化为 FP8，最后取转置视图 <code>.T</code>：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 正确构造满足 TN 布局（stride_bk == 1, stride_bn == K）的非方阵 FP8 B</span>
+b_nk = torch.randn((N, K), device=DEVICE, dtype=torch.float16).to(torch.float8_e5m2)
+b = b_nk.T  <span class="hljs-comment"># shape = (K, N), stride = (1, K) -&gt; K 维连续！</span>
+</code></pre>
+<p>此时 <code>b.shape == (K, N)</code>，且 <code>b.stride(0) == 1</code>、<code>b.stride(1) == K</code>，<code>matmul_kernel</code> 内核无需做任何改动即可触发原生 FP8 <code>TN</code> Tensor Core 路径。</p>
+<p><strong>第 2 问（FP32 融合 <code>Bias + GELU</code> Epilogue 实现）</strong>：
+只需向 <code>matmul_kernel</code> 额外传入 <code>bias_ptr</code> 参数，并在 K 维循环结束、转换为 FP16 之前执行：</p>
+<pre><code class="hljs language-python">    <span class="hljs-comment"># K 循环结束后，accumulator 形状为 [BLOCK_SIZE_M, BLOCK_SIZE_N], dtype=tl.float32</span>
+    offs_cn = pid_n * BLOCK_SIZE_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+
+    <span class="hljs-comment"># 1. 加载 1D bias 并通过广播 [1, BLOCK_SIZE_N] 累加到 FP32 累加器中</span>
+    <span class="hljs-comment">#    必须使用 offs_cn &lt; N 掩码防止越界访存，且转为 float32 保持精度</span>
+    <span class="hljs-keyword">if</span> HAS_BIAS:
+        bias = tl.load(bias_ptr + offs_cn, mask=offs_cn &lt; N, other=<span class="hljs-number">0.0</span>).to(tl.float32)
+        accumulator += bias[<span class="hljs-literal">None</span>, :]
+
+    <span class="hljs-comment"># 2. 在 FP32 寄存器中原地融合精确 GELU（利用 tl.math.erf）</span>
+    <span class="hljs-keyword">if</span> ACTIVATION == <span class="hljs-string">&quot;gelu&quot;</span>:
+        accumulator = <span class="hljs-number">0.5</span> * accumulator * (<span class="hljs-number">1.0</span> + tl.math.erf(accumulator * <span class="hljs-number">0.7071067811865476</span>))
+
+    <span class="hljs-comment"># 3. 最后再截断为 FP16 并带二维掩码写回 HBM</span>
+    c = accumulator.to(tl.float16)
+</code></pre>
+<p>因为 <code>bias</code> 仅需加载长度为 <code>BLOCK_SIZE_N</code> 的一维向量（约 512 字节），且全都在 L2 中被同列的所有 CTA 复用，整个 <code>Bias + GELU</code> 融合几乎零额外显存耗时，相比拆分为 <code>matmul + add + gelu</code> 三个独立 PyTorch Kernel 可省去整整 2 次全尺寸 $[M, N]$ 张量的 HBM 读写往返。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../02-fused-softmax/"><span class="pager-dir">← 上一节 (T02)</span><span class="pager-title">02 融合 Softmax</span></a>
+        <a class="pager-card next" href="../04-low-memory-dropout/"><span class="pager-dir">下一节 (T04) →</span><span class="pager-title">04 低显存 Dropout (Philox)</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-全栈定位与-roofline-算术强度分析">1. 全栈定位与 Roofline 算术强度分析</a></li><li class="toc-h3"><a href="#11-全局与分块级算术强度arithmetic-intensity">1.1 全局与分块级算术强度（Arithmetic Intensity）</a></li><li class="toc-h2"><a href="#2-l2-cache-swizzling-分组调度精确数学推导与交互模拟">2. L2 Cache Swizzling 分组调度：精确数学推导与交互模拟</a></li><li class="toc-h3"><a href="#21-行优先g1与分组重排groupsizem-g的复用公式推导">2.1 行优先（$G=1$）与分组重排（GROUP_SIZE_M = G）的复用公式推导</a></li><li class="toc-h3"><a href="#22-一般非正方形分块下的最优长宽比推导">2.2 一般非正方形分块下的最优长宽比推导</a></li><li class="toc-h3"><a href="#23-交互式-l2-swizzling-调度模拟器">2.3 交互式 L2 Swizzling 调度模拟器</a></li><li class="toc-h3"><a href="#24-一维-pid-到二维-pidm-pidn-重映射与尾组边界处理">2.4 一维 pid 到二维 (pid_m, pid_n) 重映射与尾组边界处理</a></li><li class="toc-h2"><a href="#3-二维指针广播取模填充与编译器对齐提示">3. 二维指针广播、取模填充与编译器对齐提示</a></li><li class="toc-h3"><a href="#31-步长广播stride-broadcast的地址空间追踪">3.1 步长广播（Stride Broadcast）的地址空间追踪</a></li><li class="toc-h3"><a href="#32-为什么-mn-用取模-m-回绕而-k-维必须用掩码-mask">3.2 为什么 M/N 用取模 % M 回绕，而 K 维必须用掩码 mask？</a></li><li class="toc-h3"><a href="#33-编译器整数与对齐提示tlassumetlmultipleof-与-tlmaxcontiguous">3.3 编译器整数与对齐提示：tl.assume、tl.multiple_of 与 tl.max_contiguous</a></li><li class="toc-h2"><a href="#4-tensor-core-降级k-维软件流水线与融合尾声epilogue">4. Tensor Core 降级、K 维软件流水线与融合尾声（Epilogue）</a></li><li class="toc-h3"><a href="#41-多级异步软件流水线software-pipelining">4.1 多级异步软件流水线（Software Pipelining）</a></li><li class="toc-h3"><a href="#42-tldot-的硬件指令降级fp32-累加与-fp8-tn-布局">4.2 tl.dot 的硬件指令降级、FP32 累加与 FP8 TN 布局</a></li><li class="toc-h2"><a href="#5-autotune-搜索空间与硬件资源预算smem-寄存器-occupancy">5. Autotune 搜索空间与硬件资源预算（SMEM / 寄存器 / Occupancy）</a></li><li class="toc-h3"><a href="#51-cuda-fp16cuda-fp8-与-hip-配置空间对比">5.1 CUDA FP16、CUDA FP8 与 HIP 配置空间对比</a></li><li class="toc-h3"><a href="#52-共享内存smem与寄存器堆register-file精确核算">5.2 共享内存（SMEM）与寄存器堆（Register File）精确核算</a></li><li class="toc-h3"><a href="#53-官方基准测试表现解读">5.3 官方基准测试表现解读</a></li><li class="toc-h2"><a href="#6-深度推导与工程实战自测">6. 深度推导与工程实战自测</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 10：块缩放矩阵乘法（Block-Scaled Matmul：MXFP8 / MXFP4 / NVFP4） · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="Blackwell 第五代张量核硬件微缩放协议、Scale Tensor 5D 重排布局与 tl.dot_scaled 实战" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../10-block-scaled-matmul/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link active" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T10 · 交互精学版</div>
+        <h1 class="chapter-title">Tutorial 10：块缩放矩阵乘法（Block-Scaled Matmul：MXFP8 / MXFP4 / NVFP4）</h1>
+        <p class="chapter-subtitle">Blackwell 第五代张量核硬件微缩放协议、Scale Tensor 5D 重排布局与 tl.dot_scaled 实战</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../10-block-scaled-matmul/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学指南深入拆解 Triton Tutorial 10 背后的 <strong>NVIDIA Blackwell 第五代张量核（<code>tcgen05.mma.scaled</code>）</strong> 与 <strong>AMD CDNA4 缩放矩阵核（Scaled MFMA）</strong> 硬件微架构机制。你将系统掌握微缩放浮点格式的比特级编码、有效比特率与 Roofline 算术强度拐点推导、Blackwell <strong>5D 缩放因子重排布局</strong> 与 <strong>TMEM 数据通路</strong> 的精确映射，以及 <code>tl.dot_scaled</code> 混合精度与 TMEM 容量预算的工程排错法则。</p>
+<h2 id="为什么需要硬件级块缩放microscaling">为什么需要硬件级块缩放（Microscaling）？</h2>
+<p>在 Hopper（SM90）时代，FP8 矩阵乘法通常采用 <strong>Per-Tensor（逐张量）</strong> 或 <strong>Per-Channel（逐通道）</strong> 静态/动态缩放：整个矩阵或整行共享单一 FP32 缩放因子，并在矩阵乘完成后于寄存器或 Epilogue 中乘回。然而，当大语言模型进一步向 <strong>FP4（4-bit 浮点）</strong> 演进时，传统粗粒度缩放彻底失效：</p>
+<ol>
+<li><strong>动态范围坍塌</strong>：4-bit 浮点 <code>E2M1</code> 仅有 16 个离散数值，最大有限值为 $6.0$，最小正规正数为 $1.0$（次正规数 $0.5$）。只要一行 4096 个激活值中出现一个离群值（Outlier），逐行缩放就会把其余 99% 的正常值全部压缩至 $0$。</li>
+<li><strong>软件反量化瓶颈</strong>：若在软件层将每 16 或 32 个 FP4 元素先用 CUDA Core 解包、反量化为 FP16/BF16 再喂给 Tensor Core，则会触发严重的指令吞吐瓶颈（FP4→FP16 转换与缩放乘法消耗大量 ALU 周期），且无法享受 FP4 Tensor Core 相比 FP8 翻倍的原生算力。</li>
+</ol>
+<p><strong>块缩放矩阵乘法（Block-Scaled Matmul）</strong> 将细粒度反量化下沉至张量核硬件乘加单元内部：硬件指令在执行点积累加的同时，沿 $K$ 维每 $\text{VEC\_SIZE} \in \{16, 32\}$ 个元素自动应用一次独立的 8-bit 缩放因子：</p>
+<p>\[
+C_{m, n} = \sum_{g = 0}^{K / V - 1} \left( s^{(A)}_{m, g} \cdot s^{(B)}_{n, g} \right) \sum_{t = 0}^{V - 1} A_{m,\, gV + t} \cdot B_{n,\, gV + t}
+\]</p>
+<p>其中 $V = \text{VEC\_SIZE}$，$A_{m, k}$ 与 $B_{n, k}$ 为极低比特浮点（4-bit 或 8-bit），$s^{(A)}_{m, g}, s^{(B)}_{n, g}$ 为对应的 8-bit 块缩放因子，外层累加器在硬件内部以高精度（FP32）维护。</p>
+<div class="callout"><p><strong>在完整课程技术栈中的位置</strong>：Tutorial 10 是高层 Triton（<code>tl.dot_scaled</code>）通往底层 Gluon Blackwell 极限优化的桥梁。本篇通过 <code>TensorDescriptor</code> 5D TMA 描述符与 <code>.reshape().trans().reshape()</code> 让 Triton 编译器自动合成 <code>tcgen05.cp</code>（SMEM→TMEM）与 <code>tcgen05.mma.scaled</code>；在后续 <strong>Gluon 10（<code>tcgen05.cp</code>）</strong> 与 <strong>Gluon 11（<code>tcgen05.mma.scaled</code>）</strong> 中，你将显式手写这两个硬件原语及其 <code>mbarrier</code> 异步流水线。</p>
+</div>
+<hr>
+<h2 id="比特级格式规范全景对比mxfp8mxfp4-与-nvfp4">比特级格式规范全景对比：MXFP8、MXFP4 与 NVFP4</h2>
+<p>当前行业内主流的两大硬件微缩放体系是 <strong>OCP Microscaling（MX）标准</strong>（<code>MXFP8</code> / <code>MXFP4</code>，NVIDIA Blackwell 与 AMD CDNA4 均支持）以及 <strong>NVIDIA 专有 NVFP4 格式</strong>（Blackwell 原生加速）。</p>
+<h3 id="核心规格与比特级对比表">核心规格与比特级对比表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度 / 特性</th>
+<th style="text-align:left"><strong>MXFP8</strong>（OCP 标准）</th>
+<th style="text-align:left"><strong>MXFP4</strong>（OCP 标准）</th>
+<th style="text-align:left"><strong>NVFP4</strong>（NVIDIA 规范）</th>
+<th style="text-align:left"><strong>Mixed（W4A8）</strong></th>
+<th style="text-align:left"><strong>FP16 / BF16 基线</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>数据元素格式</strong></td>
+<td style="text-align:left"><code>E4M3</code> 或 <code>E5M2</code>（8 bit）</td>
+<td style="text-align:left"><code>E2M1</code>（4 bit，2 元素打包入 1 个 <code>uint8</code>）</td>
+<td style="text-align:left"><code>E2M1</code>（4 bit，2 元素打包入 1 个 <code>uint8</code>）</td>
+<td style="text-align:left">LHS: <code>E4M3</code>；RHS: <code>E2M1</code></td>
+<td style="text-align:left"><code>E5M10</code> / <code>E8M7</code>（16 bit）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>每字节元素数</strong></td>
+<td style="text-align:left"><code>1</code>（<code>ELEM_PER_BYTE = 1</code>）</td>
+<td style="text-align:left"><code>2</code>（<code>ELEM_PER_BYTE = 2</code>）</td>
+<td style="text-align:left"><code>2</code>（<code>ELEM_PER_BYTE = 2</code>）</td>
+<td style="text-align:left"><code>A: 1</code>, <code>B: 2</code></td>
+<td style="text-align:left"><code>0.5</code>（2 B/elem）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>块缩放粒度 (<code>VEC_SIZE</code>)</strong></td>
+<td style="text-align:left"><strong>32</strong> 元素 / 缩放因子</td>
+<td style="text-align:left"><strong>32</strong> 元素 / 缩放因子</td>
+<td style="text-align:left"><strong>16</strong> 元素 / 缩放因子</td>
+<td style="text-align:left"><strong>32</strong> 元素 / 缩放因子</td>
+<td style="text-align:left">无块缩放</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>块缩放因子格式</strong></td>
+<td style="text-align:left"><code>UE8M0</code>（8 bit 无符号纯指数）</td>
+<td style="text-align:left"><code>UE8M0</code>（8 bit 无符号纯指数）</td>
+<td style="text-align:left"><code>E4M3</code>（8 bit FP8，含 3 bit 尾数）</td>
+<td style="text-align:left"><code>UE8M0</code>（8 bit 无符号纯指数）</td>
+<td style="text-align:left">无</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>二级全局缩放</strong></td>
+<td style="text-align:left">无</td>
+<td style="text-align:left">无</td>
+<td style="text-align:left"><strong>Per-Tensor FP32 全局缩放</strong>（Epilogue 融合）</td>
+<td style="text-align:left">无</td>
+<td style="text-align:left">无</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>有效比特率</strong></td>
+<td style="text-align:left"><strong>$8.25\text{ bits/param}$</strong></td>
+<td style="text-align:left"><strong>$4.25\text{ bits/param}$</strong></td>
+<td style="text-align:left"><strong>$4.50\text{ bits/param}$</strong></td>
+<td style="text-align:left"><strong>A: 8.25 / B: 4.25 bits</strong></td>
+<td style="text-align:left"><strong>$16.0\text{ bits/param}$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>相对 FP16 带宽压缩比</strong></td>
+<td style="text-align:left">$1.94\times$</td>
+<td style="text-align:left">$3.76\times$</td>
+<td style="text-align:left">$3.56\times$</td>
+<td style="text-align:left">权重 $3.76\times$ / 激活 $1.94\times$</td>
+<td style="text-align:left">$1.00\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>教程默认 Tile (<code>M×N×K</code>)</strong></td>
+<td style="text-align:left"><code>128 × 256 × 128</code></td>
+<td style="text-align:left"><code>128 × 256 × 256</code></td>
+<td style="text-align:left"><code>128 × 256 × 256</code></td>
+<td style="text-align:left"><code>128 × 256 × 128</code></td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>硬件加速平台</strong></td>
+<td style="text-align:left">NVIDIA SM100+</td>
+<td style="text-align:left">NVIDIA SM100+ / AMD CDNA4</td>
+<td style="text-align:left">NVIDIA SM100+</td>
+<td style="text-align:left">NVIDIA SM100+</td>
+<td style="text-align:left">全系列 Tensor Core</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="关键低比特编码的数学细节">关键低比特编码的数学细节</h3>
+<h4>1. FP4 <code>E2M1</code> 的 16 个精确离散值与字节打包</h4>
+<p><code>E2M1</code> 由 1 位符号位 $s$、2 位指数位 $e$（偏置 $\text{bias} = 1$）与 1 位尾数位 $m$ 组成。为了榨干全部 4 bit 的表示空间，<strong><code>E2M1</code> 不设 <code>Inf</code> 与 <code>NaN</code> 编码</strong>：</p>
+<ul>
+<li>当 $e = 0$（次正规数 / 零）：$(-1)^s \times 2^{1 - 1} \times (0 + m \cdot 2^{-1}) = (-1)^s \times 0.5 m \in \{0,\; \pm 0.5\}$；</li>
+<li>当 $e \in \{1, 2, 3\}$（正规数）：$(-1)^s \times 2^{e - 1} \times (1 + 0.5 m)$。</li>
+</ul>
+<p>完整 16 个可表示实数集合为：</p>
+<p>\[
+\mathcal{V}_{\text{E2M1}} = \left\{0,\; \pm 0.5,\; \pm 1.0,\; \pm 1.5,\; \pm 2.0,\; \pm 3.0,\; \pm 4.0,\; \pm 6.0\right\}
+\]</p>
+<p>由于现代 GPU 内存的最小可寻址粒度是字节（8 bit），每两个沿连续维度（即归约轴 $K$）相邻的 <code>E2M1</code> 元素被紧致打包进 1 个 <code>uint8</code> 容器：</p>
+<pre><code class="hljs language-text">uint8 byte[k // 2] = [ bit7  bit6  bit5  bit4 | bit3  bit2  bit1  bit0 ]
+                     |&lt;-  高半字节 (elem 2k+1) -&gt;|&lt;- 低半字节 (elem 2k) -&gt;|
+</code></pre>
+<p>因此逻辑维度为 <code>(M, K)</code> 的 FP4 矩阵在物理显存中的张量形状为 <code>(M, K // 2)</code>，元素类型为 <code>uint8</code>。</p>
+<h4>2. <code>UE8M0</code>（MX 块缩放因子） vs <code>E4M3 + FP32 Global Scale</code>（NVFP4 两级缩放）</h4>
+<ul>
+<li><strong><code>UE8M0</code>（Unsigned 8-bit Exponent-Only）</strong>：无符号位、8 位指数（$\text{bias} = 127$）、0 位尾数。对于 $E \in \{0, 1, \dots, 254\}$，表示精确的 2 的幂次：
+\[
+  s_{\text{UE8M0}}(E) = 2^{E - 127} \in \left[2^{-127},\; 2^{127}\right]
+  \]
+$E = 255$ 保留为 <code>NaN</code>。其硬件优势是乘以缩放因子等价于纯粹的指数加法，动态范围与 FP32 指数域完全一致；但其工程短板在于<strong>量化台阶高达 $2\times$</strong>：若某 32 元素块的最大绝对值为 $6.1$，被迫向上取整到下一个 2 的幂次缩放因子，会导致整个块丢失接近一半的表示精度。</li>
+<li><strong><code>NVFP4</code> 的双重精度红利</strong>：
+<ol>
+<li><strong>块粒度减半（$V = 32 \to 16$）</strong>：单个离群值仅影响 16 个相邻元素，显著降低块内动态范围跨度；</li>
+<li><strong>带尾数的 <code>E4M3</code> 块缩放 + Per-Tensor FP32 全局缩放</strong>：<code>E4M3</code>（$\text{bias}=7$，最大有限值 $448.0$）拥有 3 位尾数，每个 2 倍区间内提供 <strong>8 级精细刻度</strong>（步进 $12.5\%$ 而非 $100\%$），彻底消除了 2 的幂次舍入浪费。但由于 <code>E4M3</code> 的动态范围（最小正规数 $2^{-6} \approx 0.0156$，最大 $448.0$）远窄于 <code>UE8M0</code>（$[2^{-127}, 2^{127}]$），完整 NVFP4 规范引入<strong>二级缩放（Two-Level Scaling）</strong>：
+<ul>
+<li>先用单个 <strong>Per-Tensor FP32 全局缩放因子</strong> $S_{\text{global}} = \frac{\max(|X|)}{448.0 \times 6.0}$ 将整个张量映射到 <code>E4M3 × E2M1</code> 的满量程窗口 $[0, 2688]$；</li>
+<li>再对每个 16 元素微块计算精细的 <code>E4M3</code> 块缩放因子 $s_{\text{block}} = \text{round}_{\text{E4M3}}\!\left(\frac{\max(|X_{\text{block}}|)}{6.0 \cdot S_{\text{global}}}\right)$；</li>
+<li>在矩阵乘内部，硬件 <code>tcgen05.mma.scaled</code> 完成块级 <code>E4M3</code> 缩放累加，最后在 Epilogue 写出前仅需一次标量乘法 $C = (S_{\text{global}, A} \cdot S_{\text{global}, B}) \cdot C_{\text{acc}}$ 即可恢复真实量纲（Tutorial 10 聚焦于内层硬件 <code>tl.dot_scaled</code> 块缩放计算，故直接将块缩放初始化在 $(0, 1]$ 区间内验证；生产部署只需在 <code>c_desc.store</code> 前乘上标量 <code>global_scale</code>）。</li>
+</ul>
+</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h2 id="有效比特率推导与-blackwell-roofline-吞吐跃迁">有效比特率推导与 Blackwell Roofline 吞吐跃迁</h2>
+<h3 id="精确有效比特率effective-bits-per-parameter">精确有效比特率（Effective Bits per Parameter）</h3>
+<p>将块缩放因子（与可选的全局缩放因子）分摊到每个数据元素上，可得精确存储开销：</p>
+<p>\[
+\text{bits}_{\text{eff}}(\text{MXFP4}) = 4 + \frac{8}{32} = 4.25\;\text{bits/param} \quad (0.53125\;\text{B/elem})
+\]</p>
+<p>\[
+\text{bits}_{\text{eff}}(\text{NVFP4}) = 4 + \frac{8}{16} + \frac{32}{M \cdot K} \approx 4.50\;\text{bits/param} \quad (0.5625\;\text{B/elem})
+\]</p>
+<p>\[
+\text{bits}_{\text{eff}}(\text{MXFP8}) = 8 + \frac{8}{32} = 8.25\;\text{bits/param} \quad (1.03125\;\text{B/elem})
+\]</p>
+<h3 id="blackwell-b200-roofline-拐点与-tile-算术强度分析">Blackwell B200 Roofline 拐点与 Tile 算术强度分析</h3>
+<p>NVIDIA Blackwell B200 SXM 在稠密计算（Dense，非 2:4 稀疏）下的峰值吞吐随精度呈倍增跃迁，而 HBM3e 显存带宽固定为 $\approx 8.0\;\text{TB/s}$。由此可得各精度下的硬件 <strong>Roofline 脊点（Ridge Point）</strong> $I^* = \text{Peak FLOP/s} / \text{BW}_{\text{HBM}}$：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">计算精度</th>
+<th style="text-align:left">B200 稠密峰值算力（参考）</th>
+<th style="text-align:left">HBM3e 带宽</th>
+<th style="text-align:left">Roofline 脊点 $I^*$</th>
+<th style="text-align:left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP16 / BF16</strong></td>
+<td style="text-align:left">$\approx 2.25\;\text{PFLOPS}$</td>
+<td style="text-align:left">$8.0\;\text{TB/s}$</td>
+<td style="text-align:left"><strong>$281.3\;\text{FLOPs/B}$</strong></td>
+<td style="text-align:left">传统大模型训练/推理基线</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MXFP8 (<code>E4M3</code>)</strong></td>
+<td style="text-align:left">$\approx 4.50\;\text{PFLOPS}$</td>
+<td style="text-align:left">$8.0\;\text{TB/s}$</td>
+<td style="text-align:left"><strong>$562.5\;\text{FLOPs/B}$</strong></td>
+<td style="text-align:left">算力 $2\times$，数据体积 $\approx 0.52\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MXFP4 / NVFP4 (<code>E2M1</code>)</strong></td>
+<td style="text-align:left">$\approx 9.00\;\text{PFLOPS}$</td>
+<td style="text-align:left">$8.0\;\text{TB/s}$</td>
+<td style="text-align:left"><strong>$1125.0\;\text{FLOPs/B}$</strong></td>
+<td style="text-align:left">算力 $4\times$，数据体积 $\approx 0.27\times$</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键硬件洞察</strong>：当峰值算力飙升至 $9\;\text{PFLOPS}$、脊点飙升至 <strong>$1125\;\text{FLOPs/B}$</strong> 时，单靠旧有的 FP16 分块尺寸已极易陷入显存带宽受限。我们来精确计算 Tutorial 10 所采用的 <code>BLOCK_M = 128, BLOCK_N = 256</code> 在单次 $K$-Tile 迭代上的片上数据复用算术强度（假设单个 CTA 的 $A, B$ 均从 HBM/L2 拉取，忽略写回 $C$ 均摊）：</p>
+<p>对于每个 $(B_M, B_N, B_K)$ 子块，计算量为 $2 B_M B_N B_K$ FLOPs，读取总字节数为 $(B_M B_K + B_N B_K) \cdot b_{\text{eff}}$：</p>
+<p>\[
+\text{AI}_{\text{tile}} = \frac{2 B_M B_N B_K}{(B_M + B_N) B_K \cdot b_{\text{eff}}} = \frac{2 B_M B_N}{(B_M + B_N) \cdot b_{\text{eff}}}
+\]</p>
+<p>代入 $B_M = 128,\; B_N = 256$（几何因子 $\frac{2 \times 128 \times 256}{384} = 170.67$）：</p>
+<ul>
+<li><strong>FP16</strong>（$b_{\text{eff}} = 2.0\;\text{B}$）：$\text{AI}_{\text{tile}} = 170.67 / 2.0 = 85.3\;\text{FLOPs/B}$（仅靠单 CTA 复用远低于 $281$，高度依赖 L2 跨 CTA 复用）；</li>
+<li><strong>MXFP8</strong>（$b_{\text{eff}} = 1.03125\;\text{B}$）：$\text{AI}_{\text{tile}} = 170.67 / 1.03125 = 165.5\;\text{FLOPs/B}$；</li>
+<li><strong>NVFP4</strong>（$b_{\text{eff}} = 0.5625\;\text{B}$）：$\text{AI}_{\text{tile}} = 170.67 / 0.5625 = 303.4\;\text{FLOPs/B}$；</li>
+<li><strong>MXFP4</strong>（$b_{\text{eff}} = 0.53125\;\text{B}$）：$\text{AI}_{\text{tile}} = 170.67 / 0.53125 = 321.3\;\text{FLOPs/B}$。</li>
+</ul>
+<p>而在完整矩阵规模 $M = N = 8192$（全局数据均摊）下，FP4 的全局算术强度为：</p>
+<p>\[
+\text{AI}_{\text{global}}(\text{NVFP4}) = \frac{2 M N K}{(M K + N K)\cdot 0.5625 + 2 M N} \xrightarrow{K=8192} \frac{2 \times 8192^3}{2 \times 8192^2 \times 0.5625 + 2 \times 8192^2} \approx \frac{8192}{0.5625 + 0.00024} \approx 7280\;\text{FLOPs/B} \gg 1125
+\]</p>
+<p>即便在较小 $K$ 或较瘦矩阵（Small Batch LLM Decode / Prefill）下，由于低比特压缩将每元素字节数缩减了 $3.56\times \sim 3.76\times$，<strong>算术强度同步放大了近 $3.7\times$</strong>，正好抵消了 $4\times$ 的算力脊点抬升！同时，Tutorial 10 将 FP4 的 <code>BLOCK_K</code> 从 <code>128</code> 翻倍至 <code>256</code>（<code>BLOCK_K = 256 if &quot;fp4&quot; in block_scale_type else 128</code>），使得单个 $A$ 分块的字节宽 <code>BLOCK_K // ELEM_PER_BYTE_A</code> 恒定保持在 <strong>128 字节</strong>，完美匹配 TMA 128B 缓存行与 <code>tcgen05</code> 单次指令吞吐。</p>
+<hr>
+<h2 id="核心难点拆解blackwell-5d-缩放因子重排布局与-tmem-数据通路">核心难点拆解：Blackwell 5D 缩放因子重排布局与 TMEM 数据通路</h2>
+<p>理解 Tutorial 10 最大的门槛，在于这两行看似神秘的代码：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 主机端构造 5D TMA 描述符</span>
+a_scale_shape = [M // <span class="hljs-number">128</span>, K // VEC_SIZE // <span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">16</span>]
+a_scale_block_shape = [<span class="hljs-number">1</span>, rep_m, rep_k, <span class="hljs-number">2</span>, <span class="hljs-number">256</span>]
+a_scale = a_scale.reshape(<span class="hljs-number">1</span>, a_scale_shape[<span class="hljs-number">0</span>], a_scale.shape[<span class="hljs-number">1</span>], <span class="hljs-number">2</span>, <span class="hljs-number">256</span>)
+
+<span class="hljs-comment"># 核函数内逻辑反重排</span>
+scale_a = a_scale_desc.load([<span class="hljs-number">0</span>, offs_scale_m, offs_scale_k, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>])
+scale_a = scale_a.reshape(rep_m, rep_k, <span class="hljs-number">32</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>).trans(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>).reshape(BLOCK_M, BLOCK_K // VEC_SIZE)
+</code></pre>
+<p>下面我们从 Blackwell <strong>TMEM 硬件拓扑</strong> 出发，一步步完成严格的数学推导。</p>
+<h3 id="第一步为什么最小原子瓦片是-128-4512-字节">第一步：为什么最小原子瓦片是 <code>128 × 4</code>（512 字节）？</h3>
+<p>在 Blackwell（SM100）架构中，每个 SM 配备一块 <strong>256 KB 专用张量内存（Tensor Memory, TMEM）</strong>，其物理结构是一个二维阵列：</p>
+<ul>
+<li><strong>纵轴（Rows / Lanes）</strong>：固定 <strong>128 行</strong>，划分为 <strong>4 个 Warp 分区（Datapath Slices $q \in \{0, 1, 2, 3\}$） × 每分区 32 个 Lane（$r \in \{0, \dots, 31\}$）</strong>；</li>
+<li><strong>横轴（Columns）</strong>：<strong>512 列</strong>，每个存储单元为 <strong>32-bit（4 字节）</strong>。</li>
+<li>总容量：$128 \times 512 \times 4\;\text{Bytes} = 262,144\;\text{Bytes} = 256\;\text{KB}$。</li>
+</ul>
+<p>执行块缩放指令 <code>tcgen05.mma.scaled</code> 时，不仅累加器驻留在 TMEM 中，<strong>缩放因子 <code>scale_a</code> 和 <code>scale_b</code> 也必须经由 <code>tcgen05.cp</code> 从 SMEM 搬运到 TMEM</strong>，才能被张量核硬件以零周期停顿直接读取。硬件 <code>tcgen05.mma</code> 缩放因子布局（PTX 规范中的 <code>tcgen05-mma-scale-factor-a-layout-1x</code>）要求：</p>
+<ol>
+<li><strong>沿 $M$（或 $N$）轴</strong>：每次覆盖完整的一组 <strong>128 行</strong>（恰好铺满 TMEM 的 4 个 Warp 分区 × 32 Lane）；</li>
+<li><strong>沿缩放 $K_s$ 轴</strong>：每个 32-bit TMEM 单元打包 <strong>4 个连续的 8-bit 缩放因子</strong>（$4 \times 8\;\text{bit} = 32\;\text{bit}$，记索引 $c \in \{0, 1, 2, 3\}$），覆盖 $4 \times \text{VEC\_SIZE}$ 个原始矩阵元素（NVFP4 为 64 元素，MXFP4/MXFP8 为 128 元素）。</li>
+</ol>
+<p>因此，硬件消费缩放因子的最小原子瓦片（Atomic Scale Tile）尺寸是 <strong>$128\;\text{行} \times 4\;\text{个缩放因子} = 512\;\text{字节}$</strong>。</p>
+<h3 id="第二步精确的-2d-5d-坐标双射推导">第二步：精确的 2D ↔ 5D 坐标双射推导</h3>
+<p>设线性逻辑缩放张量 $S_{\text{2D}}$ 的形状为 $(M,\; K_s)$，其中 $K_s = K / \text{VEC\_SIZE}$，且 $M$ 是 $128$ 的倍数、$K_s$ 是 $4$ 的倍数。任一逻辑坐标 $(m, k_s)$ 唯一分解为五个整数坐标：</p>
+<p>\[
+\begin{aligned}
+b_m &= \lfloor m / 128 \rfloor \in [0,\; M/128), & q &= \lfloor (m \bmod 128) / 32 \rfloor \in \{0,1,2,3\}, & r &= m \bmod 32 \in \{0,\dots,31\} \\
+b_k &= \lfloor k_s / 4 \rfloor \in [0,\; K_s/4), & c &= k_s \bmod 4 \in \{0,1,2,3\}
+\end{aligned}
+\]</p>
+<p>反过来，重构逻辑坐标的公式为：</p>
+<p>\[
+m = 128\,b_m + 32\,q + r, \qquad k_s = 4\,b_k + c
+\]</p>
+<p>如果按朴素行主序存储，同一 Lane $r$ 在 4 个 Warp 分区（行 $r,\; r+32,\; r+64,\; r+96$）对应的 4 个 32-bit 缩放字在内存中相距 $32 \times K_s$ 字节——当 <code>tcgen05.cp</code> 需要一次拉取 128 行 × 4 字节喂入 TMEM 时，会出现严重的跨行离散访存与 SMEM Bank Conflict。</p>
+<p>Blackwell 的 <strong>5D Swizzled Layout</strong> 将上述五维按 $(b_m,\; b_k,\; r,\; q,\; c)$ 的顺序在内存中线性排布，形状记为：</p>
+<p>\[
+S_{\text{5D}} \in \mathbb{U}_8^{\,\left[\frac{M}{128},\;\; \frac{K}{4 \cdot \text{VEC\_SIZE}},\;\; 32,\;\; 4,\;\; 4\right]}
+\]</p>
+<p>在单个 <code>128 × 4</code>（512 字节）原子块内部，坐标 $(r, q, c)$ 的线性字节偏移为：</p>
+<p>\[
+\text{offset}_{\text{512B}}(r, q, c) = 16\,r + 4\,q + c \in [0,\; 511]
+\]</p>
+<p><strong>看这个偏移公式的精妙之处</strong>：对于任意固定 Lane $r \in \{0,\dots,31\}$，四个 Warp 分区（$q = 0,1,2,3$）各自所需的 4 字节缩放字（$c = 0,1,2,3$）被<strong>严丝合缝地紧邻拼成一段 16 字节（128-bit）连续记录</strong>！32 个 Lane 连续排列恰好构成 $32 \times 16 = 512$ 字节的零空洞内存块，正好与 <code>tcgen05.cp.32x128b.warpx4</code> 硬件拷贝指令的数据通路 1:1 咬合！</p>
+<h3 id="第三步ascii-可视化从-2d-逻辑布局到-5d-tmem-物理布局">第三步：ASCII 可视化——从 2D 逻辑布局到 5D TMEM 物理布局</h3>
+<pre><code class="hljs language-text">[1] 逻辑 2D 缩放瓦片 (128 行 × 4 列 = 512 字节，覆盖 128 × (4·VEC_SIZE) 元素)
+    列 c:        c=0   c=1   c=2   c=3
+    -----------------------------------
+    Warp q=0  r=0  | s(0,0)  s(0,1)  s(0,2)  s(0,3)  |  &lt;-- 32 行 (m = 0..31)
+              ...
+              r=31 | s(31,0) s(31,1) s(31,2) s(31,3) |
+    -----------------------------------
+    Warp q=1  r=0  | s(32,0) s(32,1) s(32,2) s(32,3) |  &lt;-- 32 行 (m = 32..63)
+              ...
+    -----------------------------------
+    Warp q=2  r=0  | s(64,0) s(64,1) s(64,2) s(64,3) |  &lt;-- 32 行 (m = 64..95)
+              ...
+    -----------------------------------
+    Warp q=3  r=0  | s(96,0) s(96,1) s(96,2) s(96,3) |  &lt;-- 32 行 (m = 96..127)
+              ...
+              r=31 | s(127,0)...             s(127,3)|
+
+                         ||  5D Swizzle 重排: (q, r, c) -&gt; (r, q, c)
+                         vv
+
+[2] 物理 5D 瓦片内存排布 (shape = [32, 4, 4] = [32, 16] = 512 Bytes)
+    字节地址   |&lt;- q=0 (4B) -&gt;|&lt;- q=1 (4B) -&gt;|&lt;- q=2 (4B) -&gt;|&lt;- q=3 (4B) -&gt;|
+    -----------+--------------+--------------+--------------+--------------+
+    Lane r=0   | row 0  [0..3]| row 32 [0..3]| row 64 [0..3]| row 96 [0..3]|  &lt;- 16 B (Offset 0..15)
+    Lane r=1   | row 1  [0..3]| row 33 [0..3]| row 65 [0..3]| row 97 [0..3]|  &lt;- 16 B (Offset 16..31)
+      ...      |     ...      |     ...      |     ...      |     ...      |
+    Lane r=15  | row 15 [0..3]| row 47 [0..3]| row 79 [0..3]| row 111[0..3]|  &lt;- 16 B (Offset 240..255)
+    ===========+==============+==============+==============+==============+  &lt;-- 256B 分界线 (TMA 维度 0)
+    Lane r=16  | row 16 [0..3]| row 48 [0..3]| row 80 [0..3]| row 112[0..3]|  &lt;- 16 B (Offset 256..271)
+      ...      |     ...      |     ...      |     ...      |     ...      |
+    Lane r=31  | row 31 [0..3]| row 63 [0..3]| row 95 [0..3]| row 127[0..3]|  &lt;- 16 B (Offset 496..511)
+    -----------+--------------+--------------+--------------+--------------+  &lt;-- 256B 分界线 (TMA 维度 1)
+
+                         ||  5D TMA 描述符视角: [1, rep_m, rep_k, 2, 256]
+                         vv  2 × 256B 宽总线突发传输 -&gt; SMEM -&gt; tcgen05.cp -&gt; TMEM (128 行 × 1 列 32b)
+</code></pre>
+<h3 id="第四步验证核函数内的逻辑反重排与零开销编译折叠">第四步：验证核函数内的逻辑反重排与零开销编译折叠</h3>
+<p>核函数中对加载出的 <code>scale_a</code> 执行了三步链式操作：</p>
+<pre><code class="hljs language-python">scale_a = scale_a.reshape(rep_m, rep_k, <span class="hljs-number">32</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>) \
+                 .trans(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>) \
+                 .reshape(BLOCK_M, BLOCK_K // VEC_SIZE)
+</code></pre>
+<p>逐维追踪索引置换：</p>
+<ol>
+<li><strong>初始 5D TMA 载荷</strong>：形状 <code>(1, rep_m, rep_k, 2, 256)</code>，物理字节按 <code>(b_m, b_k, r, q, c)</code> 连续排列；</li>
+<li><strong><code>.reshape(rep_m, rep_k, 32, 4, 4)</code></strong>：仅修改张量元数据（零数据搬运），恢复出五维轴 <code>(0: b_m, 1: b_k, 2: r, 3: q, 4: c)</code>；</li>
+<li><strong><code>.trans(0, 3, 2, 1, 4)</code></strong>：将轴重排为 <code>(0: b_m, 3: q, 2: r, 1: b_k, 4: c)</code>，对应维度大小 <code>(rep_m, 4, 32, rep_k, 4)</code>；</li>
+<li><strong><code>.reshape(BLOCK_M, BLOCK_K // VEC_SIZE)</code></strong>：合并前三轴得到 <code>rep_m * 4 * 32 = BLOCK_M</code>（行号 $128 b_m + 32 q + r = m$），合并后两轴得到 <code>rep_k * 4 = BLOCK_K // VEC_SIZE</code>（列号 $4 b_k + c = k_s$）。</li>
+</ol>
+<div class="callout"><p><strong>关键编译器原理（为什么不是真的在寄存器里做 Transpose？）</strong>：
+Triton 前端语言语义要求 <code>tl.dot_scaled</code> 接收逻辑 2D 缩放矩阵 <code>(BLOCK_M, BLOCK_K // VEC_SIZE)</code>，以保持跨厂商硬件无关性。但在面向 Blackwell SM100 的后端编译器 Pass 中，Triton 会模式匹配识别“TMA 加载 → <code>reshape(..., 32, 4, 4)</code> → <code>trans(0, 3, 2, 1, 4)</code> → <code>reshape(2D)</code> → <code>dot_scaled</code>”这一固定算子图，证明 SMEM 中的物理布局已经与 <code>tcgen05.mma.scaled</code> 的硬件 TMEM Scale Layout 完全同构，从而<strong>彻底消除所有寄存器级洗牌指令</strong>，直接生成 <code>tma.load</code> → <code>tcgen05.cp</code>（SMEM 直达 TMEM）→ <code>tcgen05.mma.scaled</code> 的零额外开销指令流！</p>
+</div>
+<h3 id="第五步为什么-tma-描述符要将-32-16-强行重塑为-1-repm-repk-2-256">第五步：为什么 TMA 描述符要将 <code>(32, 16)</code> 强行重塑为 <code>[1, rep_m, rep_k, 2, 256]</code>？</h3>
+<p>留意 <code>initialize_block_scaled</code> 第 404–410 行的工程技巧：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Use 5D TMA descriptor [1, rep_m, rep_k, 2, 256] with uint8 elements.</span>
+<span class="hljs-comment"># With 256 elements we better utilize the L2 and don&#x27;t require the TMA</span>
+<span class="hljs-comment"># engine to emit many small messages (16B) messages as with 32x16xu8.</span>
+a_scale_block_shape = [<span class="hljs-number">1</span>, rep_m, rep_k, <span class="hljs-number">2</span>, <span class="hljs-number">256</span>]
+a_scale = a_scale.reshape(<span class="hljs-number">1</span>, a_scale_shape[<span class="hljs-number">0</span>], a_scale.shape[<span class="hljs-number">1</span>], <span class="hljs-number">2</span>, <span class="hljs-number">256</span>)
+</code></pre>
+<ul>
+<li>TMA 硬件引擎逐行读取最内层连续维度（box inner dimension）。如果直接以 <code>[rep_m, rep_k, 32, 16]</code> 的 <code>uint8</code> 形状创建 TMA 描述符，最内层仅有 <strong>16 字节</strong>，TMA 必须为每个 512B 瓦片发射 <strong>32 次 16B 微小访存请求</strong>，严重浪费 L2 缓存行（128B / 32B Sector）吞吐并拉高硬件命令队列压力；</li>
+<li>由于单个瓦片的 512 字节在物理内存中是完全连续的，将其重塑为 <strong><code>2 × 256</code></strong> 后，最内层宽度跃升至 <strong>256 字节</strong>（同时严格满足 TMA 单维 box 大小限制 $\le 256$ 元素），每个 512B 瓦片仅需 <strong>2 次满载 256B 宽突发事务</strong>，L2 缓存利用率与 TMA 带宽瞬间拉满！最外层补 <code>1</code> 是为了构成 5D 张量以匹配 <code>a_scale_desc.load([0, offs_scale_m, offs_scale_k, 0, 0])</code> 的 5D 描述符接口。</li>
+</ul>
+<h3 id="架构演进交互对比ampere-hopper-blackwell-tmem">架构演进交互对比：Ampere → Hopper → Blackwell TMEM</h3>
+<p>通过下方交互组件对比三代 GPU 的异步搬运、张量核原语与累加器驻留位置，直观理解 Blackwell 专用 256 KB TMEM 如何释放寄存器堆压力并承载块缩放数据通路：</p>
+<div data-widget="triton-gluon-pipeline"></div>
+<hr>
+<h2 id="tldotscaled-深度剖析混合精度与-tmem-容量预算"><code>tl.dot_scaled</code> 深度剖析、混合精度与 TMEM 容量预算</h2>
+<h3 id="1-tldotscaled-语义与四大精度配置映射">1. <code>tl.dot_scaled</code> 语义与四大精度配置映射</h3>
+<p><code>tl.dot_scaled</code> 的完整函数签名为：</p>
+<pre><code class="hljs language-python">acc = tl.dot_scaled(lhs, lhs_scale, lhs_format, rhs, rhs_scale, rhs_format, acc)
+</code></pre>
+<p>在 Tutorial 10 中，四个 <code>--format</code> 选项对应的精确张量形状、类型与硬件配置如下表所示：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left"><code>--format</code></th>
+<th style="text-align:left"><code>BLOCK_K</code></th>
+<th style="text-align:left"><code>VEC_SIZE</code></th>
+<th style="text-align:left"><code>a</code> 形状与类型</th>
+<th style="text-align:left"><code>scale_a</code> 形状与类型</th>
+<th style="text-align:left"><code>b.T</code> 形状与类型</th>
+<th style="text-align:left"><code>scale_b</code> 形状与类型</th>
+<th style="text-align:left"><code>tl.dot_scaled</code> 格式对</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>mxfp8</code></strong></td>
+<td style="text-align:left"><code>128</code></td>
+<td style="text-align:left"><code>32</code></td>
+<td style="text-align:left"><code>(128, 128)</code> <code>fp8e4m3</code></td>
+<td style="text-align:left"><code>(128, 4)</code> <code>ue8m0(u8)</code></td>
+<td style="text-align:left"><code>(128, 256)</code> <code>fp8e4m3</code></td>
+<td style="text-align:left"><code>(256, 4)</code> <code>ue8m0(u8)</code></td>
+<td style="text-align:left"><code>(&quot;e4m3&quot;, &quot;e4m3&quot;)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>mxfp4</code></strong></td>
+<td style="text-align:left"><code>256</code></td>
+<td style="text-align:left"><code>32</code></td>
+<td style="text-align:left"><code>(128, 128)</code> <code>u8</code>(2×fp4)</td>
+<td style="text-align:left"><code>(128, 8)</code> <code>ue8m0(u8)</code></td>
+<td style="text-align:left"><code>(128, 256)</code> <code>u8</code>(2×fp4)</td>
+<td style="text-align:left"><code>(256, 8)</code> <code>ue8m0(u8)</code></td>
+<td style="text-align:left"><code>(&quot;e2m1&quot;, &quot;e2m1&quot;)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>nvfp4</code></strong></td>
+<td style="text-align:left"><code>256</code></td>
+<td style="text-align:left"><code>16</code></td>
+<td style="text-align:left"><code>(128, 128)</code> <code>u8</code>(2×fp4)</td>
+<td style="text-align:left"><code>(128, 16)</code> <code>fp8e4m3</code></td>
+<td style="text-align:left"><code>(128, 256)</code> <code>u8</code>(2×fp4)</td>
+<td style="text-align:left"><code>(256, 16)</code> <code>fp8e4m3</code></td>
+<td style="text-align:left"><code>(&quot;e2m1&quot;, &quot;e2m1&quot;)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>mixed</code></strong></td>
+<td style="text-align:left"><code>128</code></td>
+<td style="text-align:left"><code>32</code></td>
+<td style="text-align:left"><code>(128, 128)</code> <code>fp8e4m3</code></td>
+<td style="text-align:left"><code>(128, 4)</code> <code>ue8m0(u8)</code></td>
+<td style="text-align:left"><code>(64, 256)</code> <code>u8</code>(2×fp4)</td>
+<td style="text-align:left"><code>(256, 4)</code> <code>ue8m0(u8)</code></td>
+<td style="text-align:left"><code>(&quot;e4m3&quot;, &quot;e2m1&quot;)</code></td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>高频工程陷阱（务必牢记两条非对称规则）</strong>：</p>
+<ol>
+<li><strong><code>b</code> 要转置，<code>scale_b</code> 绝不转置</strong>：在 <code>tl.dot_scaled(a, scale_a, ..., b.T, scale_b, ..., accumulator)</code> 中，<code>b</code> 物理存储为 <code>(N, K // ELEM_PER_BYTE_B)</code>，传入时须逻辑转置为 <code>b.T</code> 以满足 $(M, K) \times (K, N)$ 矩阵乘语义；但 <code>tl.dot_scaled</code> 协议强制约定 <strong><code>scale_b</code> 的形状为 <code>(BLOCK_N, BLOCK_K // VEC_SIZE)</code></strong>（沿 $N$ 为行、沿缩减维 $K_s$ 为列），与 <code>scale_a</code> 形状 <code>(BLOCK_M, BLOCK_K // VEC_SIZE)</code> 对称！若误写为 <code>scale_b.T</code>，将立即触发编译错误或静默数值错乱。</li>
+<li><strong>FP4 RHS 的列主序（K 连续）硬约束</strong>：由于两个 4-bit FP4 元素必须打包在同一字节中，Blackwell <code>tcgen05.mma</code> 要求 FP4 操作数沿归约维 $K$ 连续打包。因此右操作数 $B$ 在显存中按 <code>(N, K // 2)</code>（即逻辑 $(K, N)$ 矩阵的<strong>列主序</strong>）存储，再用 TMA 加载 <code>(BLOCK_N, BLOCK_K // 2)</code> 后零开销逻辑转置为 <code>b.T</code>。在 <code>mixed</code> 模式下，虽然硬件允许寄存器中的 FP4 RHS 为行主序，但只要通过 TMA 异步加载，依然<strong>强制要求列主序</strong>。</li>
+</ol>
+</div>
+<h3 id="2-为什么-blackwell-必须设置-disallowaccmultibuffertrue而-rubin-可以放开">2. 为什么 Blackwell 必须设置 <code>disallow_acc_multi_buffer=True</code>，而 Rubin 可以放开？</h3>
+<p>请看 <code>initialize_block_scaled</code> 中的两段硬件差异配置（第 428–442 行）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> is_rubin(): <span class="hljs-comment"># Compute Capability (10, 7)</span>
+    num_stages = <span class="hljs-number">6</span>
+<span class="hljs-keyword">else</span>:          <span class="hljs-comment"># Blackwell B200 SM100</span>
+    num_stages = <span class="hljs-number">4</span>
+
+configs = {
+    ...
+    <span class="hljs-string">&quot;disallow_acc_multi_buffer&quot;</span>: <span class="hljs-keyword">not</span> is_rubin(),
+}
+</code></pre>
+<p>让我们精确核算 <strong>Blackwell SM100 单 SM 的 256 KB（512 列）TMEM 预算</strong>：</p>
+<ol>
+<li><strong>累加器（FP32）占用</strong>：
+\[
+   \text{Cols}_{\text{acc}} = \frac{\text{BLOCK\_M} \times \text{BLOCK\_N} \times 4\;\text{B}}{128\;\text{rows} \times 4\;\text{B/col}} = \frac{128 \times 256 \times 4}{512} = 256\;\text{列}\; (128\;\text{KB})
+   \]</li>
+<li><strong>如果不禁止累加器多缓冲（Double-Buffering Accumulator）</strong>：编译器会为了将当前 Tile 的 Epilogue 与下一个 Tile 的主循环重叠，分配 <strong>2 份累加器缓冲</strong>，总占用 $2 \times 256 = \mathbf{512\;\text{列}}$（恰好吃光全部 256 KB TMEM）！</li>
+<li><strong>块缩放因子 TMEM 冲突</strong>：在块缩放矩阵乘中，<code>scale_a</code> 与 <code>scale_b</code> <strong>同样必须分配在 TMEM 中</strong>（以 <code>NVFP4</code> 为例，<code>rep_m = 1, rep_n = 2, rep_k = 4</code>，单 Stage 即需 $(1 + 2) \times 4 = 12$ 个 512B 瓦片，每瓦片在 TMEM 占 4 列，多级流水线还需乘以级数）。一旦双缓冲累加器吃光 512 列，TMEM 将直接溢出导致编译失败或回退！因此 Blackwell B200 必须显式传入 <code>disallow_acc_multi_buffer=True</code>，保留 256 列 TMEM 供缩放因子流水线缓冲使用。而下一代 Rubin（<code>(10, 7)</code>）放宽了片上资源限制，可同时开启累加器多缓冲与 6 级流水线。</li>
+</ol>
+<h3 id="3-cluster-launch-control-clc与流水线深度权衡">3. Cluster Launch Control（<code>--clc</code>）与流水线深度权衡</h3>
+<p>当命令行开启 <code>--clc</code> 时，封装函数强制执行：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> clc:
+    num_stages = <span class="hljs-built_in">min</span>(num_stages, <span class="hljs-number">3</span>)
+</code></pre>
+<p><strong>Cluster Launch Control（CLC）</strong> 是 Blackwell 新增的硬件动态负载均衡机制（详见 <strong>Gluon 12</strong>）：已执行完当前 Tile 的 CTA 可通过硬件指令异步“取消”尚未发射的排队 CTA 并窃取其工作负载，从而无需静态持久循环即可实现动态持久化与尾部效应消除。由于 CLC 状态管理、响应缓冲以及动态调度框架需要额外消耗片上 SMEM 与寄存器/屏障配额，将 <code>num_stages</code> 上限钳制在 <code>3</code> 可防止 SMEM 溢出（<code>BLOCK_M=128, BLOCK_N=256, BLOCK_K=256</code> 下单级数据 + 缩放约占 54–60 KB，3 级恰好安全落在 228 KB SMEM 预算内）。</p>
+<hr>
+<h2 id="跨厂商对比blackwell-tcgen05-vs-amd-cdna4-gfx950-scaled-mfma">跨厂商对比：Blackwell <code>tcgen05</code> vs AMD CDNA4 (<code>gfx950</code>) Scaled MFMA</h2>
+<p>Tutorial 10 在同一份脚本中给出了 AMD CDNA4（<code>gfx950</code>）的 <code>mxfp4</code> 完整实现，为对比两家架构的微缩放硬件哲学提供了绝佳范本：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left"><strong>NVIDIA Blackwell (SM100)</strong></th>
+<th style="text-align:left"><strong>AMD CDNA4 (<code>gfx950</code>)</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>执行粒度与数据驻留</strong></td>
+<td style="text-align:left">异步单线程发射 <code>tcgen05.mma.scaled</code>；操作数在 SMEM，缩放因子与累加器在 <strong>256 KB 专用 TMEM</strong></td>
+<td style="text-align:left">64-Thread Wavefront 同步执行 <code>mfma_scaled</code>；操作数与缩放因子经 <strong>VGPR 寄存器</strong> 喂入</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>原生支持格式</strong></td>
+<td style="text-align:left"><code>MXFP8</code>、<code>MXFP4</code>、<code>NVFP4</code>、混合精度</td>
+<td style="text-align:left">OCP <code>MXFP4</code> / <code>MXFP8</code>（仅 <code>UE8M0</code>，<code>VEC_SIZE=32</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>最小缩放预重排块</strong></td>
+<td style="text-align:left"><code>128 × 4</code>（512 B），5D 布局 <code>[M//128, K//(4V), 32, 4, 4]</code></td>
+<td style="text-align:left"><code>32 × 8</code>（256 B，对应 <code>32×256</code> 操作数块），按 4 次 MFMA 打包</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>预重排核心目标</strong></td>
+<td style="text-align:left">匹配 TMEM 4-Warp × 32-Lane 物理通路与 256B TMA 突发传输</td>
+<td style="text-align:left">消除 Wavefront 内线程沿 $K$ 的跨步访问，使单线程 4 次 MFMA 缩放连续（可向量化加载），且连续线程合并访存（支持绕过 LDS）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>缩放反重排映射</strong></td>
+<td style="text-align:left"><code>reshape(rep_m, rep_k, 32, 4, 4).trans(0, 3, 2, 1, 4)</code></td>
+<td style="text-align:left"><code>mfma_nonkdim=32</code>: <code>permute(0, 3, 1, 4, 2, 5)</code><br><code>mfma_nonkdim=16</code>: <code>permute(0, 5, 3, 1, 4, 2, 6)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>输出写回优化</strong></td>
+<td style="text-align:left">TMA 异步存储 <code>c_desc.store(...)</code></td>
+<td style="text-align:left"><code>tl.store(..., cache_modifier=&quot;.wt&quot;)</code> 写穿透避免污染 L2</td>
+</tr>
+</tbody>
+</table></div>
+<p>仔细对照 CDNA4 两种 <code>mfma_nonkdim</code> 在 64 线程 Wavefront 下的 <code>shuffle_scales_cdna4</code> 打包逻辑：</p>
+<ul>
+<li><strong><code>mfma_nonkdim = 32</code></strong>（指令 <code>mfma_scaled_32x32x64</code>）：64 线程按 <code>2_k × 32_m</code> 排布（沿 $M$ 分布 32 线程、沿 $K=64$ 分布 2 线程，每线程每次 MFMA 负责 32 个元素即 1 个缩放因子）。单个 <code>32×256</code> 操作数块沿 $K$ 切成 4 个连续 <code>32×64</code> 子块（<code>op 0, 1, 2, 3</code>），对应的 <code>32×8</code> 缩放块先重塑为 <code>(sm//32, 32_m, sn//8, 4_ops, 2_k, 1)</code>，经 <code>permute(0, 2, 4, 1, 3, 5)</code> 变为 <code>(sm//32, sn//8, 2_k, 32_m, 4_ops, 1)</code>——不仅 64 个线程连续排布，且每个线程 4 次 MFMA 所需的 4 个缩放字节紧邻存放在最内层！</li>
+<li><strong><code>mfma_nonkdim = 16</code></strong>（指令 <code>mfma_scaled_16x16x128</code>）：64 线程按 <code>4_k × 16_m</code> 排布（沿 $M$ 分布 16 线程、沿 $K=128$ 分布 4 线程）。单个 <code>32×256</code> 块沿 $M$ 分为 2 个 <code>M=16</code>、沿 $K$ 分为 2 个 <code>K=128</code>（共 <code>op 0, 1, 2, 3</code>）。缩放块重塑为 7 维 <code>(sm//32, 2_m_ops, 16_m, sn//8, 2_k_ops, 4_k, 1)</code> 并经 <code>permute(0, 3, 5, 2, 4, 1, 6)</code> 变为 <code>(sm//32, sn//8, 4_k, 16_m, 2_k_ops, 2_m_ops, 1)</code>，最内层自然形成 <code>op 0, op 2, op 1, op 3</code> 的 4 字节打包顺序，核函数内恰好以逆置换 <code>permute(0, 5, 3, 1, 4, 2, 6)</code> 还原并由 ROCm 后端折叠为无开销的向量加载与 VGPR 直送。</li>
+</ul>
+<hr>
+<h2 id="深度推导与工程自测题">深度推导与工程自测题</h2>
+<details class="problem-details"><summary>自测题 1：手算 5D Swizzle 与 5D TMA 描述符的精确字节坐标</summary><div class="details-body"><p><strong>题目</strong>：给定矩阵维度 $M = 8192, K = 8192$，采用 <strong>NVFP4</strong> 格式（<code>VEC_SIZE = 16</code>）。请计算矩阵 $A$ 中第 $m = 205$ 行、第 $k_{\text{elem}} = 600$ 列的元素所对应的 <code>E4M3</code> 缩放因子：</p>
+<ol>
+<li>在逻辑 2D 缩放张量中的坐标 $(m, k_s)$；</li>
+<li>在 5D 打包张量 <code>[M // 128, K // 64, 32, 4, 4]</code> 中的精确五维索引 $(b_m, b_k, r, q, c)$；</li>
+<li>在单个 512 字节原子块内的字节偏移，以及在 5D TMA 张量 <code>[1, M // 128, K // 64, 2, 256]</code> 中的五维索引；</li>
+<li>验证核函数中 <code>.trans(0, 3, 2, 1, 4).reshape(...)</code> 能否将其精确还原回 $(m, k_s)$。</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>逻辑 2D 坐标</strong>：</p>
+<ul>
+<li><code>NVFP4</code> 每 16 个元素共享 1 个缩放因子，故：
+\[
+     k_s = \lfloor 600 / 16 \rfloor = 37 \quad (\text{覆盖 } k_{\text{elem}} \in [592, 607])
+     \]</li>
+<li>逻辑 2D 坐标为 $(m, k_s) = (205,\; 37)$，缩放张量逻辑总尺寸为 $(8192,\; 512)$。</li>
+</ul>
+</li>
+<li>
+<p><strong>5D 打包坐标 $(b_m, b_k, r, q, c)$</strong>：</p>
+<ul>
+<li>沿 $M$ 轴分解 $m = 205$：
+\[
+     b_m = \lfloor 205 / 128 \rfloor = 1, \quad m \bmod 128 = 77
+     \]
+\[
+     q = \lfloor 77 / 32 \rfloor = 2, \quad r = 77 \bmod 32 = 13
+     \]
+验算：$128 \times 1 + 32 \times 2 + 13 = 128 + 64 + 13 = 205$。</li>
+<li>沿 $K_s$ 轴分解 $k_s = 37$：
+\[
+     b_k = \lfloor 37 / 4 \rfloor = 9, \quad c = 37 \bmod 4 = 1
+     \]
+验算：$4 \times 9 + 1 = 37$。</li>
+<li>故 5D 打包索引为 <strong>$(b_m, b_k, r, q, c) = (1,\; 9,\; 13,\; 2,\; 1)$</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>512B 块内偏移与 5D TMA 索引</strong>：</p>
+<ul>
+<li>块内线性字节偏移：
+\[
+     \text{offset}_{\text{512B}} = 16 r + 4 q + c = 16 \times 13 + 4 \times 2 + 1 = 208 + 8 + 1 = 217
+     \]</li>
+<li>将 $[0, 511]$ 重塑为 <code>[2, 256]</code>：$\lfloor 217 / 256 \rfloor = 0$，$217 \bmod 256 = 217$。</li>
+<li>因此在 5D TMA 张量 <code>[1, 64, 128, 2, 256]</code> 中的坐标为 <strong>$(0,\; 1,\; 9,\; 0,\; 217)$</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>逆变换校验</strong>：</p>
+<ul>
+<li>核函数加载第 <code>pid_m = 1</code> 的块（含 <code>rep_m = 1</code>，即 $b_m = 1$），当内层循环到达覆盖 $b_k = 9$ 的 $K$-Tile（对 <code>BLOCK_K=256, rep_k=4</code>，第 $k_{\text{iter}} = \lfloor 9 / 4 \rfloor = 2$ 次迭代，局部 $b_k' = 9 \bmod 4 = 1$）时：</li>
+<li><code>.reshape(1, 4, 32, 4, 4)</code> 还原局部分量 $(0,\; 1,\; 13,\; 2,\; 1)$；</li>
+<li><code>.trans(0, 3, 2, 1, 4)</code> 重排为 $(0,\; 2,\; 13,\; 1,\; 1)$；</li>
+<li><code>.reshape(128, 16)</code> 合并得局部行 $0 \times 128 + 2 \times 32 + 13 = 77$（全局 $128 + 77 = 205$），局部列 $1 \times 4 + 1 = 5$（全局 $2 \times 16 + 5 = 37$）。与 $(205, 37)$ 完全一致！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 2：核算 4 种格式的单 Stage SMEM 占用与 Blackwell SM100 流水线极限</summary><div class="details-body"><p><strong>题目</strong>：在 Tutorial 10 的默认配置下（<code>BLOCK_M = 128, BLOCK_N = 256</code>，<code>NUM_STAGES = 4</code>），分别计算 <strong><code>MXFP8</code></strong>、<strong><code>MXFP4</code></strong>、<strong><code>NVFP4</code></strong> 与 <strong><code>mixed</code>（MXFP8 × MXFP4）</strong> 单个流水线 Stage 的共享内存（SMEM）占用（含操作数 $A, B$ 与缩放因子 <code>scale_a, scale_b</code>），计算 4 级流水线总 SMEM 占用，并判断是否超出 Blackwell B200 单 SM 的 228 KB SMEM 上限。</p>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong><code>MXFP8</code></strong>（<code>BLOCK_K = 128, VEC_SIZE = 32, ELEM_A = 1, ELEM_B = 1</code>）：</p>
+<ul>
+<li>$A$: $128 \times 128 \times 1\;\text{B} = 16\;\text{KB}$；</li>
+<li>$B$: $256 \times 128 \times 1\;\text{B} = 32\;\text{KB}$；</li>
+<li>$\text{scale}_a$: <code>rep_m=1, rep_k=1</code> $\Rightarrow 1 \times 1 \times 512\;\text{B} = 0.5\;\text{KB}$；</li>
+<li>$\text{scale}_b$: <code>rep_n=2, rep_k=1</code> $\Rightarrow 2 \times 1 \times 512\;\text{B} = 1.0\;\text{KB}$；</li>
+<li>单 Stage 合计：$49.5\;\text{KB}$；<strong>4 级流水线合计：$198.0\;\text{KB} \le 228\;\text{KB}$</strong>（安全，余量 $30\;\text{KB}$ 用于 <code>mbarrier</code> 与 Epilogue 暂存）。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>MXFP4</code></strong>（<code>BLOCK_K = 256, VEC_SIZE = 32, ELEM_A = 2, ELEM_B = 2</code>）：</p>
+<ul>
+<li>$A$: $128 \times (256/2) \times 1\;\text{B} = 16\;\text{KB}$；</li>
+<li>$B$: $256 \times (256/2) \times 1\;\text{B} = 32\;\text{KB}$；</li>
+<li>$\text{scale}_a$: <code>rep_m=1, rep_k=2</code> $\Rightarrow 1 \times 2 \times 512\;\text{B} = 1.0\;\text{KB}$；</li>
+<li>$\text{scale}_b$: <code>rep_n=2, rep_k=2</code> $\Rightarrow 2 \times 2 \times 512\;\text{B} = 2.0\;\text{KB}$；</li>
+<li>单 Stage 合计：$51.0\;\text{KB}$；<strong>4 级流水线合计：$204.0\;\text{KB} \le 228\;\text{KB}$</strong>（安全）。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>NVFP4</code></strong>（<code>BLOCK_K = 256, VEC_SIZE = 16, ELEM_A = 2, ELEM_B = 2</code>）：</p>
+<ul>
+<li>$A$: $16\;\text{KB}$；$B$: $32\;\text{KB}$；</li>
+<li>$\text{scale}_a$: <code>rep_m=1, rep_k=4</code> $\Rightarrow 1 \times 4 \times 512\;\text{B} = 2.0\;\text{KB}$；</li>
+<li>$\text{scale}_b$: <code>rep_n=2, rep_k=4</code> $\Rightarrow 2 \times 4 \times 512\;\text{B} = 4.0\;\text{KB}$；</li>
+<li>单 Stage 合计：$54.0\;\text{KB}$；<strong>4 级流水线合计：$216.0\;\text{KB} \le 228\;\text{KB}$</strong>（紧贴 228 KB 上限，仅余 $12\;\text{KB}$！这也是开启 <code>--clc</code> 后必须将 <code>num_stages</code> 降至 <code>3</code>——释放 $54\;\text{KB}$ SMEM——的根本原因！）。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>mixed</code>（MXFP8 × MXFP4）</strong>（<code>BLOCK_K = 128, VEC_SIZE = 32, ELEM_A = 1, ELEM_B = 2</code>）：</p>
+<ul>
+<li>$A$: $128 \times 128 \times 1\;\text{B} = 16\;\text{KB}$；</li>
+<li>$B$: $256 \times (128/2) \times 1\;\text{B} = 16\;\text{KB}$；</li>
+<li>$\text{scale}_a$: $0.5\;\text{KB}$；$\text{scale}_b$: $1.0\;\text{KB}$；</li>
+<li>单 Stage 合计：$33.5\;\text{KB}$；<strong>4 级流水线合计：$134.0\;\text{KB} \le 228\;\text{KB}$</strong>（SMEM 极其充裕，工程调优中可尝试增大 <code>num_stages</code> 或在 SMEM 允许范围内调优 Tile）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：生产环境 NVFP4 两级缩放（含 FP32 Global Scale）量化推导与核函数改造</summary><div class="details-body"><p><strong>题目</strong>：在实际 LLM 推理中，激活矩阵 $A$ 的全局绝对最大值为 $\max(|A|) = 120.0$，权重矩阵 $B$ 的全局绝对最大值为 $\max(|B|) = 3.6$。若直接套用 NVFP4 的 <code>E4M3</code> 块缩放而不使用 Per-Tensor FP32 全局缩放，可能面临什么数值风险？请写出标准的 NVFP4 两级量化公式，并说明如何以最小代价修改 <code>block_scaled_matmul_kernel</code> 的 Epilogue 以支持全局缩放融合。</p>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>不使用 Per-Tensor 全局缩放的风险</strong>：</p>
+<ul>
+<li><code>E4M3</code> 块缩放的最大有限值为 $448.0$，最小正规正数为 $2^{-6} = 0.015625$（最小次正规正数为 $2^{-9} \approx 0.00195$）。</li>
+<li>对于权重 $B$（$\max(|B|) = 3.6$），某权重子块的最大值可能小至 $0.02$，除以 <code>E2M1</code> 满量程 $6.0$ 得理想块缩放 $0.00333$，直接落入 <code>E4M3</code> 次正规区（精度退化到 1–2 bit 甚至下溢归零）；反之若激活中出现极端离群值 $> 2688.0$，则会直接超出 <code>448 × 6</code> 上限发生饱和截断。</li>
+</ul>
+</li>
+<li>
+<p><strong>NVFP4 两级量化标准推导</strong>：</p>
+<ul>
+<li>选定 FP32 标量全局编码缩放因子（将张量满量程对齐到 $448.0 \times 6.0 = 2688.0$）：
+\[
+     S_{\text{enc}, A} = \frac{448.0 \times 6.0}{\max(|A|)} = \frac{2688.0}{120.0} = 22.4, \qquad
+     S_{\text{enc}, B} = \frac{2688.0}{3.6} \approx 746.67
+     \]
+对应的反量化（解码）全局缩放因子为倒数 $S_{\text{dec}, A} = S_{\text{enc}, A}^{-1} = \frac{120.0}{2688.0}$，$S_{\text{dec}, B} = S_{\text{enc}, B}^{-1} = \frac{3.6}{2688.0}$。</li>
+<li>对每个 16 元素微块 $g$，计算放大后的 <code>E4M3</code> 块缩放因子：
+\[
+     s^{(A)}_{m, g} = \text{round}_{\text{E4M3}}\!\left(\frac{\max(|A_{m, g}|) \cdot S_{\text{enc}, A}}{6.0}\right) \in (0,\; 448.0]
+     \]
+此时 $B$ 中原最大值为 $0.02$ 的微块缩放变为 $\frac{0.02 \times 746.67}{6.0} \approx 2.49$，完美落在 <code>E4M3</code> 全 3-bit 尾数的高精度正规区间！</li>
+<li>对块内每个元素量化至 <code>E2M1</code>：
+\[
+     \hat{A}_{m, k} = \text{round}_{\text{E2M1}}\!\left(\frac{A_{m, k} \cdot S_{\text{enc}, A}}{s^{(A)}_{m, g}}\right)
+     \]</li>
+<li>矩阵乘法恢复精确量纲：
+\[
+     A \cdot B \approx \underbrace{\left(S_{\text{dec}, A} \cdot S_{\text{dec}, B}\right)}_{\alpha_{\text{global}} \in \text{FP32}} \cdot \underbrace{\left(\hat{A} \odot s^{(A)}\right) @ \left(\hat{B} \odot s^{(B)}\right)}_{\text{硬件 } \texttt{tl.dot\_scaled} \text{ 输出 } \texttt{accumulator}}
+     \]</li>
+</ul>
+</li>
+<li>
+<p><strong>零额外内存开销的核函数 Epilogue 改造</strong>：</p>
+<ul>
+<li>在核函数参数列表增加一个标量（或 0D 指针）<code>alpha_ptr</code>（在 Host 端预计算好 $\alpha_{\text{global}} = S_{\text{dec}, A} \cdot S_{\text{dec}, B}$，或直接在 GPU 端加载两个标量相乘）；</li>
+<li>主循环内层 <code>tl.dot_scaled</code> <strong>一行不动</strong>；</li>
+<li>仅在循环结束后的 Epilogue（第 243 行）融合一次寄存器级乘加：<pre><code class="hljs language-python">alpha = tl.load(alpha_ptr)  <span class="hljs-comment"># 标量 broadcast，单次 L1/Constant Cache 读取</span>
+c_desc.store([offs_am, offs_bn], (accumulator * alpha).to(output_dtype))
+</code></pre>
+</li>
+<li>由于每个 Output Tile（$128 \times 256 = 32768$ 元素）仅执行一次标量乘法，额外计算开销趋近于零，同时将 NVFP4 的端到端模型精度拉近至 BF16 水准。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../09-persistent-matmul/"><span class="pager-dir">← 上一节 (T09)</span><span class="pager-title">09 持久 GEMM 与 TMA 流水线</span></a>
+        <a class="pager-card next" href="../11-programmatic-dependent-launch/"><span class="pager-dir">下一节 (T11) →</span><span class="pager-title">11 程序化依赖启动 (PDL)</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#为什么需要硬件级块缩放microscaling">为什么需要硬件级块缩放（Microscaling）？</a></li><li class="toc-h2"><a href="#比特级格式规范全景对比mxfp8mxfp4-与-nvfp4">比特级格式规范全景对比：MXFP8、MXFP4 与 NVFP4</a></li><li class="toc-h3"><a href="#核心规格与比特级对比表">核心规格与比特级对比表</a></li><li class="toc-h3"><a href="#关键低比特编码的数学细节">关键低比特编码的数学细节</a></li><li class="toc-h2"><a href="#有效比特率推导与-blackwell-roofline-吞吐跃迁">有效比特率推导与 Blackwell Roofline 吞吐跃迁</a></li><li class="toc-h3"><a href="#精确有效比特率effective-bits-per-parameter">精确有效比特率（Effective Bits per Parameter）</a></li><li class="toc-h3"><a href="#blackwell-b200-roofline-拐点与-tile-算术强度分析">Blackwell B200 Roofline 拐点与 Tile 算术强度分析</a></li><li class="toc-h2"><a href="#核心难点拆解blackwell-5d-缩放因子重排布局与-tmem-数据通路">核心难点拆解：Blackwell 5D 缩放因子重排布局与 TMEM 数据通路</a></li><li class="toc-h3"><a href="#第一步为什么最小原子瓦片是-128-4512-字节">第一步：为什么最小原子瓦片是 128 × 4（512 字节）？</a></li><li class="toc-h3"><a href="#第二步精确的-2d-5d-坐标双射推导">第二步：精确的 2D ↔ 5D 坐标双射推导</a></li><li class="toc-h3"><a href="#第三步ascii-可视化从-2d-逻辑布局到-5d-tmem-物理布局">第三步：ASCII 可视化——从 2D 逻辑布局到 5D TMEM 物理布局</a></li><li class="toc-h3"><a href="#第四步验证核函数内的逻辑反重排与零开销编译折叠">第四步：验证核函数内的逻辑反重排与零开销编译折叠</a></li><li class="toc-h3"><a href="#第五步为什么-tma-描述符要将-32-16-强行重塑为-1-repm-repk-2-256">第五步：为什么 TMA 描述符要将 (32, 16) 强行重塑为 [1, rep_m, rep_k, 2, 256]？</a></li><li class="toc-h3"><a href="#架构演进交互对比ampere-hopper-blackwell-tmem">架构演进交互对比：Ampere → Hopper → Blackwell TMEM</a></li><li class="toc-h2"><a href="#tldotscaled-深度剖析混合精度与-tmem-容量预算">tl.dot_scaled 深度剖析、混合精度与 TMEM 容量预算</a></li><li class="toc-h3"><a href="#1-tldotscaled-语义与四大精度配置映射">1. tl.dot_scaled 语义与四大精度配置映射</a></li><li class="toc-h3"><a href="#2-为什么-blackwell-必须设置-disallowaccmultibuffertrue而-rubin-可以放开">2. 为什么 Blackwell 必须设置 disallow_acc_multi_buffer=True，而 Rubin 可以放开？</a></li><li class="toc-h3"><a href="#3-cluster-launch-control-clc与流水线深度权衡">3. Cluster Launch Control（--clc）与流水线深度权衡</a></li><li class="toc-h2"><a href="#跨厂商对比blackwell-tcgen05-vs-amd-cdna4-gfx950-scaled-mfma">跨厂商对比：Blackwell tcgen05 vs AMD CDNA4 (gfx950) Scaled MFMA</a></li><li class="toc-h2"><a href="#深度推导与工程自测题">深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

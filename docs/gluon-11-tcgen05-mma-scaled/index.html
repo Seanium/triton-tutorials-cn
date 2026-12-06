@@ -1,0 +1,1645 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 11：Blackwell tcgen05.mma.scaled 底层微缩放矩阵乘法 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="MXFP8/MXFP4/NVFP4 缩放因子 TMEM 布局、tcgen05.cp 协同装填与极速低比特 GEMM" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-11-tcgen05-mma-scaled/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link active" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G11 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 11：Blackwell tcgen05.mma.scaled 底层微缩放矩阵乘法</h1>
+        <p class="chapter-subtitle">MXFP8/MXFP4/NVFP4 缩放因子 TMEM 布局、tcgen05.cp 协同装填与极速低比特 GEMM</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-11-tcgen05-mma-scaled/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本篇为 Gluon 官方教程 <code>11-tcgen05-mma-scaled.py</code> 的完整中文精译与源码逐段解析版。本教程面向 NVIDIA Blackwell（Compute Capability 10）第五代张量核，从零开始系统演示如何利用底层原语 <code>tcgen05_mma_scaled</code> 与 <code>tcgen05_copy</code> 编写高性能块缩放矩阵乘法（Block-Scaled GEMM）：涵盖 <code>MXFP8</code>、<code>MXFP4</code>、<code>NVFP4</code> 以及 <code>MXFP8 × MXFP4</code> 混合精度格式，依次经历<strong>朴素行主序缩放加载（33–70 TFLOPS）→ 全局内存块连续重排（20× 提速至 1435 TFLOPS）→ 5D 打包块布局与 TMA 加载（2081 TFLOPS）→ 共享内存零寄存器 <code>tcgen05_copy</code> 异步搬运（2147 TFLOPS）→ 持久化软件流水线与 Warp 特化流水线（4871 TFLOPS，逼近 5 PFLOPS 硬件峰值）</strong>的完整演进路径，并完整保留官方全部 1551 行可执行源码。</p>
+<hr>
+<h2 id="概述块缩放矩阵乘法与-tcgen05mmascaled">概述：块缩放矩阵乘法与 <code>tcgen05_mma_scaled</code></h2>
+<p><strong>块缩放（Block Scaling）</strong>是一种量化技术，它将浮点张量 $X$ 量化为两个张量：与原张量形状相同但采用更低精度数据类型的量化张量 $Q$，以及缩放因子张量（Scale Tensor）$S$。张量 $X$ 通过被划分为等大小的分块（Block）来量化为 $Q$，其中每个分块关联一个单独的缩放因子。</p>
+<p>在对块缩放张量执行矩阵乘法时，我们需要将量化操作数及其缩放因子同时从全局内存加载到 SM 上，并通过将每个量化数值块乘以其对应的缩放因子来进行反量化（Dequantization），随后再以更高精度执行矩阵乘加（MMA）运算。</p>
+<p>尽管我们可以先反量化再用常规张量核指令（如 <code>tcgen05_mma</code>）加速 MMA，但 <strong>NVIDIA Blackwell GPU</strong> 提供了针对块缩放 MMA 的原生硬件加速，即 <strong><code>tcgen05_mma_scaled</code></strong> 指令——它将操作数反量化与 MMA 融合进了单条硬件指令中。</p>
+<p><code>tcgen05_mma_scaled</code> 支持以下特定的块缩放量化方案：</p>
+<ul>
+<li><strong><code>nvfp4</code></strong>：NVIDIA 专有的 FP4 量化方案，使用 <code>VEC_SIZE = 16</code> 以及 <code>float8_e4m3fn</code> 格式的缩放因子。</li>
+<li><strong><code>mxfp4</code> / <code>mxfp6</code> / <code>mxfp8</code></strong>（注：官方原文此处误笔为 <code>mxfp4/mxfp6/mxfp6</code>，实际指代 OCP 标准的 <code>fp4/fp6/fp8</code>）：开放计算项目（Open Compute Project, OCP）定义的微缩放格式（Microscaling Format, MX），覆盖 <code>fp4</code> / <code>fp6</code> / <code>fp8</code>，使用 <code>VEC_SIZE = 32</code> 以及 <code>fp8e8m0</code> 格式的缩放因子。</li>
+</ul>
+<p>Gluon 目前不支持 <code>mxfp6</code>，因为 Gluon 尚未暴露 <code>fp6</code> 数据类型。MX 缩放因子采用 <strong><code>e8m0</code></strong> 格式，即 0 位尾数（Mantissa）和 8 位指数（Exponent）；换言之，它们表示从 $2^{-127}$ 到 $2^{127}$ 的 2 的幂次，而编码值 <code>255</code> 表示 <code>NaN</code>。</p>
+<p><code>nvfp4</code>、<code>mxfp4</code> 与 <code>mxfp8</code> 量化方案均使用长度为 <code>VEC_SIZE</code> 的 1D 分块，并沿着 MMA 的归约维度（即 <strong>$K$ 维度</strong>）对原始张量进行量化。例如，对于如下形式的块缩放 MMA：</p>
+<p>\[
+C = (A \cdot A_{\text{scale}}) \,@\, (B \cdot B_{\text{scale}})
+\]</p>
+<p>各张量具有如下形状：</p>
+<pre><code class="hljs language-text">A.shape = (M, K)
+B.shape = (N, K)
+A_scale.shape = (M, K // VEC_SIZE)
+B_scale.shape = (N, K // VEC_SIZE)
+</code></pre>
+<p>每个缩放因子都会沿 $K$ 维度广播，并与 $A$、$B$ 张量中连续的 <code>VEC_SIZE</code> 个元素向量相乘。</p>
+<p>Gluon 当前对于 <code>tcgen05_mma_scaled</code> <strong>仅支持转置形式的 $B$ 操作数</strong>，这意味着它要求 $B$ 分块在共享内存中的形状为 <code>[BLOCK_N, BLOCK_K]</code>，并在传入 <code>tcgen05_mma_scaled</code> 时将其作为转置共享内存描述符（<code>b_smem.permute((1, 0))</code>）馈入。</p>
+<p>在本教程中，我们将首先演示如何使用 <code>tcgen05_mma_scaled</code> 执行硬件加速的块缩放 MMA；接着介绍如何利用 <code>tcgen05_copy</code> 将缩放因子高效拷贝至张量内存（Tensor Memory, TMEM）；随后探讨如何在全局内存中为缩放因子选择高效布局；最后展示如何编写软件流水线化（Pipelined）与 Warp 特化（Warp-Specialized）的高性能块缩放 GEMM 内核。</p>
+<hr>
+<h2 id="环境准备与前置模块导入">环境准备与前置模块导入</h2>
+<p>本教程依赖 Blackwell 架构（Compute Capability 10）GPU，并直接复用了 Gluon 教程 07（持久化调度 <code>07-persistence</code>）与教程 08（Warp 特化计数器 <code>08-warp-specialization</code>）中的工具组件。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> itertools
+<span class="hljs-keyword">import</span> importlib
+<span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton.experimental.gluon <span class="hljs-keyword">as</span> gluon
+<span class="hljs-keyword">import</span> triton.experimental.gluon.language <span class="hljs-keyword">as</span> gl
+<span class="hljs-keyword">from</span> dataclasses <span class="hljs-keyword">import</span> replace
+<span class="hljs-keyword">from</span> triton.tools.mxfp <span class="hljs-keyword">import</span> MXFP4Tensor, MXScaleTensor
+<span class="hljs-keyword">from</span> triton.experimental.gluon.nvidia.hopper <span class="hljs-keyword">import</span> TensorDescriptor
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.blackwell <span class="hljs-keyword">import</span> (
+    TensorMemoryLayout,
+    TensorMemoryScalesLayout,
+    allocate_tensor_memory,
+    fence_async_shared,
+    tensor_memory_descriptor,
+    tcgen05_copy,
+    tcgen05_commit,
+    tcgen05_mma_scaled,
+    mbarrier,
+    tma,
+)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_blackwell</span>():
+    target = triton.runtime.driver.active.get_current_target()
+    <span class="hljs-keyword">return</span> target.backend == <span class="hljs-string">&quot;cuda&quot;</span> <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">10</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> is_blackwell():
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This tutorial requires a Blackwell NVIDIA GPU&quot;</span>)
+
+<span class="hljs-comment"># Re-use utilities from the previous tutorials.</span>
+t7 = importlib.import_module(<span class="hljs-string">&quot;07-persistence&quot;</span>)
+t8 = importlib.import_module(<span class="hljs-string">&quot;08-warp-specialization&quot;</span>)
+</code></pre>
+<hr>
+<h2 id="一基础块缩放矩阵乘法内核simplemmascaled">一、基础块缩放矩阵乘法内核（<code>simple_mma_scaled</code>）</h2>
+<p>我们先编写一个最简单的块缩放矩阵乘法内核。首先假设缩放因子采用与其对应数据块一致的常规 2D 行主序布局。具体来说，$A$、$B$、$A_{\text{scale}}$、$B_{\text{scale}}$ 四个张量具有如下形状：</p>
+<pre><code class="hljs language-text">A.shape = (M, K)
+B.shape = (N, K)
+A_scale.shape = (M, K // VEC_SIZE)
+B_scale.shape = (N, K // VEC_SIZE)
+</code></pre>
+<p>需要注意，Gluon 通过将 <strong>2 个 <code>fp4</code> 元素打包进 1 个 <code>uint8</code> 元素</strong>的方式来表示 <code>fp4</code> 数据类型。通常我们沿归约维度（即 $K$ 维度）对 <code>fp4</code> 元素进行打包。例如，如果 $A$ 和 $B$ 均为沿 $K$ 维打包为 <code>uint8</code> 的 <code>fp4e2m1</code> 张量，它们的物理存储形状则为：</p>
+<pre><code class="hljs language-text">A.shape = (M, K // 2)
+B.shape = (N, K // 2)
+A_scale.shape = (M, K // VEC_SIZE)
+B_scale.shape = (N, K // VEC_SIZE)
+</code></pre>
+<p>在基础内核 <code>simple_mma_scaled_kernel</code> 中：</p>
+<ol>
+<li><strong>操作数与子字节换算</strong>：通过判断 <code>a_desc.dtype == gl.uint8</code> 确定是否为 FP4，将 <code>A_ELEM_PER_BYTE</code> 设为 <code>2</code> 或 <code>1</code>，从而将逻辑步长 <code>BLOCK_K</code> 与偏移 <code>k</code> 准确换算为 <code>uint8</code> 坐标 <code>off_k_a = k // A_ELEM_PER_BYTE</code>。</li>
+<li><strong>张量内存（TMEM）双区分配</strong>：
+<ul>
+<li>缩放因子使用专属布局 <code>TensorMemoryScalesLayout()</code> 分配在 TMEM 中（注意 <code>b_scale_tmem</code> 的形状始终为 <code>[BLOCK_N, BLOCK_K // VEC_SIZE]</code>）；</li>
+<li>FP32 累加器使用 <code>TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=1)</code> 分配在 TMEM 中。</li>
+</ul>
+</li>
+<li><strong>缩放因子路径</strong>：在每次 $K$ 循环迭代中，通过 <code>gl.load</code> 将缩放因子加载到寄存器，再调用 <code>gl.convert_layout</code> 转换为 <code>tmem.get_reg_layout()</code>，然后通过 <code>store()</code> 写入 TMEM。</li>
+<li><strong>混合精度与硬件约束</strong>：
+<ul>
+<li>当一个操作数是 <code>mxfp8</code> 而另一个是 <code>mxfp4</code> 时，FP4 操作数在共享内存中必须开启填充（<code>fp4_padded=True</code>），且 TMA 描述符要求 128 字节 Swizzle 宽度，因此沿连续维的块大小至少为 64 字节（对应 <code>BLOCK_K &gt;= 128</code>）；</li>
+<li><code>TensorMemoryScalesLayout</code> 写入 TMEM 要求至少 32 行，故 <code>BLOCK_N &gt;= 32</code>；使用 <code>tcgen05_mma_scaled</code> 要求 <code>BLOCK_M == 128</code>；且 <code>BLOCK_K &gt;= VEC_SIZE</code>。</li>
+<li>循环结束后必须对所有 <code>mbarrier</code> 调用 <code>mbarrier.invalidate()</code>，避免后续在共享内存中分配 <code>acc_smem</code> 复用同一段地址时触发未定义行为（UB）或内存损坏。</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">simple_mma_scaled_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, a_scale_ptr, a_scale_stride_m, a_scale_stride_k, b_scale_ptr,
+                             b_scale_stride_n, b_scale_stride_k, VEC_SIZE: gl.constexpr</span>):
+    <span class="hljs-comment"># If the operand dtype is fp4, they will be packed into uint8.</span>
+    A_IS_FP4: gl.constexpr = a_desc.dtype == gl.uint8
+    B_IS_FP4: gl.constexpr = b_desc.dtype == gl.uint8
+    <span class="hljs-comment"># fp4 is a sub-byte dtype, so we need to account for this when loading the</span>
+    <span class="hljs-comment"># operands from a uint8 tensor descriptor.</span>
+    A_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> A_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    B_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> B_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    <span class="hljs-comment"># BLOCK_K represents the number of actual elements along K.</span>
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+    K = a_desc.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+
+    <span class="hljs-comment"># Allocate shared memory for the operands.</span>
+    a_smem = gl.allocate_shared_memory(a_desc.dtype, a_desc.block_type.shape, a_desc.layout)
+    b_smem = gl.allocate_shared_memory(b_desc.dtype, b_desc.block_type.shape, b_desc.layout)
+
+    <span class="hljs-comment"># Allocate tensor memory for the scales. The scales must have the layout</span>
+    <span class="hljs-comment"># `TensorMemoryScalesLayout`. Note that the B scales are always passed to</span>
+    <span class="hljs-comment"># `tcgen05_mma_scaled` as [BLOCK_N, BLOCK_K // VEC_SIZE].</span>
+    scale_layout: gl.constexpr = TensorMemoryScalesLayout()
+    a_scale_tmem = allocate_tensor_memory(a_scale_ptr.dtype.element_ty, [BLOCK_M, BLOCK_K // VEC_SIZE], scale_layout)
+    b_scale_tmem = allocate_tensor_memory(b_scale_ptr.dtype.element_ty, [BLOCK_N, BLOCK_K // VEC_SIZE], scale_layout)
+
+    <span class="hljs-comment"># Allocate tensor memory for the accumulator.</span>
+    tmem_layout: gl.constexpr = TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=<span class="hljs-number">1</span>)
+    acc_tmem = allocate_tensor_memory(gl.float32, [BLOCK_M, BLOCK_N], tmem_layout)
+    use_acc = <span class="hljs-literal">False</span>
+
+    <span class="hljs-comment"># Allocate a barrier to track the operand loads and MMA.</span>
+    bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mma_bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+    mbarrier.init(mma_bar, count=<span class="hljs-number">1</span>)
+    phase = <span class="hljs-number">0</span>
+
+    pid_m = gl.program_id(<span class="hljs-number">0</span>)
+    pid_n = gl.program_id(<span class="hljs-number">1</span>)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, K, BLOCK_K):
+        <span class="hljs-comment"># BLOCK_K is the number of logical elements along K to load in a tile.</span>
+        <span class="hljs-comment"># For sub-byte dtypes like fp4, translate them into uint8 offset.</span>
+        off_k_a = k // A_ELEM_PER_BYTE
+        off_k_b = k // B_ELEM_PER_BYTE
+
+        <span class="hljs-comment"># Load the A and B tiles.</span>
+        mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+        tma.async_load(a_desc, [off_m, off_k_a], bar, a_smem)
+        tma.async_load(b_desc, [off_n, off_k_b], bar, b_smem)
+        mbarrier.wait(bar, phase)
+
+        <span class="hljs-comment"># Load the scales. We must always feed `b_scales` into `tcgen05_mma_scaled`</span>
+        <span class="hljs-comment"># as [BLOCK_N, BLOCK_K // VEC_SIZE].</span>
+        coalesced_2d_layout: gl.constexpr = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, gl.num_warps()], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+
+        <span class="hljs-comment"># Compute the right offsets by dividing the offset along K by VEC_SIZE.</span>
+        a_scale_offs_m = off_m + gl.arange(<span class="hljs-number">0</span>, BLOCK_M, layout=gl.SliceLayout(<span class="hljs-number">1</span>, coalesced_2d_layout))
+        a_scale_offs_k = k // VEC_SIZE + gl.arange(<span class="hljs-number">0</span>, BLOCK_K // VEC_SIZE, layout=gl.SliceLayout(
+            <span class="hljs-number">0</span>, coalesced_2d_layout))
+        a_scale = gl.load(a_scale_ptr + a_scale_offs_m[:, <span class="hljs-literal">None</span>] * a_scale_stride_m +
+                          a_scale_offs_k[<span class="hljs-literal">None</span>, :] * a_scale_stride_k)
+
+        b_scale_offs_n = off_n + gl.arange(<span class="hljs-number">0</span>, BLOCK_N, layout=gl.SliceLayout(<span class="hljs-number">1</span>, coalesced_2d_layout))
+        b_scale_offs_k = k // VEC_SIZE + gl.arange(<span class="hljs-number">0</span>, BLOCK_K // VEC_SIZE, layout=gl.SliceLayout(
+            <span class="hljs-number">0</span>, coalesced_2d_layout))
+        b_scale = gl.load(b_scale_ptr + b_scale_offs_n[:, <span class="hljs-literal">None</span>] * b_scale_stride_n +
+                          b_scale_offs_k[<span class="hljs-literal">None</span>, :] * b_scale_stride_k)
+
+        <span class="hljs-comment"># We have to write the scales to tensor memory. Convert them into a the right</span>
+        <span class="hljs-comment"># layout so we can write into tensor memory with layout `TensorMemoryScalesLayout`.</span>
+        a_scale_layout: gl.constexpr = a_scale_tmem.get_reg_layout()
+        b_scale_layout: gl.constexpr = b_scale_tmem.get_reg_layout()
+        a_scale = gl.convert_layout(a_scale, a_scale_layout)
+        b_scale = gl.convert_layout(b_scale, b_scale_layout)
+        a_scale_tmem.store(a_scale)
+        b_scale_tmem.store(b_scale)
+
+        <span class="hljs-comment"># Pass the operand and scale tensors to `tcgen05_mma_scaled` along with the right</span>
+        <span class="hljs-comment"># operand format strings.</span>
+        a_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> A_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+        b_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> B_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+        <span class="hljs-comment"># Pass the operand and scale tensors to `tcgen05_mma_scaled` along with the right</span>
+        <span class="hljs-comment"># operand format strings. Accumulate in-place with `use_acc`, which is set to False</span>
+        <span class="hljs-comment"># on the first iteration to zero-initialize the accumulator. The B operand must be</span>
+        <span class="hljs-comment"># transposed in shared memory.</span>
+        tcgen05_mma_scaled(a_smem, b_smem.permute((<span class="hljs-number">1</span>, <span class="hljs-number">0</span>)), acc_tmem, a_scale_tmem, b_scale_tmem, a_format, b_format,
+                           use_acc=use_acc)
+        <span class="hljs-comment"># Commit the MMA and wait for it to complete.</span>
+        tcgen05_commit(mma_bar)
+        mbarrier.wait(mma_bar, phase)
+        use_acc = <span class="hljs-literal">True</span>
+        phase ^= <span class="hljs-number">1</span>
+
+    <span class="hljs-comment"># Make sure to invalidate the barriers after we are done with them to avoid</span>
+    <span class="hljs-comment"># race conditions and memory corruption errors. This is especially important</span>
+    <span class="hljs-comment"># because a few lines below we are allocating shared memory for the async TMA</span>
+    <span class="hljs-comment"># store of the accumulator. Re-using mbarrier shared memory without calling</span>
+    <span class="hljs-comment"># `invalidate` is undefined behaviour.</span>
+    mbarrier.invalidate(bar)
+    mbarrier.invalidate(mma_bar)
+
+    <span class="hljs-comment"># Load the accumulator tile from tensor memory and convert it to the output dtype.</span>
+    acc = acc_tmem.load()
+    acc = acc.to(c_desc.dtype)
+
+    <span class="hljs-comment"># Write the accumulator via TMA store.</span>
+    acc_smem = gl.allocate_shared_memory(c_desc.dtype, c_desc.block_type.shape, c_desc.layout)
+    acc_smem.store(acc)
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], acc_smem)
+    tma.store_wait(<span class="hljs-number">0</span>, deps=[acc_smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">make_operand_descriptor</span>(<span class="hljs-params">value: torch.Tensor, BLOCK_MN: <span class="hljs-built_in">int</span>, BLOCK_K: <span class="hljs-built_in">int</span>, MIXED_PREC: <span class="hljs-built_in">bool</span></span>):
+    <span class="hljs-comment"># If the operand dtype is fp4, they will be packed into uint8.</span>
+    IS_FP4 = value.dtype == torch.uint8
+    ELEM_PER_BYTE = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+
+    <span class="hljs-comment"># When performing a mixed-precision `tcgen05_mma_scaled`, where one operand</span>
+    <span class="hljs-comment"># is mxfp8 and the other is mxfp4, the fp4 operand is padded in shared memory.</span>
+    IS_MIXED_PREC_FP4 = MIXED_PREC <span class="hljs-keyword">and</span> IS_FP4
+    layout = gl.NVMMASharedLayout.get_default_for(
+        [BLOCK_MN, BLOCK_K // ELEM_PER_BYTE],
+        gl.uint8 <span class="hljs-keyword">if</span> IS_FP4 <span class="hljs-keyword">else</span> gl.float8e4nv,
+        fp4_padded=IS_MIXED_PREC_FP4,
+    )
+    <span class="hljs-keyword">return</span> TensorDescriptor.from_tensor(value, [BLOCK_MN, BLOCK_K // ELEM_PER_BYTE], layout)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">make_output_descriptor</span>(<span class="hljs-params">M: <span class="hljs-built_in">int</span>, N: <span class="hljs-built_in">int</span>, dtype: torch.dtype, BLOCK_M: <span class="hljs-built_in">int</span>, BLOCK_N: <span class="hljs-built_in">int</span></span>):
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=dtype)
+    C_dtype = <span class="hljs-built_in">getattr</span>(gl, <span class="hljs-built_in">str</span>(dtype).split(<span class="hljs-string">&#x27;.&#x27;</span>)[<span class="hljs-number">1</span>])
+    C_desc_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N], C_dtype)
+    <span class="hljs-keyword">return</span> TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N], C_desc_layout)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">simple_mma_scaled</span>(<span class="hljs-params">A, B, A_scale, B_scale, VEC_SIZE, out_dtype=torch.float16, BLOCK_M=<span class="hljs-number">128</span>, BLOCK_N=<span class="hljs-number">128</span>, BLOCK_K=<span class="hljs-number">128</span></span>):
+    M, N = A.shape[<span class="hljs-number">0</span>], B.shape[<span class="hljs-number">0</span>]
+
+    is_nvfp4 = A_scale.dtype == torch.float8_e4m3fn
+    <span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> is_nvfp4 <span class="hljs-keyword">or</span> B_scale.dtype == A_scale.dtype, <span class="hljs-string">&quot;tcgen05_mma_scaled does not support mixing nvfp4 with other microscaled formats&quot;</span>
+    <span class="hljs-comment"># Our MMA block size must be at least the size of the scale vector.</span>
+    <span class="hljs-keyword">assert</span> BLOCK_K &gt;= VEC_SIZE, <span class="hljs-string">f&quot;<span class="hljs-subst">{BLOCK_K=}</span> must be at least the size of the scale vector <span class="hljs-subst">{VEC_SIZE=}</span>&quot;</span>
+    <span class="hljs-comment"># TensorMemoryScalesLayout requires at least 32 rows when writing to tensor</span>
+    <span class="hljs-comment"># memory. The A scales will have 128 rows because BLOCK_M must be 128 to use</span>
+    <span class="hljs-comment"># `tcgen05_mma_scaled`, but BLOCK_N will cannot be less than 32.</span>
+    <span class="hljs-keyword">assert</span> BLOCK_N &gt;= <span class="hljs-number">32</span>, <span class="hljs-string">f&quot;<span class="hljs-subst">{BLOCK_N=}</span> must be at least 32&quot;</span>
+    <span class="hljs-keyword">assert</span> BLOCK_M == <span class="hljs-number">128</span>, <span class="hljs-string">f&quot;<span class="hljs-subst">{BLOCK_M=}</span> must be 128&quot;</span>
+
+    <span class="hljs-comment"># Mixed precision is when one operand is mxfp4 and the other is mxfp8.</span>
+    MIXED_PREC = A.dtype != B.dtype
+
+    <span class="hljs-comment"># TMA tensor descriptors require the swizzling byte width to be 128 for fp4</span>
+    <span class="hljs-comment"># padded operands. In practice this means the TMA tensor descriptor block</span>
+    <span class="hljs-comment"># shape along the contiguous dimension must be at least 64.</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment"># In other words, if we have mixed precision, BLOCK_K must be at least 128</span>
+    <span class="hljs-comment"># for the fp4 TMA descriptor&#x27;s inner dimension to be at least 64.</span>
+    <span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> MIXED_PREC <span class="hljs-keyword">or</span> BLOCK_K &gt;= <span class="hljs-number">128</span>, <span class="hljs-string">f&quot;<span class="hljs-subst">{BLOCK_K=}</span> must be at least 128 for mixed precision fp4 operands&quot;</span>
+
+    A_desc = make_operand_descriptor(A, BLOCK_M, BLOCK_K, MIXED_PREC)
+    B_desc = make_operand_descriptor(B, BLOCK_N, BLOCK_K, MIXED_PREC)
+    C_desc = make_output_descriptor(M, N, out_dtype, BLOCK_M, BLOCK_N)
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    simple_mma_scaled_kernel[grid](A_desc, B_desc, C_desc, A_scale, *A_scale.stride(), B_scale, *B_scale.stride(),
+                                   VEC_SIZE)
+    <span class="hljs-keyword">return</span> C_desc.base
+</code></pre>
+<h3 id="量化张量构造工具与正确性测试">量化张量构造工具与正确性测试</h3>
+<p>我们可以使用 <code>triton.tools.mxfp</code> 中的通用工具来管理量化张量：<code>MXFP4Tensor</code> 封装了子字节 <code>fp4</code> 元素张量，而 <code>MXScaleTensor</code> 封装了由 <code>e8m0</code> 格式 MX 缩放因子组成的 <code>uint8</code> 张量。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">random_quantized_tensor</span>(<span class="hljs-params">MN, K, <span class="hljs-built_in">format</span></span>):
+    <span class="hljs-keyword">assert</span> <span class="hljs-built_in">format</span> <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>]
+    VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> <span class="hljs-built_in">format</span> == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+
+    <span class="hljs-comment"># Generate a random quantized tensor and its scale factors, assuming we are</span>
+    <span class="hljs-comment"># scaling along the K dimension.</span>
+    base = MXFP4Tensor(size=(MN, K), device=<span class="hljs-string">&quot;cuda&quot;</span>).random()
+    scale = MXScaleTensor(size=(MN, K // VEC_SIZE), device=<span class="hljs-string">&quot;cuda&quot;</span>).random(low=<span class="hljs-number">1</span> / <span class="hljs-number">128</span>, high=<span class="hljs-number">2.0</span>)
+
+    <span class="hljs-comment"># Compute the dequantized tensor to use for testing.</span>
+    ref = base.to(torch.float32)
+    scale_ref = scale.to(torch.float32)
+    value = ref * scale_ref.repeat_interleave(VEC_SIZE, dim=<span class="hljs-number">1</span>)
+
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">format</span> == <span class="hljs-string">&quot;mxfp8&quot;</span>:
+        <span class="hljs-comment"># For mxfp8, convert the tensor to a regular float8 torch tensor.</span>
+        <span class="hljs-keyword">return</span> ref.to(torch.float8_e4m3fn), scale.data, value
+    <span class="hljs-keyword">elif</span> <span class="hljs-built_in">format</span> == <span class="hljs-string">&quot;mxfp4&quot;</span>:
+        <span class="hljs-comment"># For mxfp4, pack the elements along the K dimension.</span>
+        <span class="hljs-keyword">return</span> base.to_packed_tensor(dim=<span class="hljs-number">1</span>), scale.data, value
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-comment"># For nvfp4, pack the elements along the K dimension, and convert the</span>
+        <span class="hljs-comment"># scale factors to float8_e4m3fn.</span>
+        <span class="hljs-keyword">return</span> base.to_packed_tensor(dim=<span class="hljs-number">1</span>), scale_ref.to(torch.float8_e4m3fn), value
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">2048</span>, <span class="hljs-number">2048</span>, <span class="hljs-number">4096</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_N&quot;</span>, [<span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_K&quot;</span>, [<span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">512</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;a_format, b_format&quot;</span>,
+                         <span class="hljs-built_in">list</span>(<span class="hljs-params">itertools.product(<span class="hljs-params">[<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mxfp4&quot;</span>], repeat=<span class="hljs-number">2</span></span>)</span>) + [(<span class="hljs-params"><span class="hljs-string">&quot;nvfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_blackwell(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Blackwell&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_simple_mma_scaled</span>(<span class="hljs-params">M, N, K, a_format, b_format, BLOCK_N, BLOCK_K</span>):
+    <span class="hljs-keyword">if</span> a_format <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>] <span class="hljs-keyword">and</span> b_format <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>] <span class="hljs-keyword">and</span> BLOCK_K &lt;= <span class="hljs-number">32</span>:
+        pytest.skip(<span class="hljs-string">&quot;BLOCK_K must be greater than 32 for fp4 formats&quot;</span>)
+    <span class="hljs-keyword">if</span> a_format != b_format <span class="hljs-keyword">and</span> BLOCK_K &lt; <span class="hljs-number">128</span>:
+        pytest.skip(<span class="hljs-string">&quot;BLOCK_K must be at least 128 for mixed precision operands&quot;</span>)
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+    B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+    C_ref = A_ref @ B_ref.T
+    C = simple_mma_scaled(A, B, A_scale, B_scale, VEC_SIZE=<span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>, BLOCK_N=BLOCK_N,
+                          BLOCK_K=BLOCK_K)
+    torch.testing.assert_close(C_ref, C.to(torch.float32), atol=<span class="hljs-number">1e-3</span>, rtol=<span class="hljs-number">1e-3</span>)
+</code></pre>
+<h3 id="基础内核基准测试与-nsight-compute-性能诊断">基础内核基准测试与 Nsight Compute 性能诊断</h3>
+<p>我们当然知道可以通过软件流水线（Software Pipelining）和/或 Warp 特化（Warp-Specialization）来提升基础块缩放矩阵乘法内核的性能。但在动手做流水线之前，还有几个关键方面可以大幅优化块缩放 GEMM——核心在于<strong>优化 MMA 缩放因子的访存与布局处理方式</strong>。</p>
+<p>当前缩放因子沿内层维度（即 $K$ 维度）连续存储。然而，由于我们加载缩放因子时使用的块形状为 <code>[BLOCK_M, BLOCK_K // VEC_SIZE]</code>，即便 <code>BLOCK_K</code> 很大，沿连续维度的单行加载字节数依然远小于缓存行大小（128 字节）。例如，当 <code>BLOCK_K = 256</code> 且采用 MX 缩放（<code>VEC_SIZE = 32</code>）时，沿连续维度的加载长度仅为 <strong>8 字节</strong>。这会导致极低效的全局内存合并访存（Coalescing）、向量化失效以及极差的 L2 缓存利用率。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>
+    BLOCK_N = <span class="hljs-number">256</span>
+    formats = [(<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mxfp8&quot;</span>), (<span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;mxfp4&quot;</span>), (<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mxfp4&quot;</span>), (<span class="hljs-string">&quot;nvfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>)]
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Benchmarking simple_mma_scaled (<span class="hljs-subst">{M=}</span>, <span class="hljs-subst">{N=}</span>, <span class="hljs-subst">{K=}</span>)&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;===============================================================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|    format     |   tflops/s   |&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|---------------|--------------|&quot;</span>)
+    <span class="hljs-keyword">for</span> a_format, b_format <span class="hljs-keyword">in</span> formats:
+        A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+        B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+        <span class="hljs-comment"># Use BLOCK_K=256 when both operands are fp4, otherwise use BLOCK_K=128.</span>
+        BLOCK_K = <span class="hljs-number">256</span> <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> a_format <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> b_format <span class="hljs-keyword">else</span> <span class="hljs-number">128</span>
+        VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+
+        ms = triton.testing.do_bench_cudagraph(
+            <span class="hljs-keyword">lambda</span>: simple_mma_scaled(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K))
+        flops = <span class="hljs-number">2</span> * M * N * K
+        tflops_per_sec = flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;| <span class="hljs-subst">{a_format}</span> x <span class="hljs-subst">{b_format}</span> | <span class="hljs-subst">{tflops_per_sec:&gt;<span class="hljs-number">8.2</span>f}</span>     |&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>实测基准结果如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据格式（<code>format</code>）</th>
+<th style="text-align:center">实测算力（<code>tflops/s</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp8</code></td>
+<td style="text-align:center">33.41</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp4 x mxfp4</code></td>
+<td style="text-align:center">67.02</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp4</code></td>
+<td style="text-align:center">34.60</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>nvfp4 x nvfp4</code></td>
+<td style="text-align:center">70.84</td>
+</tr>
+</tbody>
+</table></div>
+<p>这个性能表现极其糟糕。不过，光看数字尚不清楚其中有多少性能损失是由缩放因子造成的。如果使用 Nsight Compute 对 <code>mxfp8 x mxfp8</code> 用例执行微基准剖析：</p>
+<pre><code class="hljs language-bash">ncu --<span class="hljs-built_in">set</span> full --kernel-name simple_mma_scaled_kernel
+</code></pre>
+<p>输出中将会出现如下告警信息：</p>
+<pre><code class="hljs language-text">Section: Memory Workload Analysis Tables
+OPT   Est. Speedup: 15.72%
+      The memory access pattern for global loads from L1TEX might not be optimal. On average, only 4.0 of the 32
+      bytes transmitted per sector are utilized by each thread. This could possibly be caused by a stride between
+      threads. Check the Source Counters section for uncoalesced global loads.
+----- --------------------------------------------------------------------------------------------------------------
+OPT   Est. Speedup: 17.41%
+      The memory access pattern for local loads from L1TEX might not be optimal. On average, only 1.0 of the 32
+      bytes transmitted per sector are utilized by each thread. This could possibly be caused by a stride between
+      threads. Check the Source Counters section for uncoalesced local loads.
+----- --------------------------------------------------------------------------------------------------------------
+OPT   Est. Speedup: 17.41%
+      The memory access pattern for local stores to L1TEX might not be optimal. On average, only 1.0 of the 32
+      bytes transmitted per sector are utilized by each thread. This could possibly be caused by a stride between
+      threads. Check the Source Counters section for uncoalesced local stores.
+</code></pre>
+<p>剖析结果印证了我们的猜测：从全局内存加载缩放因子的效率非常低下（每个 32 字节 Sector 平均仅利用了 4.0 字节，同时伴随着严重的局部内存溢出与 1/32 字节利用率）。</p>
+<hr>
+<h2 id="二全局内存块连续重排布局mmascaledcontig">二、全局内存块连续重排布局（<code>mma_scaled_contig</code>）</h2>
+<p>我们可以通过改变缩放因子在全局内存中的存储布局来解决上述问题，使得每个 <code>[BLOCK_M, BLOCK_K // VEC_SIZE]</code> 缩放子块在全局内存中是完全连续的。</p>
+<p>一种直接的思路是将缩放张量排布为如下 4D 形状：</p>
+<pre><code class="hljs language-text">[M // BLOCK_M, K // BLOCK_K, BLOCK_M, BLOCK_K // VEC_SIZE]
+</code></pre>
+<p>其内存序为 <code>order = [?, ?, 1, 0]</code>，即先沿 <code>dim = 3</code> 连续、再沿 <code>dim = 2</code> 连续。其中前两个维度分别对应 $M$ 轴与 $K$ 轴的网格分块索引，后两个维度则是单个 Program 在一次 $K$ 循环迭代中所需要的全部缩放因子。</p>
+<p>具体实现方式是：将原张量按块尺寸拆分为 <code>[M // BLOCK_M, BLOCK_M, SCALE_K // SCALES_BLOCK_K, SCALES_BLOCK_K]</code>（注：原文注释中表述为 <code>(K // BLOCK_K) // (BLOCK_K // VEC_SIZE)</code>，代码实为 <code>SCALE_K // SCALES_BLOCK_K</code>，即 <code>K // BLOCK_K</code>），再按 <code>(0, 2, 1, 3)</code> 转置使块内维度位于末尾，并调用 <code>.contiguous()</code> 物化连续内存。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">relayout_scales_contiguous</span>(<span class="hljs-params">scales: torch.Tensor, BLOCK_MN: <span class="hljs-built_in">int</span>, BLOCK_K: <span class="hljs-built_in">int</span>, VEC_SIZE: <span class="hljs-built_in">int</span></span>):
+    MN, SCALE_K = scales.shape[<span class="hljs-number">0</span>], scales.shape[<span class="hljs-number">1</span>]
+    SCALES_BLOCK_K = BLOCK_K // VEC_SIZE
+    scales = scales.reshape(MN // BLOCK_MN, BLOCK_MN, SCALE_K // SCALES_BLOCK_K, SCALES_BLOCK_K)
+    scales = scales.permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>)
+    <span class="hljs-keyword">return</span> scales.contiguous()
+</code></pre>
+<p>现在我们基于新的缩放因子布局重写内核。除缩放因子的加载部分改为完全合并的 1D 连续加载并 <code>reshape</code> 回 2D 外，其余部分与 <code>simple_mma_scaled_kernel</code> 完全一致：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_contig_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, a_scale_ptr, b_scale_ptr, VEC_SIZE: gl.constexpr</span>):
+    <span class="hljs-comment"># ======= Begin unchanged code from `simple_mma_scaled_kernel` =======</span>
+    A_IS_FP4: gl.constexpr = a_desc.dtype == gl.uint8
+    B_IS_FP4: gl.constexpr = b_desc.dtype == gl.uint8
+    A_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> A_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    B_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> B_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+    K = a_desc.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+
+    a_smem = gl.allocate_shared_memory(a_desc.dtype, a_desc.block_type.shape, a_desc.layout)
+    b_smem = gl.allocate_shared_memory(b_desc.dtype, b_desc.block_type.shape, b_desc.layout)
+
+    scale_layout: gl.constexpr = TensorMemoryScalesLayout()
+    a_scale_tmem = allocate_tensor_memory(a_scale_ptr.dtype.element_ty, [BLOCK_M, BLOCK_K // VEC_SIZE], scale_layout)
+    b_scale_tmem = allocate_tensor_memory(b_scale_ptr.dtype.element_ty, [BLOCK_N, BLOCK_K // VEC_SIZE], scale_layout)
+    tmem_layout: gl.constexpr = TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=<span class="hljs-number">1</span>)
+    acc_tmem = allocate_tensor_memory(gl.float32, [BLOCK_M, BLOCK_N], tmem_layout)
+    use_acc = <span class="hljs-literal">False</span>
+
+    bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mma_bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+    mbarrier.init(mma_bar, count=<span class="hljs-number">1</span>)
+    phase = <span class="hljs-number">0</span>
+    pid_m = gl.program_id(<span class="hljs-number">0</span>)
+    pid_n = gl.program_id(<span class="hljs-number">1</span>)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, K, BLOCK_K):
+        off_k_a = k // A_ELEM_PER_BYTE
+        off_k_b = k // B_ELEM_PER_BYTE
+
+        mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+        tma.async_load(a_desc, [off_m, off_k_a], bar, a_smem)
+        tma.async_load(b_desc, [off_n, off_k_b], bar, b_smem)
+        mbarrier.wait(bar, phase)
+
+        <span class="hljs-comment"># ======= End unchanged code from `simple_mma_scaled_kernel` =======</span>
+
+        SCALE_K = K // VEC_SIZE
+        SCALE_BLOCK_K: gl.constexpr = BLOCK_K // VEC_SIZE
+        <span class="hljs-comment"># We know the global memory tensor `a_scale` is contiguous with shape</span>
+        <span class="hljs-comment"># [M // BLOCK_M, SCALE_K // SCALE_BLOCK_K, BLOCK_M, SCALE_BLOCK_K]. Each inner</span>
+        <span class="hljs-comment"># loop tile will load `a_scale[pid_m, k // BLOCK_K, :, :]`.</span>
+        a_stride_k: gl.constexpr = BLOCK_M * SCALE_BLOCK_K
+        a_stride_m = SCALE_K // SCALE_BLOCK_K * a_stride_k
+        b_stride_k: gl.constexpr = BLOCK_N * SCALE_BLOCK_K
+        b_stride_n = SCALE_K // SCALE_BLOCK_K * b_stride_k
+
+        <span class="hljs-comment"># Load `a_scale[pid_m, k // BLOCK_K, :, :]`. Since we know the inner two</span>
+        <span class="hljs-comment"># dimensions are contiguous, we can use a 1D load for simplicity.</span>
+        coalesced_1d: gl.constexpr = gl.BlockedLayout([<span class="hljs-number">1</span>], [<span class="hljs-number">32</span>], [gl.num_warps()], [<span class="hljs-number">0</span>])
+
+        a_scale_base = a_scale_ptr + pid_m * a_stride_m + k // BLOCK_K * a_stride_k
+        b_scale_base = b_scale_ptr + pid_n * b_stride_n + k // BLOCK_K * b_stride_k
+        a_scale = gl.load(a_scale_base + gl.arange(<span class="hljs-number">0</span>, BLOCK_M * SCALE_BLOCK_K, coalesced_1d))
+        b_scale = gl.load(b_scale_base + gl.arange(<span class="hljs-number">0</span>, BLOCK_N * SCALE_BLOCK_K, coalesced_1d))
+        a_scale = a_scale.reshape(BLOCK_M, SCALE_BLOCK_K)
+        b_scale = b_scale.reshape(BLOCK_N, SCALE_BLOCK_K)
+
+        <span class="hljs-comment"># ======= Begin unchanged code from `simple_mma_scaled_kernel` =======</span>
+        a_scale_layout: gl.constexpr = a_scale_tmem.get_reg_layout()
+        b_scale_layout: gl.constexpr = b_scale_tmem.get_reg_layout()
+        a_scale = gl.convert_layout(a_scale, a_scale_layout)
+        b_scale = gl.convert_layout(b_scale, b_scale_layout)
+        a_scale_tmem.store(a_scale)
+        b_scale_tmem.store(b_scale)
+
+        a_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> A_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+        b_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> B_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+        tcgen05_mma_scaled(a_smem, b_smem.permute((<span class="hljs-number">1</span>, <span class="hljs-number">0</span>)), acc_tmem, a_scale_tmem, b_scale_tmem, a_format, b_format,
+                           use_acc=use_acc)
+        tcgen05_commit(mma_bar)
+        mbarrier.wait(mma_bar, phase)
+        use_acc = <span class="hljs-literal">True</span>
+        phase ^= <span class="hljs-number">1</span>
+
+    mbarrier.invalidate(bar)
+    mbarrier.invalidate(mma_bar)
+    acc = acc_tmem.load()
+    acc = acc.to(c_desc.dtype)
+    acc_smem = gl.allocate_shared_memory(c_desc.dtype, c_desc.block_type.shape, c_desc.layout)
+    acc_smem.store(acc)
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], acc_smem)
+    tma.store_wait(<span class="hljs-number">0</span>, deps=[acc_smem])
+    <span class="hljs-comment"># ======= End unchanged code from `simple_mma_scaled_kernel` =======</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_contig</span>(<span class="hljs-params">A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K, out_dtype=torch.float16</span>):
+    M, N = A.shape[<span class="hljs-number">0</span>], B.shape[<span class="hljs-number">0</span>]
+    MIXED_PREC = A.dtype != B.dtype
+    A_desc = make_operand_descriptor(A, BLOCK_M, BLOCK_K, MIXED_PREC)
+    B_desc = make_operand_descriptor(B, BLOCK_N, BLOCK_K, MIXED_PREC)
+    C_desc = make_output_descriptor(M, N, out_dtype, BLOCK_M, BLOCK_N)
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    mma_scaled_contig_kernel[grid](A_desc, B_desc, C_desc, A_scale, B_scale, VEC_SIZE)
+    <span class="hljs-keyword">return</span> C_desc.base
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">2048</span>, <span class="hljs-number">2048</span>, <span class="hljs-number">4096</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_N&quot;</span>, [<span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_K&quot;</span>, [<span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">512</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;a_format, b_format&quot;</span>,
+                         <span class="hljs-built_in">list</span>(<span class="hljs-params">itertools.product(<span class="hljs-params">[<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mxfp4&quot;</span>], repeat=<span class="hljs-number">2</span></span>)</span>) + [(<span class="hljs-params"><span class="hljs-string">&quot;nvfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_blackwell(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Blackwell&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_mma_scaled_contig</span>(<span class="hljs-params">M, N, K, a_format, b_format, BLOCK_N, BLOCK_K</span>):
+    <span class="hljs-keyword">if</span> a_format <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>] <span class="hljs-keyword">and</span> b_format <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;mxfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span>] <span class="hljs-keyword">and</span> BLOCK_K &lt;= <span class="hljs-number">32</span>:
+        pytest.skip(<span class="hljs-string">&quot;BLOCK_K must be greater than 32 for fp4 formats&quot;</span>)
+    <span class="hljs-keyword">if</span> a_format != b_format <span class="hljs-keyword">and</span> BLOCK_K &lt; <span class="hljs-number">128</span>:
+        pytest.skip(<span class="hljs-string">&quot;BLOCK_K must be at least 128 for mixed precision operands&quot;</span>)
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+    B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+    BLOCK_M = <span class="hljs-number">128</span>
+    VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+    A_scale = relayout_scales_contiguous(A_scale, BLOCK_M, BLOCK_K, VEC_SIZE)
+    B_scale = relayout_scales_contiguous(B_scale, BLOCK_N, BLOCK_K, VEC_SIZE)
+    C_ref = A_ref @ B_ref.T
+    C = mma_scaled_contig(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K)
+    torch.testing.assert_close(C_ref, C.to(torch.float32), atol=<span class="hljs-number">1e-3</span>, rtol=<span class="hljs-number">1e-3</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>
+    BLOCK_M, BLOCK_N = <span class="hljs-number">128</span>, <span class="hljs-number">256</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Benchmarking mma_scaled_contiguous (<span class="hljs-subst">{M=}</span>, <span class="hljs-subst">{N=}</span>, <span class="hljs-subst">{K=}</span>)&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;===============================================================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|    format     |   tflops/s   |&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|---------------|--------------|&quot;</span>)
+    <span class="hljs-keyword">for</span> a_format, b_format <span class="hljs-keyword">in</span> formats:
+        A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+        B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+        <span class="hljs-comment"># Use BLOCK_K=256 when both operands are fp4, otherwise use BLOCK_K=128.</span>
+        BLOCK_K = <span class="hljs-number">256</span> <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> a_format <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> b_format <span class="hljs-keyword">else</span> <span class="hljs-number">128</span>
+        VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+
+        A_scale = relayout_scales_contiguous(A_scale, BLOCK_M, BLOCK_K, VEC_SIZE)
+        B_scale = relayout_scales_contiguous(B_scale, BLOCK_N, BLOCK_K, VEC_SIZE)
+
+        ms = triton.testing.do_bench_cudagraph(
+            <span class="hljs-keyword">lambda</span>: mma_scaled_contig(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K))
+        flops = <span class="hljs-number">2</span> * M * N * K
+        tflops_per_sec = flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;| <span class="hljs-subst">{a_format}</span> x <span class="hljs-subst">{b_format}</span> | <span class="hljs-subst">{tflops_per_sec:&gt;<span class="hljs-number">8.2</span>f}</span>     |&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>基准测试结果如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据格式（<code>format</code>）</th>
+<th style="text-align:center">实测算力（<code>tflops/s</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp8</code></td>
+<td style="text-align:center">663.28</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp4 x mxfp4</code></td>
+<td style="text-align:center">1435.05</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp4</code></td>
+<td style="text-align:center">741.82</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>nvfp4 x nvfp4</code></td>
+<td style="text-align:center">1303.69</td>
+</tr>
+</tbody>
+</table></div>
+<p>这是一次极其显著的提速！仅仅通过改变缩放因子在全局内存中的布局，让内核内层循环能够高效连续加载缩放因子，我们就实现了 <strong>20 倍</strong>的性能提升。此前 <code>simple_mma_scaled</code> 之所以性能惨不忍睹，根源在于低效的跨步缩放加载严重冲刷并抖动了 L2 缓存（Thrashing the L2 Cache）。</p>
+<hr>
+<h2 id="三5d-打包块布局与-tma-异步加载缩放因子mmascaledpackedblock">三、5D 打包块布局与 TMA 异步加载缩放因子（<code>mma_scaled_packed_block</code>）</h2>
+<p>接下来我们可以进一步考虑使用 <strong>TMA（Tensor Memory Accelerator）</strong>来加载缩放因子。为此，我们为缩放因子选用一种称为<strong>“打包块（Packed Block）”</strong>的 5D 全局内存布局。对于矩阵 $A$，该 5D 布局的形状为：</p>
+<pre><code class="hljs language-text">[M // (32 * 4), K // (VEC_SIZE * 4), 32, 4, 4]
+</code></pre>
+<p>通过这一布局，在沿 $K$ 分块遍历的矩阵乘法内层循环中，针对矩阵 $A$ 的每一个 <code>[BLOCK_M, BLOCK_K]</code> 子块，张量核 MMA 指令都可以沿 $M$ 轴连续访问一整块 128 行的缩放因子。在构造 5D TMA 描述符时，我们将末尾 <code>32 × 4 × 4 = 512</code> 字节重塑为 <code>[1, REP_MN, REP_K, 2, 256]</code>：将最内层维度设为 <strong>256 字节</strong>能够更好地利用 L2 缓存，同时避免 TMA 引擎在 <code>32 × 16</code> 视图下被迫发射大量细碎的小事务（16 字节消息）。注意该 5D 重排方案隐含了最小分块约束：<code>BLOCK_N &gt;= 128</code> 且 <code>BLOCK_K &gt;= VEC_SIZE * 4</code>（<code>nvfp4</code> 为 64，MX 格式为 128）。</p>
+<p>稍后在 GPU 内核中，我们会在逻辑上对缩放因子进行反重排（Permute + Reshape），还原为 <code>tcgen05_mma_scaled</code> 所需的 2D 布局。为了避免手工反推共享内存加载到寄存器时的精确布局，我们使用了 <code>gl.AutoLayout()</code> 加载缩放因子并执行反重排，最后通过 <code>gl.set_auto_layout(..., a_scale_layout)</code> 锚定目标 TMEM 寄存器布局，交由编译器反向推导并求解最优布局。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">align_to</span>(<span class="hljs-params">a, b</span>):
+    <span class="hljs-comment"># Return next multiple of `b` greater than or equal to `a`.</span>
+    <span class="hljs-keyword">return</span> triton.cdiv(a, b) * b
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">swizzle_scales_packed_block</span>(<span class="hljs-params">scales: torch.Tensor, VEC_SIZE: <span class="hljs-built_in">int</span></span>):
+    <span class="hljs-comment"># When the scale tensor is not an even multiple of [128, 4], we need to pad</span>
+    <span class="hljs-comment"># the scale tensor so it can use the packed block format.</span>
+    PAD_MN = align_to(scales.shape[<span class="hljs-number">0</span>], <span class="hljs-number">128</span>) - scales.shape[<span class="hljs-number">0</span>]
+    PAD_K = align_to(scales.shape[<span class="hljs-number">1</span>], <span class="hljs-number">4</span>) - scales.shape[<span class="hljs-number">1</span>]
+    scales = torch.nn.functional.pad(scales, (<span class="hljs-number">0</span>, PAD_K, <span class="hljs-number">0</span>, PAD_MN))
+
+    MN, SCALE_K = scales.shape[<span class="hljs-number">0</span>], scales.shape[<span class="hljs-number">1</span>]
+    REP_MN = MN // <span class="hljs-number">128</span>
+    REP_K = SCALE_K // <span class="hljs-number">4</span>
+    scales = scales.reshape(REP_MN, <span class="hljs-number">4</span>, <span class="hljs-number">32</span>, REP_K, <span class="hljs-number">4</span>)
+    scales = scales.permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>)
+    <span class="hljs-keyword">return</span> scales.contiguous()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">make_scales_descriptor</span>(<span class="hljs-params">scales: torch.Tensor, BLOCK_MN: <span class="hljs-built_in">int</span>, BLOCK_K: <span class="hljs-built_in">int</span>, VEC_SIZE: <span class="hljs-built_in">int</span></span>):
+    <span class="hljs-comment"># Note that this 5D swizzling scheme has minimum block size requirements</span>
+    <span class="hljs-comment"># of BLOCK_N &gt;= 128 and BLOCK_K &gt;= VEC_SIZE * 4 (64 for nvfp4 and 128 for MX).</span>
+    REP_MN = BLOCK_MN // <span class="hljs-number">128</span>
+    REP_K = BLOCK_K // (VEC_SIZE * <span class="hljs-number">4</span>)
+    <span class="hljs-comment"># Use a 5D TMA descriptor with block shape [1, rep_m, rep_k, 2, 256] of uint8</span>
+    <span class="hljs-comment"># elements. With 256 bytes along the inner dimension, we better utilize the</span>
+    <span class="hljs-comment"># L2 cache and don&#x27;t require the TMA engine to emit many small messages (16B)</span>
+    <span class="hljs-comment"># as it would with 32x16xu8.</span>
+    block_shape = [<span class="hljs-number">1</span>, REP_MN, REP_K, <span class="hljs-number">2</span>, <span class="hljs-number">256</span>]
+    scales = scales.reshape(<span class="hljs-number">1</span>, scales.shape[<span class="hljs-number">0</span>], scales.shape[<span class="hljs-number">1</span>], <span class="hljs-number">2</span>, <span class="hljs-number">256</span>)
+    IS_NVFP4 = scales.dtype == torch.float8_e4m3fn
+    layout = gl.NVMMASharedLayout.get_default_for(block_shape, gl.float8e4nv <span class="hljs-keyword">if</span> IS_NVFP4 <span class="hljs-keyword">else</span> gl.uint8)
+    <span class="hljs-keyword">return</span> TensorDescriptor.from_tensor(scales, block_shape, layout)
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">unswizzle_scales_packed_block</span>(<span class="hljs-params">scales, BLOCK_MN: gl.constexpr, BLOCK_K: gl.constexpr, VEC_SIZE: gl.constexpr</span>):
+    <span class="hljs-comment"># Unswizzle the scales subtile from its packed block layout.</span>
+    scales = scales.reshape(scales.shape[<span class="hljs-number">1</span>], scales.shape[<span class="hljs-number">2</span>], <span class="hljs-number">32</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+    scales = scales.permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>)
+    <span class="hljs-keyword">return</span> scales.reshape(BLOCK_MN, BLOCK_K // VEC_SIZE)
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_packed_block_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, a_scale_desc, b_scale_desc, VEC_SIZE: gl.constexpr</span>):
+    <span class="hljs-comment"># ======= Begin unchanged code from `simple_mma_scaled_kernel` =======</span>
+    A_IS_FP4: gl.constexpr = a_desc.dtype == gl.uint8
+    B_IS_FP4: gl.constexpr = b_desc.dtype == gl.uint8
+    A_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> A_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    B_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> B_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+    K = a_desc.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+
+    a_smem = gl.allocate_shared_memory(a_desc.dtype, a_desc.block_type.shape, a_desc.layout)
+    b_smem = gl.allocate_shared_memory(b_desc.dtype, b_desc.block_type.shape, b_desc.layout)
+
+    scale_layout: gl.constexpr = TensorMemoryScalesLayout()
+    a_scale_tmem = allocate_tensor_memory(a_scale_desc.dtype, [BLOCK_M, BLOCK_K // VEC_SIZE], scale_layout)
+    b_scale_tmem = allocate_tensor_memory(b_scale_desc.dtype, [BLOCK_N, BLOCK_K // VEC_SIZE], scale_layout)
+    tmem_layout: gl.constexpr = TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=<span class="hljs-number">1</span>)
+    acc_tmem = allocate_tensor_memory(gl.float32, [BLOCK_M, BLOCK_N], tmem_layout)
+    use_acc = <span class="hljs-literal">False</span>
+
+    bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mma_bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+    mbarrier.init(mma_bar, count=<span class="hljs-number">1</span>)
+    phase = <span class="hljs-number">0</span>
+    pid_m = gl.program_id(<span class="hljs-number">0</span>)
+    pid_n = gl.program_id(<span class="hljs-number">1</span>)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+
+    <span class="hljs-comment"># ======= End unchanged code from `simple_mma_scaled_kernel` =======</span>
+
+    <span class="hljs-comment"># Allocate shared memory to TMA load the scales.</span>
+    a_scale_smem = gl.allocate_shared_memory(a_scale_desc.dtype, a_scale_desc.block_type.shape, a_scale_desc.layout)
+    b_scale_smem = gl.allocate_shared_memory(b_scale_desc.dtype, b_scale_desc.block_type.shape, b_scale_desc.layout)
+    REP_M: gl.constexpr = a_scale_desc.block_type.shape[<span class="hljs-number">1</span>]
+    REP_N: gl.constexpr = b_scale_desc.block_type.shape[<span class="hljs-number">1</span>]
+    A_REP_K: gl.constexpr = a_scale_desc.block_type.shape[<span class="hljs-number">2</span>]
+    B_REP_K: gl.constexpr = b_scale_desc.block_type.shape[<span class="hljs-number">2</span>]
+    <span class="hljs-comment"># Index the M and N subtiles along REP_M.</span>
+    off_m_a_scale = pid_m * REP_M
+    off_n_b_scale = pid_n * REP_N
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, K, BLOCK_K):
+        off_k_a = k // A_ELEM_PER_BYTE
+        off_k_b = k // B_ELEM_PER_BYTE
+        <span class="hljs-comment"># Index the K subtile along REP_K for each scale.</span>
+        off_k_a_scale = (k // BLOCK_K) * A_REP_K
+        off_k_b_scale = (k // BLOCK_K) * B_REP_K
+
+        mbarrier.expect(
+            bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes + a_scale_desc.block_type.nbytes +
+            b_scale_desc.block_type.nbytes)
+        tma.async_load(a_desc, [off_m, off_k_a], bar, a_smem)
+        tma.async_load(b_desc, [off_n, off_k_b], bar, b_smem)
+        tma.async_load(a_scale_desc, [<span class="hljs-number">0</span>, off_m_a_scale, off_k_a_scale, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, a_scale_smem)
+        tma.async_load(b_scale_desc, [<span class="hljs-number">0</span>, off_n_b_scale, off_k_b_scale, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, b_scale_smem)
+        mbarrier.wait(bar, phase)
+
+        <span class="hljs-comment"># We know the destination 2D layout of the scales required to store them</span>
+        <span class="hljs-comment"># into tensor memory. You could work backwards to figure out the layout with</span>
+        <span class="hljs-comment"># which to load the scales from shared memory such that after unswizzling,</span>
+        <span class="hljs-comment"># they have the right 2D layout for the store to TMEM. Instead, we will use</span>
+        <span class="hljs-comment"># AutoLayout to let the compiler backwards propagate the layout.</span>
+        a_scale_layout: gl.constexpr = a_scale_tmem.get_reg_layout()
+        b_scale_layout: gl.constexpr = b_scale_tmem.get_reg_layout()
+
+        <span class="hljs-comment"># Load the scales with AutoLayout. Subsequent operations, including the unswizzling,</span>
+        <span class="hljs-comment"># will be generic over the layout.</span>
+        a_scale = a_scale_smem.load(gl.AutoLayout())
+        b_scale = b_scale_smem.load(gl.AutoLayout())
+        a_scale = unswizzle_scales_packed_block(a_scale, BLOCK_M, BLOCK_K, VEC_SIZE)
+        b_scale = unswizzle_scales_packed_block(b_scale, BLOCK_N, BLOCK_K, VEC_SIZE)
+
+        <span class="hljs-comment"># Use `set_auto_layout` with the concrete scale layouts to create an anchor.</span>
+        <span class="hljs-comment"># The compiler will propagate the layout backwards to resolve the auto layouts.</span>
+        a_scale = gl.set_auto_layout(a_scale, a_scale_layout)
+        b_scale = gl.set_auto_layout(b_scale, b_scale_layout)
+
+        <span class="hljs-comment"># ======= Begin unchanged code from `simple_mma_scaled_kernel` =======</span>
+        a_scale_tmem.store(a_scale)
+        b_scale_tmem.store(b_scale)
+
+        a_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> A_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+        b_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> B_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+        tcgen05_mma_scaled(a_smem, b_smem.permute((<span class="hljs-number">1</span>, <span class="hljs-number">0</span>)), acc_tmem, a_scale_tmem, b_scale_tmem, a_format, b_format,
+                           use_acc=use_acc)
+        tcgen05_commit(mma_bar)
+        mbarrier.wait(mma_bar, phase)
+        use_acc = <span class="hljs-literal">True</span>
+        phase ^= <span class="hljs-number">1</span>
+
+    mbarrier.invalidate(bar)
+    mbarrier.invalidate(mma_bar)
+    acc = acc_tmem.load()
+    acc = acc.to(c_desc.dtype)
+    acc_smem = gl.allocate_shared_memory(c_desc.dtype, c_desc.block_type.shape, c_desc.layout)
+    acc_smem.store(acc)
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], acc_smem)
+    tma.store_wait(<span class="hljs-number">0</span>, deps=[acc_smem])
+    <span class="hljs-comment"># ======= End unchanged code from `simple_mma_scaled_kernel` =======</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_packed_block</span>(<span class="hljs-params">A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K, out_dtype=torch.float16</span>):
+    M, N = A.shape[<span class="hljs-number">0</span>], B.shape[<span class="hljs-number">0</span>]
+    MIXED_PREC = A.dtype != B.dtype
+    A_desc = make_operand_descriptor(A, BLOCK_M, BLOCK_K, MIXED_PREC)
+    B_desc = make_operand_descriptor(B, BLOCK_N, BLOCK_K, MIXED_PREC)
+    A_scale_desc = make_scales_descriptor(A_scale, BLOCK_M, BLOCK_K, VEC_SIZE)
+    B_scale_desc = make_scales_descriptor(B_scale, BLOCK_N, BLOCK_K, VEC_SIZE)
+    C_desc = make_output_descriptor(M, N, out_dtype, BLOCK_M, BLOCK_N)
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    mma_scaled_packed_block_kernel[grid](A_desc, B_desc, C_desc, A_scale_desc, B_scale_desc, VEC_SIZE)
+    <span class="hljs-keyword">return</span> C_desc.base
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">2048</span>, <span class="hljs-number">2048</span>, <span class="hljs-number">4096</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_N&quot;</span>, [<span class="hljs-number">128</span>, <span class="hljs-number">256</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_K&quot;</span>, [<span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">512</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;a_format, b_format&quot;</span>,
+                         <span class="hljs-built_in">list</span>(<span class="hljs-params">itertools.product(<span class="hljs-params">[<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mxfp4&quot;</span>], repeat=<span class="hljs-number">2</span></span>)</span>) + [(<span class="hljs-params"><span class="hljs-string">&quot;nvfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_blackwell(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Blackwell&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_mma_scaled_packed_block</span>(<span class="hljs-params">M, N, K, a_format, b_format, BLOCK_N, BLOCK_K</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+    B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+    BLOCK_M = <span class="hljs-number">128</span>
+    VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+    A_scale = swizzle_scales_packed_block(A_scale, VEC_SIZE)
+    B_scale = swizzle_scales_packed_block(B_scale, VEC_SIZE)
+    C_ref = A_ref @ B_ref.T
+    C = mma_scaled_packed_block(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K)
+    torch.testing.assert_close(C_ref, C.to(torch.float32), atol=<span class="hljs-number">1e-3</span>, rtol=<span class="hljs-number">1e-3</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>
+    BLOCK_M, BLOCK_N = <span class="hljs-number">128</span>, <span class="hljs-number">256</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Benchmarking mma_scaled_packed_block (<span class="hljs-subst">{M=}</span>, <span class="hljs-subst">{N=}</span>, <span class="hljs-subst">{K=}</span>)&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;===============================================================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|    format     |   tflops/s   |&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|---------------|--------------|&quot;</span>)
+    <span class="hljs-keyword">for</span> a_format, b_format <span class="hljs-keyword">in</span> formats:
+        A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+        B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+        <span class="hljs-comment"># Use BLOCK_K=256 when both operands are fp4, otherwise use BLOCK_K=128.</span>
+        BLOCK_K = <span class="hljs-number">256</span> <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> a_format <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> b_format <span class="hljs-keyword">else</span> <span class="hljs-number">128</span>
+        VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+
+        A_scale = swizzle_scales_packed_block(A_scale, VEC_SIZE)
+        B_scale = swizzle_scales_packed_block(B_scale, VEC_SIZE)
+
+        ms = triton.testing.do_bench_cudagraph(
+            <span class="hljs-keyword">lambda</span>: mma_scaled_packed_block(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K))
+        flops = <span class="hljs-number">2</span> * M * N * K
+        tflops_per_sec = flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;| <span class="hljs-subst">{a_format}</span> x <span class="hljs-subst">{b_format}</span> | <span class="hljs-subst">{tflops_per_sec:&gt;<span class="hljs-number">8.2</span>f}</span>     |&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>基准测试结果如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据格式（<code>format</code>）</th>
+<th style="text-align:center">实测算力（<code>tflops/s</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp8</code></td>
+<td style="text-align:center">900.97</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp4 x mxfp4</code></td>
+<td style="text-align:center">2081.76</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp4</code></td>
+<td style="text-align:center">1000.48</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>nvfp4 x nvfp4</code></td>
+<td style="text-align:center">2002.05</td>
+</tr>
+</tbody>
+</table></div>
+<p>通过使用 TMA 加载缩放因子，我们又获得了约 <strong>35%</strong> 的提速。TMA 可以更高效地搬运大块连续内存；同时由于 TMA 将缩放因子直接送入共享内存，我们免去了原先大部分 <code>convert_layout</code> 的重排开销。</p>
+<hr>
+<h2 id="四共享内存零拷贝反重排与-tcgen05copy-布局兼容性验证">四、共享内存零拷贝反重排与 <code>tcgen05_copy</code> 布局兼容性验证</h2>
+<p>不过在上面的实现中，我们仍然需要将缩放因子经由寄存器中转一次（<code>smem -&gt; registers -&gt; tmem</code>），才能将其从共享内存搬入张量内存。接下来，我们可以应用在上一篇教程（Gluon Tutorial 10）中学到的 <strong><code>tcgen05_copy</code></strong> 指令，将缩放因子直接从共享内存异步拷贝至张量内存。</p>
+<p>为了省去寄存器中转，我们可以直接对<strong>共享内存描述符</strong>本身执行逻辑视图变换（<code>reshape</code> 与 <code>permute</code>），以生成撤销打包重排的新布局视图——其步骤正好与当初生成 5D 打包块重排的顺序相反：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">unswizzle_scales_shared_memory</span>(<span class="hljs-params">smem, BLOCK_MN: gl.constexpr, BLOCK_K: gl.constexpr, VEC_SIZE: gl.constexpr</span>):
+    smem = smem.reshape((smem.shape[<span class="hljs-number">1</span>], smem.shape[<span class="hljs-number">2</span>], <span class="hljs-number">32</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>))
+    smem = smem.permute((<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">4</span>))
+    <span class="hljs-keyword">return</span> smem.reshape((BLOCK_MN, BLOCK_K // VEC_SIZE))
+</code></pre>
+<p>但这样变换后的共享内存描述符最终会呈现什么布局？它是否与 <code>tcgen05_copy</code> 硬件指令兼容？我们可以编写一个轻量桩内核（Stub Kernel），利用 <code>gl.static_print</code> 在编译期打印 <code>constexpr</code> 布局来进行检查：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">scales_layout_test</span>(<span class="hljs-params">scales_desc, BLOCK_M: gl.constexpr, BLOCK_K: gl.constexpr, VEC_SIZE: gl.constexpr</span>):
+    smem = gl.allocate_shared_memory(scales_desc.dtype, scales_desc.block_type.shape, scales_desc.layout)
+    gl.static_print(smem.<span class="hljs-built_in">type</span>.layout)
+    <span class="hljs-comment"># We don&#x27;t plan to execute this kernel, so we can use `smem` uninitialized</span>
+    <span class="hljs-comment"># to get the forward type propagation to inspect the layout.</span>
+    smem = unswizzle_scales_shared_memory(smem, BLOCK_M, BLOCK_K, VEC_SIZE)
+    gl.static_print(smem.<span class="hljs-built_in">type</span>.layout)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    M, K = <span class="hljs-number">2048</span>, <span class="hljs-number">4096</span>
+    BLOCK_M, BLOCK_K = <span class="hljs-number">128</span>, <span class="hljs-number">256</span>
+    VEC_SIZE = <span class="hljs-number">32</span>
+    scales = torch.empty(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.uint8)
+    scales = swizzle_scales_packed_block(scales, VEC_SIZE)
+    scales_desc = make_scales_descriptor(scales, BLOCK_M, BLOCK_K, VEC_SIZE)
+    <span class="hljs-comment"># Invoke warmup to compile the kernel and resolve constexprs. Pass</span>
+    <span class="hljs-comment"># TRITON_ALWAYS_COMPILE=1 to force recompilation as warmup will not run if</span>
+    <span class="hljs-comment"># the kernel is in the cache.</span>
+    scales_layout_test.warmup(scales_desc, BLOCK_M, BLOCK_K, VEC_SIZE, grid=(<span class="hljs-number">1</span>, ))
+</code></pre>
+<p>编译器打印出的变换前后布局如下：</p>
+<pre><code class="hljs language-python">NVMMASharedLayout(
+    swizzle_byte_width=<span class="hljs-number">0</span>,
+    element_bitwidth=<span class="hljs-number">8</span>,
+    rank=<span class="hljs-number">5</span>,
+    transposed=<span class="hljs-literal">False</span>,
+    fp4_padded=<span class="hljs-literal">False</span>,
+    cga_layout=[]
+)
+
+SharedLinearLayout(
+   offset_bases=[[<span class="hljs-number">0</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">64</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">2</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">8</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">16</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">4</span>]],
+   block_bases=[],
+   alignment=<span class="hljs-number">128</span>
+)
+</code></pre>
+<p>要确认该线性布局是否与 <code>tcgen05_copy</code> 兼容，常规做法是查阅 PTX 文档；但手工推演线性布局（Linear Layout）往往容易出错。更务实的验证办法是直接将其喂给 <code>tcgen05_copy</code> 并观察编译器是否报错：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">tcgen05_copy_layout_test</span>(<span class="hljs-params">smem_layout: gl.constexpr, BLOCK_M: gl.constexpr, BLOCK_K: gl.constexpr,
+                             VEC_SIZE: gl.constexpr</span>):
+    smem = gl.allocate_shared_memory(gl.uint8, (BLOCK_M, BLOCK_K // VEC_SIZE), smem_layout)
+    tmem = allocate_tensor_memory(gl.uint8, (BLOCK_M, BLOCK_K // VEC_SIZE), TensorMemoryScalesLayout())
+    tcgen05_copy(smem, tmem)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    layout = gl.SharedLinearLayout(
+        offset_bases=[[<span class="hljs-number">0</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">64</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">2</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">8</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">16</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">4</span>]],
+        block_bases=[], alignment=<span class="hljs-number">128</span>)
+    BLOCK_M, BLOCK_K = <span class="hljs-number">128</span>, <span class="hljs-number">256</span>
+    VEC_SIZE = <span class="hljs-number">32</span>
+    tcgen05_copy_layout_test.warmup(layout, BLOCK_M, BLOCK_K, VEC_SIZE, grid=(<span class="hljs-number">1</span>, ))
+</code></pre>
+<p>上述编译测试无任何错误，证明该布局完全兼容 <code>tcgen05_copy</code>。如果不兼容，编译器将抛出如下错误：</p>
+<pre><code class="hljs language-text">failed to find valid tcgen05.copy layout from shared memory descriptor
+</code></pre>
+<p>例如，<code>gl.NVMMASharedLayout(swizzle_byte_width=0, element_bitwidth=32, rank=2)</code> 不兼容该指令，就会触发上述错误。同样地，如果将原始 5D 共享内存布局的 <code>swizzle_byte_width</code> 设为非零值，反重排得到的布局也会触发相同错误。也就是说，<strong>针对 <code>NVMMASharedLayout</code>，我们必须关闭 Swizzling（<code>swizzle_byte_width=0</code>）才能配合 <code>tcgen05_copy</code> 使用</strong>。</p>
+<p>这套针对缩放因子的 5D 打包块布局，正是专门为了同时满足两项硬件需求而设计的：<strong>在全局内存到共享内存方向兼容 TMA 高效大块加载；在共享内存内逻辑反重排后，恰好生成与 <code>tcgen05_copy</code> 兼容的线性布局</strong>。</p>
+<p>关于缩放因子硬件布局的更详细规范，可参考 NVIDIA 官方文档：</p>
+<ol>
+<li>PTX ISA 规范：<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-scale-factor-a-layout-1x">tcgen05 MMA Scale Factor A Layout 1x</a></li>
+<li>cuBLAS 文档：<a href="https://docs.nvidia.com/cuda/cublas/#d-block-scaling-factors-layout">Block Scaling Factors Layout</a></li>
+</ol>
+<hr>
+<h2 id="五基于-tcgen05copy-异步搬运缩放因子mmascaledtcgen05copy">五、基于 <code>tcgen05_copy</code> 异步搬运缩放因子（<code>mma_scaled_tcgen05_copy</code>）</h2>
+<p>掌握上述布局约束后，我们就可以改写内核以启用 <code>tcgen05_copy</code>。关键改动有两点：</p>
+<ol>
+<li>在主机端通过 <code>dataclasses.replace</code> 将 <code>A_scale_desc</code> 和 <code>B_scale_desc</code> 的共享内存布局显式替换为关闭 Swizzle 的 5D <code>NVMMASharedLayout(swizzle_byte_width=0, element_bitwidth=8, rank=5)</code>；</li>
+<li>在内核内直接调用 <code>unswizzle_scales_shared_memory</code> 得到兼容的共享内存描述符视图，再发射 <code>tcgen05_copy(a_scale, a_scale_tmem)</code> 与 <code>tcgen05_copy(b_scale, b_scale_tmem)</code>。由于 <code>tcgen05_copy</code> 与 <code>tcgen05_mma_scaled</code> 在 SM 的张量核流水线（Tensor Pipe）上<strong>隐式按序流水化</strong>，两者之间无需插入任何显式同步屏障。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_tcgen05_copy_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, a_scale_desc, b_scale_desc, VEC_SIZE: gl.constexpr</span>):
+    <span class="hljs-comment"># ======= Begin unchanged code from `mma_scaled_packed_block_kernel` =======</span>
+    A_IS_FP4: gl.constexpr = a_desc.dtype == gl.uint8
+    B_IS_FP4: gl.constexpr = b_desc.dtype == gl.uint8
+    A_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> A_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    B_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> B_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+    K = a_desc.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+
+    a_smem = gl.allocate_shared_memory(a_desc.dtype, a_desc.block_type.shape, a_desc.layout)
+    b_smem = gl.allocate_shared_memory(b_desc.dtype, b_desc.block_type.shape, b_desc.layout)
+
+    scale_layout: gl.constexpr = TensorMemoryScalesLayout()
+    a_scale_tmem = allocate_tensor_memory(a_scale_desc.dtype, [BLOCK_M, BLOCK_K // VEC_SIZE], scale_layout)
+    b_scale_tmem = allocate_tensor_memory(b_scale_desc.dtype, [BLOCK_N, BLOCK_K // VEC_SIZE], scale_layout)
+    tmem_layout: gl.constexpr = TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=<span class="hljs-number">1</span>)
+    acc_tmem = allocate_tensor_memory(gl.float32, [BLOCK_M, BLOCK_N], tmem_layout)
+    use_acc = <span class="hljs-literal">False</span>
+
+    bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mma_bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+    mbarrier.init(mma_bar, count=<span class="hljs-number">1</span>)
+    phase = <span class="hljs-number">0</span>
+    pid_m = gl.program_id(<span class="hljs-number">0</span>)
+    pid_n = gl.program_id(<span class="hljs-number">1</span>)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+
+    a_scale_smem = gl.allocate_shared_memory(a_scale_desc.dtype, a_scale_desc.block_type.shape, a_scale_desc.layout)
+    b_scale_smem = gl.allocate_shared_memory(b_scale_desc.dtype, b_scale_desc.block_type.shape, b_scale_desc.layout)
+    REP_M: gl.constexpr = a_scale_desc.block_type.shape[<span class="hljs-number">1</span>]
+    REP_N: gl.constexpr = b_scale_desc.block_type.shape[<span class="hljs-number">1</span>]
+    A_REP_K: gl.constexpr = a_scale_desc.block_type.shape[<span class="hljs-number">2</span>]
+    B_REP_K: gl.constexpr = b_scale_desc.block_type.shape[<span class="hljs-number">2</span>]
+    off_m_a_scale = pid_m * REP_M
+    off_n_b_scale = pid_n * REP_N
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, K, BLOCK_K):
+        off_k_a = k // A_ELEM_PER_BYTE
+        off_k_b = k // B_ELEM_PER_BYTE
+        off_k_a_scale = (k // BLOCK_K) * A_REP_K
+        off_k_b_scale = (k // BLOCK_K) * B_REP_K
+
+        mbarrier.expect(
+            bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes + a_scale_desc.block_type.nbytes +
+            b_scale_desc.block_type.nbytes)
+        tma.async_load(a_desc, [off_m, off_k_a], bar, a_smem)
+        tma.async_load(b_desc, [off_n, off_k_b], bar, b_smem)
+        tma.async_load(a_scale_desc, [<span class="hljs-number">0</span>, off_m_a_scale, off_k_a_scale, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, a_scale_smem)
+        tma.async_load(b_scale_desc, [<span class="hljs-number">0</span>, off_n_b_scale, off_k_b_scale, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, b_scale_smem)
+        mbarrier.wait(bar, phase)
+
+        <span class="hljs-comment"># ======= End unchanged code from `mma_scaled_packed_block_kernel` =======</span>
+
+        <span class="hljs-comment"># Unswizzle the scales in shared memory.</span>
+        a_scale = unswizzle_scales_shared_memory(a_scale_smem, BLOCK_M, BLOCK_K, VEC_SIZE)
+        b_scale = unswizzle_scales_shared_memory(b_scale_smem, BLOCK_N, BLOCK_K, VEC_SIZE)
+        <span class="hljs-comment"># Issue the async copies to tensor memory. Recall `tcgen05_copy` is implicitly</span>
+        <span class="hljs-comment"># pipelined with `tcgen05_mma_scaled`, so we don&#x27;t need to explicitly</span>
+        <span class="hljs-comment"># synchronize them.</span>
+        tcgen05_copy(a_scale, a_scale_tmem)
+        tcgen05_copy(b_scale, b_scale_tmem)
+
+        <span class="hljs-comment"># ======= Begin unchanged code from `mma_scaled_packed_block_kernel` =======</span>
+
+        a_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> A_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+        b_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> B_IS_FP4 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+        tcgen05_mma_scaled(a_smem, b_smem.permute((<span class="hljs-number">1</span>, <span class="hljs-number">0</span>)), acc_tmem, a_scale_tmem, b_scale_tmem, a_format, b_format,
+                           use_acc=use_acc)
+        tcgen05_commit(mma_bar)
+        mbarrier.wait(mma_bar, phase)
+        use_acc = <span class="hljs-literal">True</span>
+        phase ^= <span class="hljs-number">1</span>
+
+    mbarrier.invalidate(bar)
+    mbarrier.invalidate(mma_bar)
+    acc = acc_tmem.load()
+    acc = acc.to(c_desc.dtype)
+    acc_smem = gl.allocate_shared_memory(c_desc.dtype, c_desc.block_type.shape, c_desc.layout)
+    acc_smem.store(acc)
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], acc_smem)
+    tma.store_wait(<span class="hljs-number">0</span>, deps=[acc_smem])
+    <span class="hljs-comment"># ======= End unchanged code from `mma_scaled_packed_block_kernel` =======</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_tcgen05_copy</span>(<span class="hljs-params">A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K, out_dtype=torch.float16</span>):
+    M, N = A.shape[<span class="hljs-number">0</span>], B.shape[<span class="hljs-number">0</span>]
+    MIXED_PREC = A.dtype != B.dtype
+    A_desc = make_operand_descriptor(A, BLOCK_M, BLOCK_K, MIXED_PREC)
+    B_desc = make_operand_descriptor(B, BLOCK_N, BLOCK_K, MIXED_PREC)
+    C_desc = make_output_descriptor(M, N, out_dtype, BLOCK_M, BLOCK_N)
+    A_scale_desc = make_scales_descriptor(A_scale, BLOCK_M, BLOCK_K, VEC_SIZE)
+    B_scale_desc = make_scales_descriptor(B_scale, BLOCK_N, BLOCK_K, VEC_SIZE)
+
+    <span class="hljs-comment"># Replace the TMA descriptor layouts to have no swizzling in order for the</span>
+    <span class="hljs-comment"># unswizzled layout to be compatible with `tcgen05_copy`.</span>
+    no_swizzle_layout = gl.NVMMASharedLayout(swizzle_byte_width=<span class="hljs-number">0</span>, element_bitwidth=<span class="hljs-number">8</span>, rank=<span class="hljs-number">5</span>)
+    A_scale_desc = replace(A_scale_desc, layout=no_swizzle_layout)
+    B_scale_desc = replace(B_scale_desc, layout=no_swizzle_layout)
+
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    mma_scaled_tcgen05_copy_kernel[grid](A_desc, B_desc, C_desc, A_scale_desc, B_scale_desc, VEC_SIZE)
+    <span class="hljs-keyword">return</span> C_desc.base
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">2048</span>, <span class="hljs-number">2048</span>, <span class="hljs-number">4096</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_N&quot;</span>, [<span class="hljs-number">128</span>, <span class="hljs-number">256</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_K&quot;</span>, [<span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">512</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;a_format, b_format&quot;</span>,
+                         <span class="hljs-built_in">list</span>(<span class="hljs-params">itertools.product(<span class="hljs-params">[<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mxfp4&quot;</span>], repeat=<span class="hljs-number">2</span></span>)</span>) + [(<span class="hljs-params"><span class="hljs-string">&quot;nvfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_blackwell(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Blackwell&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_mma_scaled_tcgen05_copy</span>(<span class="hljs-params">M, N, K, a_format, b_format, BLOCK_N, BLOCK_K</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+    B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+    BLOCK_M = <span class="hljs-number">128</span>
+    VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+    A_scale = swizzle_scales_packed_block(A_scale, VEC_SIZE)
+    B_scale = swizzle_scales_packed_block(B_scale, VEC_SIZE)
+    C_ref = A_ref @ B_ref.T
+    C = mma_scaled_tcgen05_copy(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K)
+    torch.testing.assert_close(C_ref, C.to(torch.float32), atol=<span class="hljs-number">1e-3</span>, rtol=<span class="hljs-number">1e-3</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>
+    BLOCK_M, BLOCK_N = <span class="hljs-number">128</span>, <span class="hljs-number">256</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Benchmarking mma_scaled_tcgen05_copy (<span class="hljs-subst">{M=}</span>, <span class="hljs-subst">{N=}</span>, <span class="hljs-subst">{K=}</span>)&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;===============================================================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|    format     |   tflops/s   |&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|---------------|--------------|&quot;</span>)
+    <span class="hljs-keyword">for</span> a_format, b_format <span class="hljs-keyword">in</span> formats:
+        A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+        B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+        <span class="hljs-comment"># Use BLOCK_K=256 when both operands are fp4, otherwise use BLOCK_K=128.</span>
+        BLOCK_K = <span class="hljs-number">256</span> <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> a_format <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> b_format <span class="hljs-keyword">else</span> <span class="hljs-number">128</span>
+        VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+
+        A_scale = swizzle_scales_packed_block(A_scale, VEC_SIZE)
+        B_scale = swizzle_scales_packed_block(B_scale, VEC_SIZE)
+
+        ms = triton.testing.do_bench_cudagraph(
+            <span class="hljs-keyword">lambda</span>: mma_scaled_tcgen05_copy(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K))
+        flops = <span class="hljs-number">2</span> * M * N * K
+        tflops_per_sec = flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;| <span class="hljs-subst">{a_format}</span> x <span class="hljs-subst">{b_format}</span> | <span class="hljs-subst">{tflops_per_sec:&gt;<span class="hljs-number">8.2</span>f}</span>     |&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>基准测试结果如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据格式（<code>format</code>）</th>
+<th style="text-align:center">实测算力（<code>tflops/s</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp8</code></td>
+<td style="text-align:center">929.07</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp4 x mxfp4</code></td>
+<td style="text-align:center">2147.76</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp4</code></td>
+<td style="text-align:center">1035.60</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>nvfp4 x nvfp4</code></td>
+<td style="text-align:center">2092.39</td>
+</tr>
+</tbody>
+</table></div>
+<p>引入 <code>tcgen05_copy</code> 后我们看到了温和但扎实的提速（更关键的是彻底解放了寄存器与 warp 搬运指令，为流水线与 Warp 特化扫清障碍）。为了释放剩余的硬件性能潜力，下面我们将分别实现<strong>软件流水线化（Software Pipelined）</strong>与<strong>Warp 特化（Warp-Specialized）</strong>版本的持久化块缩放矩阵乘法。</p>
+<hr>
+<h2 id="六抽象异步缩放-mma-原语与软件流水线持久化内核mmascaledpipelinedkernel">六、抽象异步缩放 MMA 原语与软件流水线持久化内核（<code>mma_scaled_pipelined_kernel</code>）</h2>
+<p>在编写流水线之前，先观察一个优雅的抽象规律：<strong>将缩放因子通过 <code>tcgen05_copy</code> 拷入 TMEM、紧接着发射 <code>tcgen05_mma_scaled</code></strong> 这一组合，整体上可以抽象为<strong>单条接收 4 个共享内存输入（<code>a_smem</code>、<code>b_smem</code>、<code>a_scale_smem</code>、<code>b_scale_smem</code>）的异步 MMA 指令</strong>！由此，我们可以完全沿用普通异步 MMA（如 <code>tcgen05_mma</code>）的流水线化与 Warp 特化范式对其进行编排。</p>
+<p>核心辅助函数与软件流水线内核的设计要点：</p>
+<ol>
+<li><strong><code>async_mma_scaled_impl</code></strong>：将缩放因子的反重排、TMEM 分配、<code>tcgen05_copy</code> 以及 <code>tcgen05_mma_scaled</code> 封装为带谓词（<code>pred</code>）的统一原语。由于缩放因子的 TMEM 生命周期被张量核流水线按序隔离，无需将缩放 TMEM 分配提升到循环外部。</li>
+<li><strong><code>issue_loads</code> 与 <code>issue_mma</code></strong>：将复杂的子字节与 5D 缩放索引封装在 <code>issue_loads</code> 中（编译器会自动执行循环不变量外提 LICM，把不依赖 <code>k</code> 的 <code>pid_m * BLOCK_M</code> 等提出内层循环，零性能损失）；<code>issue_mma</code> 等待加载屏障后调用 <code>async_mma_scaled_impl</code> 并提交 <code>tcgen05_commit</code>。</li>
+<li><strong>TMEM 列容量约束与双缓冲策略</strong>：当 <code>BLOCK_N == 256</code> 时，对 FP32 累加器做双缓冲将会吃满全部 <strong>512 列</strong> TMEM，导致没有剩余空间留给缩放因子的 TMEM；因此采用 <code>num_acc_buffers = 2 if BLOCK_N &lt; 256 else 1</code>。</li>
+<li><strong>Blackwell 相较 Hopper 的额外重叠优势</strong>：因为 Blackwell 累加器驻留在 TMEM 中而非寄存器文件：
+<ul>
+<li>当累加器<strong>非双缓冲</strong>（<code>num_acc_buffers == 1</code>）时，在当前分块最后一次 MMA 完成并从 TMEM 读出累加器到寄存器之后、发起 TMA 写回之前，经 <code>gl.barrier()</code> 即可立即启动下一个输出分块的首次 MMA；</li>
+<li>当累加器<strong>双缓冲</strong>（<code>num_acc_buffers == 2</code>）时，甚至可以在当前输出分块的最后一次 MMA 尚未完成之前，就提前启动下一个输出分块的首次 MMA！</li>
+</ul>
+</li>
+<li><strong>共享内存缓冲提示</strong>：缩放因子的数据量比操作数小 <code>VEC_SIZE</code> 倍、加载延迟更低，理论上缩放因子可以使用比操作数更少的缓冲区以节省共享内存（官方将其留作读者练习）。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">async_mma_scaled_impl</span>(<span class="hljs-params">a_smem, b_smem, a_scale_smem, b_scale_smem, acc_tmem, use_acc, pred</span>):
+    A_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> a_smem.dtype == gl.uint8 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    BLOCK_M: gl.constexpr = a_smem.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = b_smem.shape[<span class="hljs-number">0</span>]
+    BLOCK_K: gl.constexpr = a_smem.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+    <span class="hljs-comment"># Recall we use `uint8` to represent fp4 elements.</span>
+    VEC_SIZE: gl.constexpr = <span class="hljs-number">32</span> <span class="hljs-keyword">if</span> a_scale_smem.dtype == gl.uint8 <span class="hljs-keyword">else</span> <span class="hljs-number">16</span>
+
+    a_scale = unswizzle_scales_shared_memory(a_scale_smem, BLOCK_M, BLOCK_K, VEC_SIZE)
+    b_scale = unswizzle_scales_shared_memory(b_scale_smem, BLOCK_N, BLOCK_K, VEC_SIZE)
+
+    <span class="hljs-comment"># We don&#x27;t need to hoist the scales tensor memory allocations outside of the loop,</span>
+    <span class="hljs-comment"># so we can pull them into this helper function.</span>
+    scale_layout: gl.constexpr = TensorMemoryScalesLayout()
+    a_scale_tmem = allocate_tensor_memory(a_scale.dtype, a_scale.<span class="hljs-built_in">type</span>.shape, scale_layout)
+    b_scale_tmem = allocate_tensor_memory(b_scale.dtype, b_scale.<span class="hljs-built_in">type</span>.shape, scale_layout)
+    tcgen05_copy(a_scale, a_scale_tmem, pred=pred)
+    tcgen05_copy(b_scale, b_scale_tmem, pred=pred)
+
+    a_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> a_smem.dtype == gl.uint8 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+    b_format: gl.constexpr = <span class="hljs-string">&quot;e2m1&quot;</span> <span class="hljs-keyword">if</span> b_smem.dtype == gl.uint8 <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;e4m3&quot;</span>
+    tcgen05_mma_scaled(a_smem, b_smem.permute((<span class="hljs-number">1</span>, <span class="hljs-number">0</span>)), acc_tmem, a_scale_tmem, b_scale_tmem, a_format, b_format,
+                       use_acc=use_acc, pred=pred)
+
+
+<span class="hljs-comment"># This helper function computes all the load indexing and issues the async loads</span>
+<span class="hljs-comment"># based on the current `pid_m`, `pid_n`, and `k` indices. The compiler will run</span>
+<span class="hljs-comment"># loop-invariant code motion to hoist code that does not depend on `k`, like</span>
+<span class="hljs-comment"># `pid_m * BLOCK_M`, outside of the inner loop, so we can safely abstract the</span>
+<span class="hljs-comment"># load indexing without performance loss.</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># Encapsulating the load indexing logic will help keep our pipelined kernel code</span>
+<span class="hljs-comment"># clean, as pipelining can get messy.</span>
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_loads</span>(<span class="hljs-params">producer, pid_m, pid_n, k, a_desc, b_desc, a_scale_desc, b_scale_desc, a_bufs, b_bufs, a_scale_bufs,
+                b_scale_bufs, bars, pred</span>):
+    A_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> a_desc.dtype == gl.uint8 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    B_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> b_desc.dtype == gl.uint8 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    BLOCK_M: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = b_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+    REP_M: gl.constexpr = a_scale_desc.block_type.shape[<span class="hljs-number">1</span>]
+    REP_N: gl.constexpr = b_scale_desc.block_type.shape[<span class="hljs-number">1</span>]
+    A_REP_K: gl.constexpr = a_scale_desc.block_type.shape[<span class="hljs-number">2</span>]
+    B_REP_K: gl.constexpr = b_scale_desc.block_type.shape[<span class="hljs-number">2</span>]
+
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+    off_m_a_scale = pid_m * REP_M
+    off_n_b_scale = pid_n * REP_N
+    off_k_a = k // A_ELEM_PER_BYTE
+    off_k_b = k // B_ELEM_PER_BYTE
+    off_k_a_scale = (k // BLOCK_K) * A_REP_K
+    off_k_b_scale = (k // BLOCK_K) * B_REP_K
+
+    index = producer.index
+    bar = bars.index(index)
+    mbarrier.expect(
+        bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes + a_scale_desc.block_type.nbytes +
+        b_scale_desc.block_type.nbytes, pred)
+    tma.async_load(a_desc, [off_m, off_k_a], bar, a_bufs.index(index), pred)
+    tma.async_load(b_desc, [off_n, off_k_b], bar, b_bufs.index(index), pred)
+    tma.async_load(a_scale_desc, [<span class="hljs-number">0</span>, off_m_a_scale, off_k_a_scale, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, a_scale_bufs.index(index), pred)
+    tma.async_load(b_scale_desc, [<span class="hljs-number">0</span>, off_n_b_scale, off_k_b_scale, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, b_scale_bufs.index(index), pred)
+    <span class="hljs-keyword">return</span> producer.<span class="hljs-built_in">next</span>(pred)
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_mma</span>(<span class="hljs-params">consumer, c_bars, a_bufs, b_bufs, a_scale_bufs, b_scale_bufs, producer, p_bars, acc_tmem, use_acc, pred</span>):
+    c_index = consumer.index
+    mbarrier.wait(c_bars.index(c_index), consumer.phase, pred)
+    async_mma_scaled_impl(a_bufs.index(c_index), b_bufs.index(c_index), a_scale_bufs.index(c_index),
+                          b_scale_bufs.index(c_index), acc_tmem, use_acc, pred)
+    tcgen05_commit(p_bars.index(producer.index), pred)
+    <span class="hljs-keyword">return</span> consumer.<span class="hljs-built_in">next</span>(pred), producer.<span class="hljs-built_in">next</span>(pred)
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_pipelined_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, a_scale_desc, b_scale_desc, num_buffers: gl.constexpr,
+                                SchedulerImpl: gl.constexpr</span>):
+    A_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> a_desc.dtype == gl.uint8 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+    K = a_desc.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+
+    a_bufs = gl.allocate_shared_memory(a_desc.dtype, [num_buffers] + a_desc.block_type.shape, a_desc.layout)
+    b_bufs = gl.allocate_shared_memory(b_desc.dtype, [num_buffers] + b_desc.block_type.shape, b_desc.layout)
+    <span class="hljs-comment"># The scale loads are much smaller than the operand loads (by a factor of VEC_SIZE).</span>
+    <span class="hljs-comment"># We could use fewer buffers for the scales than the operands to save shared memory</span>
+    <span class="hljs-comment"># as the scale load latency is lower, but this is left as an exercise for the reader.</span>
+    a_scale_bufs = gl.allocate_shared_memory(a_scale_desc.dtype, [num_buffers] + a_scale_desc.block_type.shape,
+                                             a_scale_desc.layout)
+    b_scale_bufs = gl.allocate_shared_memory(b_scale_desc.dtype, [num_buffers] + b_scale_desc.block_type.shape,
+                                             b_scale_desc.layout)
+    acc_smem = gl.allocate_shared_memory(c_desc.dtype, c_desc.block_type.shape, c_desc.layout)
+
+    load_bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.init(load_bars.index(i), count=<span class="hljs-number">1</span>)
+    load_producer = t8.Counter.create(<span class="hljs-number">0</span>, num_buffers)
+    load_consumer = t8.Counter.create(<span class="hljs-number">0</span>, num_buffers)
+
+    <span class="hljs-comment"># If BLOCK_N=256, double-buffering the accumulator will use all 512 columns</span>
+    <span class="hljs-comment"># of tensor memory, which leaves no room for the scales&#x27; tensor memory.</span>
+    num_acc_buffers: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> BLOCK_N &lt; <span class="hljs-number">256</span> <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    tmem_layout: gl.constexpr = TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=<span class="hljs-number">1</span>)
+    acc_bufs = allocate_tensor_memory(gl.float32, [num_acc_buffers, BLOCK_M, BLOCK_N], tmem_layout)
+    acc_idx = <span class="hljs-number">0</span>
+
+    <span class="hljs-comment"># We double buffer the mma barriers so we can have 2 in flight simultaneously</span>
+    num_mma_bars: gl.constexpr = <span class="hljs-number">2</span>
+    mma_bars = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">2</span>, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_mma_bars):
+        mbarrier.init(mma_bars.index(i), count=<span class="hljs-number">1</span>)
+    mma_producer = t8.Counter.create(<span class="hljs-number">0</span>, num_mma_bars)
+    mma_consumer = t8.Counter.create(<span class="hljs-number">0</span>, num_mma_bars)
+
+    scheduler = SchedulerImpl.initialize(c_desc.shape[<span class="hljs-number">0</span>], c_desc.shape[<span class="hljs-number">1</span>], BLOCK_M, BLOCK_N)
+    num_tiles = scheduler.get_num_tiles()
+
+    <span class="hljs-comment"># Peeled inner loop prologue. Use predicates to mask peeled iterations that</span>
+    <span class="hljs-comment"># would be out-of-bounds if K is too small, but assume K &gt; 0, i.e. we execute</span>
+    <span class="hljs-comment"># at least one inner loop iteration.</span>
+    idx = <span class="hljs-number">0</span>
+    pid_m, pid_n = scheduler.get_tile(idx)
+    <span class="hljs-keyword">for</span> ki <span class="hljs-keyword">in</span> gl.static_range(<span class="hljs-number">0</span>, BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), BLOCK_K):
+        load_producer = issue_loads(load_producer, pid_m, pid_n, ki, a_desc, b_desc, a_scale_desc, b_scale_desc, a_bufs,
+                                    b_bufs, a_scale_bufs, b_scale_bufs, load_bars, pred=ki &lt; K)
+    k = BLOCK_K * (num_buffers - <span class="hljs-number">2</span>)
+    load_producer = issue_loads(load_producer, pid_m, pid_n, k, a_desc, b_desc, a_scale_desc, b_scale_desc, a_bufs,
+                                b_bufs, a_scale_bufs, b_scale_bufs, load_bars, pred=k &lt; K)
+
+    load_consumer, mma_producer = issue_mma(load_consumer, load_bars, a_bufs, b_bufs, a_scale_bufs, b_scale_bufs,
+                                            mma_producer, mma_bars, acc_bufs.index(acc_idx), use_acc=<span class="hljs-literal">False</span>, pred=<span class="hljs-literal">True</span>)
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_tiles):
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(BLOCK_K * (num_buffers - <span class="hljs-number">1</span>), K, BLOCK_K):
+            load_producer = issue_loads(load_producer, pid_m, pid_n, k, a_desc, b_desc, a_scale_desc, b_scale_desc,
+                                        a_bufs, b_bufs, a_scale_bufs, b_scale_bufs, load_bars, pred=<span class="hljs-literal">True</span>)
+            load_consumer, mma_producer = issue_mma(load_consumer, load_bars, a_bufs, b_bufs,
+                                                    a_scale_bufs, b_scale_bufs, mma_producer, mma_bars,
+                                                    acc_bufs.index(acc_idx), use_acc=<span class="hljs-literal">True</span>, pred=<span class="hljs-literal">True</span>)
+            <span class="hljs-comment"># Wait for the N-1th MMA to complete so we can keep issuing loads.</span>
+            mbarrier.wait(mma_bars.index(mma_consumer.index), mma_consumer.phase)
+            mma_consumer = mma_consumer.<span class="hljs-built_in">next</span>()
+
+        <span class="hljs-comment"># Peel the next prologue and fuse it with the pipeline drain loop.</span>
+        epilogue_pid_m, epilogue_pid_n = pid_m, pid_n
+        idx += <span class="hljs-number">1</span>
+        pid_m, pid_n = scheduler.get_tile(idx)
+        has_next_tile = idx &lt; num_tiles
+        <span class="hljs-keyword">for</span> ki <span class="hljs-keyword">in</span> gl.static_range(<span class="hljs-number">0</span>, BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), BLOCK_K):
+            load_producer = issue_loads(load_producer, pid_m, pid_n, ki, a_desc, b_desc, a_scale_desc, b_scale_desc,
+                                        a_bufs, b_bufs, a_scale_bufs, b_scale_bufs, load_bars, has_next_tile <span class="hljs-keyword">and</span> ki &lt; K)
+
+            pred = K &gt; ki + BLOCK_K
+            load_consumer, mma_producer = issue_mma(load_consumer, load_bars, a_bufs, b_bufs,
+                                                    a_scale_bufs, b_scale_bufs, mma_producer, mma_bars,
+                                                    acc_bufs.index(acc_idx), use_acc=<span class="hljs-literal">True</span>, pred=pred)
+            mbarrier.wait(mma_bars.index(mma_consumer.index), mma_consumer.phase, pred)
+            mma_consumer = mma_consumer.<span class="hljs-built_in">next</span>(pred)
+
+        k = BLOCK_K * (num_buffers - <span class="hljs-number">2</span>)
+        load_producer = issue_loads(load_producer, pid_m, pid_n, k, a_desc, b_desc, a_scale_desc, b_scale_desc, a_bufs,
+                                    b_bufs, a_scale_bufs, b_scale_bufs, load_bars, pred=has_next_tile <span class="hljs-keyword">and</span> k &lt; K)
+        cur_acc_buf = acc_bufs.index(acc_idx)
+
+        <span class="hljs-comment"># Compared to Hopper, we can overlap Blackwell MMAs a little bit more because</span>
+        <span class="hljs-comment"># the accumulator is stored in tensor memory. When the accumulator is not</span>
+        <span class="hljs-comment"># double-buffered, we will start the MMA of the next tile after loading the</span>
+        <span class="hljs-comment"># final accumulator of the current tile, but before initiating the TMA store.</span>
+        <span class="hljs-comment"># When the accumulator is double-buffered, we can the start first MMA of the next tile</span>
+        <span class="hljs-comment"># before the last MMA of the current tile completes.</span>
+        <span class="hljs-keyword">if</span> num_acc_buffers == <span class="hljs-number">2</span>:
+            acc_idx ^= <span class="hljs-number">1</span>
+            load_consumer, mma_producer = issue_mma(load_consumer, load_bars, a_bufs, b_bufs,
+                                                    a_scale_bufs, b_scale_bufs, mma_producer, mma_bars,
+                                                    acc_bufs.index(acc_idx), use_acc=<span class="hljs-literal">False</span>, pred=has_next_tile)
+        mbarrier.wait(mma_bars.index(mma_consumer.index), mma_consumer.phase)
+        mma_consumer = mma_consumer.<span class="hljs-built_in">next</span>()
+        acc = cur_acc_buf.load()
+        <span class="hljs-keyword">if</span> num_acc_buffers == <span class="hljs-number">1</span>:
+            <span class="hljs-comment"># Wait for all threads to finish loading from accumulator</span>
+            gl.barrier()
+            load_consumer, mma_producer = issue_mma(load_consumer, load_bars, a_bufs, b_bufs,
+                                                    a_scale_bufs, b_scale_bufs, mma_producer, mma_bars,
+                                                    acc_bufs.index(acc_idx), use_acc=<span class="hljs-literal">False</span>, pred=has_next_tile)
+
+        acc = acc.to(c_desc.dtype)
+        <span class="hljs-comment"># Pipeline the store by waiting for the previous store to complete.</span>
+        tma.store_wait(<span class="hljs-number">0</span>, deps=[acc_smem])
+        acc_smem.store(acc)
+        fence_async_shared()
+        tma.async_store(c_desc, [epilogue_pid_m * BLOCK_M, epilogue_pid_n * BLOCK_N], acc_smem)
+
+    <span class="hljs-comment"># Wait for the last store.</span>
+    tma.store_wait(<span class="hljs-number">0</span>, deps=[acc_smem])
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.invalidate(load_bars.index(i))
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_mma_bars):
+        mbarrier.invalidate(mma_bars.index(i))
+</code></pre>
+<hr>
+<h2 id="七warp-特化持久化块缩放-gemmmmascaledwarpspecializedkernel与最终性能基准">七、Warp 特化持久化块缩放 GEMM（<code>mma_scaled_warp_specialized_kernel</code>）与最终性能基准</h2>
+<p>我们也提供了一个 Warp 特化（Warp-Specialized）实现示例。前文抽象好的 <code>issue_loads</code>、<code>issue_mma</code> 与 <code>async_mma_scaled_impl</code> 辅助函数极大地简化了 Warp 特化内核的编写：通过 <code>@gluon.aggregate</code> 结构体 <code>PartitionArgs</code> 统一传递描述符、多级缓冲和 <code>mbarrier</code> 句柄，并将工作拆分为 3 个并发角色分区：</p>
+<ul>
+<li><strong>Epilogue 分区</strong>（默认主 Warp 组）：等待 <code>acc_ready_bars</code>，从 TMEM 加载累加器并立刻通过 <code>mbarrier.arrive(acc_empty_bars)</code> 释放 TMEM 槽位，随后完成类型转换与 TMA 异步写回；</li>
+<li><strong>MMA 分区</strong>（1 个独立 Warp，分配 24 个寄存器）：等待 <code>acc_empty_bars</code>，在 $K$ 循环内调用 <code>issue_mma</code> 消费 <code>load_ready_bars</code> 并通过 <code>tcgen05_commit</code> 释放 <code>load_empty_bars</code>，整个分块归约完毕后提交 <code>acc_ready_bars</code>；</li>
+<li><strong>Load 分区</strong>（1 个独立 Warp，分配 24 个寄存器）：等待 <code>load_empty_bars</code>，调用 <code>issue_loads</code> 异步发射操作数与缩放因子的 4 路 TMA 加载并触发 <code>load_ready_bars</code>。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">PartitionArgs</span>:
+    a_desc: tma.tensor_descriptor
+    b_desc: tma.tensor_descriptor
+    c_desc: tma.tensor_descriptor
+    a_scale_desc: tma.tensor_descriptor
+    b_scale_desc: tma.tensor_descriptor
+    a_bufs: gl.shared_memory_descriptor
+    b_bufs: gl.shared_memory_descriptor
+    a_scale_bufs: gl.shared_memory_descriptor
+    b_scale_bufs: gl.shared_memory_descriptor
+    load_empty_bars: gl.shared_memory_descriptor
+    load_ready_bars: gl.shared_memory_descriptor
+    acc_bufs: tensor_memory_descriptor
+    acc_empty_bars: gl.shared_memory_descriptor
+    acc_ready_bars: gl.shared_memory_descriptor
+    SchedulerImpl: gl.constexpr
+
+    BLOCK_M: gl.constexpr
+    BLOCK_N: gl.constexpr
+    BLOCK_K: gl.constexpr
+    M: gl.tensor
+    N: gl.tensor
+    K: gl.tensor
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_load_partition</span>(<span class="hljs-params">p</span>):
+    state = t8.Counter.create(<span class="hljs-number">1</span>, p.load_empty_bars.shape[<span class="hljs-number">0</span>])
+    scheduler = p.SchedulerImpl.initialize(p.M, p.N, p.BLOCK_M, p.BLOCK_N)
+    <span class="hljs-keyword">for</span> idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(scheduler.get_num_tiles()):
+        pid_m, pid_n = scheduler.get_tile(idx)
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, p.K, p.BLOCK_K):
+            mbarrier.wait(p.load_empty_bars.index(state.index), state.phase)
+            state = issue_loads(state, pid_m, pid_n, k, p.a_desc, p.b_desc, p.a_scale_desc, p.b_scale_desc, p.a_bufs,
+                                p.b_bufs, p.a_scale_bufs, p.b_scale_bufs, p.load_ready_bars, pred=<span class="hljs-literal">True</span>)
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_mma_partition</span>(<span class="hljs-params">p</span>):
+    load_state = t8.Counter.create(<span class="hljs-number">0</span>, p.load_empty_bars.shape[<span class="hljs-number">0</span>])
+    acc_state = t8.Counter.create(<span class="hljs-number">1</span>, p.acc_empty_bars.shape[<span class="hljs-number">0</span>])
+    scheduler = p.SchedulerImpl.initialize(p.M, p.N, p.BLOCK_M, p.BLOCK_N)
+    <span class="hljs-keyword">for</span> idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(scheduler.get_num_tiles()):
+        mbarrier.wait(p.acc_empty_bars.index(acc_state.index), acc_state.phase)
+        acc_buf = p.acc_bufs.index(acc_state.index)
+        use_acc = <span class="hljs-literal">False</span>
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, p.K, p.BLOCK_K):
+            _, load_state = issue_mma(load_state, p.load_ready_bars, p.a_bufs, p.b_bufs, p.a_scale_bufs, p.b_scale_bufs,
+                                      load_state, p.load_empty_bars, acc_buf, use_acc, pred=<span class="hljs-literal">True</span>)
+            use_acc = <span class="hljs-literal">True</span>
+        tcgen05_commit(p.acc_ready_bars.index(acc_state.index))
+        acc_state = acc_state.<span class="hljs-built_in">next</span>()
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_epilogue_partition</span>(<span class="hljs-params">p</span>):
+    acc_state = t8.Counter.create(<span class="hljs-number">0</span>, p.acc_empty_bars.shape[<span class="hljs-number">0</span>])
+    acc_smem = gl.allocate_shared_memory(p.c_desc.dtype, p.c_desc.block_type.shape, p.c_desc.layout)
+    scheduler = p.SchedulerImpl.initialize(p.M, p.N, p.BLOCK_M, p.BLOCK_N)
+    <span class="hljs-keyword">for</span> idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(scheduler.get_num_tiles()):
+        pid_m, pid_n = scheduler.get_tile(idx)
+        mbarrier.wait(p.acc_ready_bars.index(acc_state.index), acc_state.phase)
+        acc = p.acc_bufs.index(acc_state.index).load()
+        mbarrier.arrive(p.acc_empty_bars.index(acc_state.index), count=<span class="hljs-number">1</span>)
+        acc_state = acc_state.<span class="hljs-built_in">next</span>()
+
+        tma.store_wait(<span class="hljs-number">0</span>, deps=[acc_smem])
+        acc_smem.store(acc.to(p.c_desc.dtype))
+        fence_async_shared()
+        tma.async_store(p.c_desc, [pid_m * p.BLOCK_M, pid_n * p.BLOCK_N], acc_smem)
+    tma.store_wait(<span class="hljs-number">0</span>, deps=[acc_smem])
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled_warp_specialized_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, a_scale_desc, b_scale_desc, num_buffers: gl.constexpr,
+                                       SchedulerImpl: gl.constexpr</span>):
+    A_ELEM_PER_BYTE: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> a_desc.dtype == gl.uint8 <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+    M = c_desc.shape[<span class="hljs-number">0</span>]
+    N = c_desc.shape[<span class="hljs-number">1</span>]
+    K = a_desc.shape[<span class="hljs-number">1</span>] * A_ELEM_PER_BYTE
+
+    a_bufs = gl.allocate_shared_memory(a_desc.dtype, [num_buffers] + a_desc.block_type.shape, a_desc.layout)
+    b_bufs = gl.allocate_shared_memory(b_desc.dtype, [num_buffers] + b_desc.block_type.shape, b_desc.layout)
+    a_scale_bufs = gl.allocate_shared_memory(a_scale_desc.dtype, [num_buffers] + a_scale_desc.block_type.shape,
+                                             a_scale_desc.layout)
+    b_scale_bufs = gl.allocate_shared_memory(b_scale_desc.dtype, [num_buffers] + b_scale_desc.block_type.shape,
+                                             b_scale_desc.layout)
+    load_empty_bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    load_ready_bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.init(load_empty_bars.index(i), count=<span class="hljs-number">1</span>)
+        mbarrier.init(load_ready_bars.index(i), count=<span class="hljs-number">1</span>)
+
+    num_acc_buffers: gl.constexpr = <span class="hljs-number">2</span> <span class="hljs-keyword">if</span> BLOCK_N &lt; <span class="hljs-number">256</span> <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+    tmem_layout: gl.constexpr = TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=<span class="hljs-number">1</span>)
+    acc_bufs = allocate_tensor_memory(gl.float32, [num_acc_buffers, BLOCK_M, BLOCK_N], tmem_layout)
+    acc_empty_bars = gl.allocate_shared_memory(gl.int64, [num_acc_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    acc_ready_bars = gl.allocate_shared_memory(gl.int64, [num_acc_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_acc_buffers):
+        mbarrier.init(acc_empty_bars.index(i), count=<span class="hljs-number">1</span>)
+        mbarrier.init(acc_ready_bars.index(i), count=<span class="hljs-number">1</span>)
+
+    p = PartitionArgs(a_desc, b_desc, c_desc, a_scale_desc, b_scale_desc, a_bufs, b_bufs, a_scale_bufs, b_scale_bufs,
+                      load_empty_bars, load_ready_bars, acc_bufs, acc_empty_bars, acc_ready_bars, SchedulerImpl,
+                      BLOCK_M, BLOCK_N, BLOCK_K, M, N, K)
+    gl.warp_specialize([
+        (mma_scaled_epilogue_partition, (p, )),
+        (mma_scaled_mma_partition, (p, )),
+        (mma_scaled_load_partition, (p, )),
+    ], [<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">24</span>, <span class="hljs-number">24</span>])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">mma_scaled</span>(<span class="hljs-params">A, B, A_scale, B_scale, VEC_SIZE, impl_kernel, GROUP_SIZE_M=<span class="hljs-number">8</span>, out_dtype=torch.float16</span>):
+    BLOCK_M = <span class="hljs-number">128</span>
+    BLOCK_N = <span class="hljs-number">256</span>
+    BLOCK_K = <span class="hljs-number">128</span> <span class="hljs-keyword">if</span> torch.float8_e4m3fn <span class="hljs-keyword">in</span> [A.dtype, B.dtype] <span class="hljs-keyword">else</span> <span class="hljs-number">256</span>
+    SchedulerImpl = t7.GroupedPersistentTileScheduler(GROUP_SIZE_M)
+    M, N = A.shape[<span class="hljs-number">0</span>], B.shape[<span class="hljs-number">0</span>]
+    MIXED_PREC = A.dtype != B.dtype
+    A_desc = make_operand_descriptor(A, BLOCK_M, BLOCK_K, MIXED_PREC)
+    B_desc = make_operand_descriptor(B, BLOCK_N, BLOCK_K, MIXED_PREC)
+    C_desc = make_output_descriptor(M, N, out_dtype, BLOCK_M, BLOCK_N)
+    A_scale_desc = make_scales_descriptor(A_scale, BLOCK_M, BLOCK_K, VEC_SIZE)
+    B_scale_desc = make_scales_descriptor(B_scale, BLOCK_N, BLOCK_K, VEC_SIZE)
+
+    <span class="hljs-comment"># Replace the TMA descriptor layouts to have no swizzling in order for the</span>
+    <span class="hljs-comment"># unswizzled layout to be compatible with `tcgen05_copy`.</span>
+    no_swizzle_layout = gl.NVMMASharedLayout(swizzle_byte_width=<span class="hljs-number">0</span>, element_bitwidth=<span class="hljs-number">8</span>, rank=<span class="hljs-number">5</span>)
+    A_scale_desc = replace(A_scale_desc, layout=no_swizzle_layout)
+    B_scale_desc = replace(B_scale_desc, layout=no_swizzle_layout)
+
+    num_sms = torch.cuda.get_device_properties(<span class="hljs-string">&quot;cuda&quot;</span>).multi_processor_count
+    num_pid = triton.cdiv(M, BLOCK_M) * triton.cdiv(N, BLOCK_N)
+    grid = (<span class="hljs-built_in">min</span>(num_sms, num_pid), )
+    <span class="hljs-comment"># mma_scaled_pipelined_kernel[grid](A_desc, B_desc, C_desc, A_scale_desc, B_scale_desc, 3, SchedulerImpl)</span>
+    impl_kernel[grid](A_desc, B_desc, C_desc, A_scale_desc, B_scale_desc, <span class="hljs-number">3</span>, SchedulerImpl)
+    <span class="hljs-keyword">return</span> C_desc.base
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;K&quot;</span>, [<span class="hljs-number">128</span>, <span class="hljs-number">640</span>, <span class="hljs-number">704</span>, <span class="hljs-number">1152</span>, <span class="hljs-number">4096</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">2048</span>, <span class="hljs-number">2048</span></span>), (<span class="hljs-params"><span class="hljs-number">500</span>, <span class="hljs-number">600</span></span>), (<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">128</span></span>), (<span class="hljs-params"><span class="hljs-number">8192</span>, <span class="hljs-number">8192</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;a_format, b_format&quot;</span>,
+                         <span class="hljs-built_in">list</span>(<span class="hljs-params">itertools.product(<span class="hljs-params">[<span class="hljs-string">&quot;mxfp8&quot;</span>, <span class="hljs-string">&quot;mxfp4&quot;</span>], repeat=<span class="hljs-number">2</span></span>)</span>) + [(<span class="hljs-params"><span class="hljs-string">&quot;nvfp4&quot;</span>, <span class="hljs-string">&quot;nvfp4&quot;</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;impl_kernel&quot;</span>, [mma_scaled_pipelined_kernel, mma_scaled_warp_specialized_kernel],
+                         ids=(<span class="hljs-params"><span class="hljs-string">&quot;pipelined&quot;</span>, <span class="hljs-string">&quot;warp-specialized&quot;</span></span>)</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_blackwell(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Blackwell&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_mma_scaled_pipelined</span>(<span class="hljs-params">M, N, K, a_format, b_format, impl_kernel</span>):
+    <span class="hljs-keyword">if</span> a_format != b_format <span class="hljs-keyword">and</span> K % <span class="hljs-number">128</span> != <span class="hljs-number">0</span>:
+        pytest.skip(<span class="hljs-string">&quot;fp4 packed tensor descriptor requires K to be a multiple of 128&quot;</span>)
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+    B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+    VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+    A_scale = swizzle_scales_packed_block(A_scale, VEC_SIZE)
+    B_scale = swizzle_scales_packed_block(B_scale, VEC_SIZE)
+    C_ref = A_ref @ B_ref.T
+    C = mma_scaled(A, B, A_scale, B_scale, VEC_SIZE, impl_kernel)
+    torch.testing.assert_close(C_ref, C.to(torch.float32), atol=<span class="hljs-number">1e-3</span>, rtol=<span class="hljs-number">1e-3</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Benchmarking mma_scaled (<span class="hljs-subst">{M=}</span>, <span class="hljs-subst">{N=}</span>, <span class="hljs-subst">{K=}</span>)&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;===============================================================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|    format     | pipelined tflops/s | warp-specialized tflops/s |&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;|---------------|--------------------|---------------------------|&quot;</span>)
+    <span class="hljs-keyword">for</span> a_format, b_format <span class="hljs-keyword">in</span> formats:
+        A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+        B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+        <span class="hljs-comment"># Use BLOCK_K=256 when both operands are fp4, otherwise use BLOCK_K=128.</span>
+        BLOCK_K = <span class="hljs-number">256</span> <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> a_format <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp4&quot;</span> <span class="hljs-keyword">in</span> b_format <span class="hljs-keyword">else</span> <span class="hljs-number">128</span>
+        VEC_SIZE = <span class="hljs-number">16</span> <span class="hljs-keyword">if</span> a_format == <span class="hljs-string">&quot;nvfp4&quot;</span> <span class="hljs-keyword">else</span> <span class="hljs-number">32</span>
+
+        A_scale = swizzle_scales_packed_block(A_scale, VEC_SIZE)
+        B_scale = swizzle_scales_packed_block(B_scale, VEC_SIZE)
+
+        ms = triton.testing.do_bench_cudagraph(
+            <span class="hljs-keyword">lambda</span>: mma_scaled(A, B, A_scale, B_scale, VEC_SIZE, mma_scaled_pipelined_kernel))
+        flops = <span class="hljs-number">2</span> * M * N * K
+        tflops_per_sec = flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;| <span class="hljs-subst">{a_format}</span> x <span class="hljs-subst">{b_format}</span> |           <span class="hljs-subst">{tflops_per_sec:&gt;<span class="hljs-number">8.2</span>f}</span> |&quot;</span>, end=<span class="hljs-string">&quot;&quot;</span>)
+
+        ms = triton.testing.do_bench_cudagraph(
+            <span class="hljs-keyword">lambda</span>: mma_scaled(A, B, A_scale, B_scale, VEC_SIZE, mma_scaled_warp_specialized_kernel))
+        flops = <span class="hljs-number">2</span> * M * N * K
+        tflops_per_sec = flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;                  <span class="hljs-subst">{tflops_per_sec:&gt;<span class="hljs-number">8.2</span>f}</span> |&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<h3 id="最终基准性能对比与核心结论">最终基准性能对比与核心结论</h3>
+<p>在 $M = N = K = 8192$ 规模下，软件流水线版本与 Warp 特化版本的实测算力对比如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据格式（<code>format</code>）</th>
+<th style="text-align:center">软件流水线（<code>pipelined tflops/s</code>）</th>
+<th style="text-align:center">Warp 特化（<code>warp-specialized tflops/s</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp8</code></td>
+<td style="text-align:center">2018.58</td>
+<td style="text-align:center">2378.49</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp4 x mxfp4</code></td>
+<td style="text-align:center">3916.62</td>
+<td style="text-align:center">4870.97</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mxfp8 x mxfp4</code></td>
+<td style="text-align:center">2144.05</td>
+<td style="text-align:center">2615.73</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>nvfp4 x nvfp4</code></td>
+<td style="text-align:center">3842.19</td>
+<td style="text-align:center">4846.83</td>
+</tr>
+</tbody>
+</table></div>
+<p>正如预期，我们获得了极为惊人的性能飞跃——事实上，<strong>4870.97 TFLOPS（4.87 PFLOPS）已经非常逼近 NVIDIA 宣称的 5 PFLOPS 硬件峰值</strong>。</p>
+<p>尽管在本例中软件流水线版本慢于 Warp 特化版本，但演示其完整实现依然极具价值：在部分特定工作负载场景下，显式软件流水线会比 Warp 特化表现更优；同时这也为我们展示了 Blackwell MMA 相较于 Hopper MMA 在累加器重叠执行上能够挖掘出的额外并行度。</p>
+<p>我们同样证明了：借助 <code>tcgen05_copy</code>，可以将复杂的块缩放 MMA 抽象为单一的异步 MMA 原语，并完全沿用 <code>tcgen05_mma</code> 的方式实施软件流水线化或 Warp 特化。</p>
+<p><strong>本教程核心要点总结</strong>：</p>
+<ul>
+<li><strong>缩放因子的全局内存布局至关重要</strong>，它对 L2 缓存行为与整体吞吐性能会产生数量级的影响（从 33 TFLOPS 到 663+ TFLOPS 乃至 4871 TFLOPS）。</li>
+<li><strong><code>tcgen05_copy</code> 是将缩放因子异步送入张量内存（TMEM）的理想原语</strong>，配合关闭 Swizzle 的 5D 打包块布局，实现了零寄存器中转与张量核管线隐式按序执行。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-10-tcgen05-copy/"><span class="pager-dir">← 上一节 (G10)</span><span class="pager-title">G10 tcgen05.cp (SMEM→TMEM)</span></a>
+        <a class="pager-card next" href="../gluon-12-cluster-launch-control/"><span class="pager-dir">下一节 (G12) →</span><span class="pager-title">G12 Blackwell CLC 动态调度</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#概述块缩放矩阵乘法与-tcgen05mmascaled">概述：块缩放矩阵乘法与 tcgen05_mma_scaled</a></li><li class="toc-h2"><a href="#环境准备与前置模块导入">环境准备与前置模块导入</a></li><li class="toc-h2"><a href="#一基础块缩放矩阵乘法内核simplemmascaled">一、基础块缩放矩阵乘法内核（simple_mma_scaled）</a></li><li class="toc-h3"><a href="#量化张量构造工具与正确性测试">量化张量构造工具与正确性测试</a></li><li class="toc-h3"><a href="#基础内核基准测试与-nsight-compute-性能诊断">基础内核基准测试与 Nsight Compute 性能诊断</a></li><li class="toc-h2"><a href="#二全局内存块连续重排布局mmascaledcontig">二、全局内存块连续重排布局（mma_scaled_contig）</a></li><li class="toc-h2"><a href="#三5d-打包块布局与-tma-异步加载缩放因子mmascaledpackedblock">三、5D 打包块布局与 TMA 异步加载缩放因子（mma_scaled_packed_block）</a></li><li class="toc-h2"><a href="#四共享内存零拷贝反重排与-tcgen05copy-布局兼容性验证">四、共享内存零拷贝反重排与 tcgen05_copy 布局兼容性验证</a></li><li class="toc-h2"><a href="#五基于-tcgen05copy-异步搬运缩放因子mmascaledtcgen05copy">五、基于 tcgen05_copy 异步搬运缩放因子（mma_scaled_tcgen05_copy）</a></li><li class="toc-h2"><a href="#六抽象异步缩放-mma-原语与软件流水线持久化内核mmascaledpipelinedkernel">六、抽象异步缩放 MMA 原语与软件流水线持久化内核（mma_scaled_pipelined_kernel）</a></li><li class="toc-h2"><a href="#七warp-特化持久化块缩放-gemmmmascaledwarpspecializedkernel与最终性能基准">七、Warp 特化持久化块缩放 GEMM（mma_scaled_warp_specialized_kernel）与最终性能基准</a></li><li class="toc-h3"><a href="#最终基准性能对比与核心结论">最终基准性能对比与核心结论</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

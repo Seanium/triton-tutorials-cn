@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 08：分组矩阵乘法（Grouped GEMM）与动态持久调度 · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="面向 MoE 与多尺寸批量的单 Kernel 融合、设备端指针表与持久 Tile 分配" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../08-grouped-gemm/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link active" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T08 · 交互精学版</div>
+        <h1 class="chapter-title">Tutorial 08：分组矩阵乘法（Grouped GEMM）与动态持久调度</h1>
+        <p class="chapter-subtitle">面向 MoE 与多尺寸批量的单 Kernel 融合、设备端指针表与持久 Tile 分配</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../08-grouped-gemm/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在现代大语言模型推理与训练系统中，<strong>混合专家模型（Mixture-of-Experts, MoE，如 Mixtral、DeepSeek-V3、Qwen-MoE）</strong>与<strong>多适配器并发服务（Multi-LoRA，如 Punica、S-LoRA）</strong>都会在同一层产生大量<strong>形状互不相同、显存地址离散</strong>的矩阵乘法任务。标准批量矩阵乘（<code>torch.bmm</code> / <code>cublasGemmStridedBatchedEx</code>）要求批次内所有矩阵拥有完全一致的 $(M, N, K)$ 与固定步长，对此无能为力；而用 Python <code>for</code> 循环逐一调用 <code>torch.matmul</code> 则会触发严重的性能悬崖。本精学指南从硬件执行模型出发，完整剖析 Triton <strong>Grouped GEMM</strong> 如何以<strong>单核持久化 CTA 网格 + 设备端动态尺寸索引 + Hopper 设备端 TMA 描述符</strong>彻底解决这一系统瓶颈。</p>
+<h2 id="1-为什么顺序-for-循环调用-torchmatmul-会拖垮-gpu">1. 为什么顺序 <code>for</code> 循环调用 <code>torch.matmul</code> 会拖垮 GPU？</h2>
+<p>假设某一 MoE 层包含 $G$ 个路由专家，第 $g$ 个专家分配到 $M_g$ 个 Token（动态路由决定，各专家各不相同），需要计算 $C_g = A_g B_g$，其中 $A_g \in \mathbb{R}^{M_g \times K_g}$、$B_g \in \mathbb{R}^{K_g \times N_g}$。如果采用朴素实现：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> a, b <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(group_A, group_B):
+    torch.matmul(a, b)
+</code></pre>
+<p>GPU 会在<strong>前端发射路径</strong>与<strong>后端 SM 调度路径</strong>上同时遭受双重性能损失。</p>
+<h3 id="11-瓶颈一cpu-核函数启动延迟kernel-launch-overhead">1.1 瓶颈一：CPU 核函数启动延迟（Kernel Launch Overhead）</h3>
+<p>每次 <code>torch.matmul</code> 在主机端都会依次经过 Python 解释器分发、PyTorch ATen Dispatcher、cuBLASLt 启发式算法查找以及 CUDA Driver 命令队列（Pushbuffer）提交，单次启动延迟 $T_{\text{launch}}$ 通常为 $5\text{–}15\ \mu\text{s}$。</p>
+<p>考虑典型解码阶段（Decode）或小批 MoE 场景：单专家 Token 数 $M_g \in [16, 128]$、隐藏维 $N = K = 4096$，在 H100（FP16 算力 $989\ \text{TFLOP/s}$）上，单个专家 GEMM 的纯 GPU 执行时间 $T_{\text{gpu}}(M_g, N, K)$ 往往仅 $4\text{–}10\ \mu\text{s}$。当 $T_{\text{gpu}} < T_{\text{launch}}$ 时，CPU 命令发射速度跟不上 GPU 消费速度，GPU 流多处理器在两个 Kernel 之间被迫空转（Launch Bubble）：</p>
+<p>\[
+T_{\text{seq}} = \sum_{g=0}^{G-1} \max\!\left(T_{\text{launch}},\ T_{\text{gpu}}(M_g, N_g, K_g)\right) + T_{\text{tail}}
+\]</p>
+<p>当 $G = 64$ 且每专家仅耗时 $5\ \mu\text{s}$ 时，若 $T_{\text{launch}} = 10\ \mu\text{s}$，超过 <strong>50% 的端到端时间被纯主机端发射开销吞噬</strong>。</p>
+<h3 id="12-瓶颈二gpu-sm-波次量化与利用率坍塌wave-quantization-amp-tail-effect">1.2 瓶颈二：GPU SM 波次量化与利用率坍塌（Wave Quantization &amp; Tail Effect）</h3>
+<p>即便借助 CUDA Graph 将 $T_{\text{launch}}$ 压缩至约 $1\text{–}2\ \mu\text{s}$，同一默认 CUDA Stream 上顺序发射 $G$ 个独立 GEMM Kernel 仍面临更本质的硬件瓶颈——<strong>跨 Kernel 的栅栏同步与波次量化（Wave Quantization）</strong>。</p>
+<p>设 GPU 拥有 $S$ 个物理 SM，单个 SM 受限于寄存器与共享内存可同时驻留 $c$ 个 CTA，则 GPU 的<strong>单波并发容量</strong>为：</p>
+<p>\[
+W = c \cdot S
+\]</p>
+<p>对于第 $g$ 个矩阵乘，采用分块尺寸 $(B_M, B_N)$ 时，其输出矩阵共切分为：</p>
+<p>\[
+T_g = \left\lceil \frac{M_g}{B_M} \right\rceil \cdot \left\lceil \frac{N_g}{B_N} \right\rceil
+\]</p>
+<p>个输出 Tile（即独立 CTA 任务）。</p>
+<ul>
+<li><strong>顺序发射 $G$ 个独立 Kernel</strong>：默认 Stream 要求前一个 Kernel 的所有 CTA 全部退场（Grid Drain）后才发射下一个 Kernel，因此总波次数为各问题波次之和：
+\[
+  N_{\text{waves}}^{\text{seq}} = \sum_{g=0}^{G-1} \left\lceil \frac{T_g}{W} \right\rceil
+  \]</li>
+<li><strong>单内核 Grouped GEMM 融合</strong>：所有 $G$ 个问题的 Tile 被首尾拼接为总长 $T_{\text{total}} = \sum_{g=0}^{G-1} T_g$ 的统一任务空间，由同一批常驻 CTA 连续消费，总波次数骤降至：
+\[
+  N_{\text{waves}}^{\text{grouped}} = \left\lceil \frac{\sum_{g=0}^{G-1} T_g}{W} \right\rceil
+  \]</li>
+</ul>
+<p>由于上取整函数 $\lceil \cdot \rceil$ 的严格次可加性，对应平均 SM 利用率对比为：</p>
+<p>\[
+\eta_{\text{seq}} = \frac{\sum_{g=0}^{G-1} T_g}{W \sum_{g=0}^{G-1} \lceil T_g / W \rceil}
+\quad \ll \quad
+\eta_{\text{grouped}} = \frac{\sum_{g=0}^{G-1} T_g}{W \left\lceil \left(\sum_{g=0}^{G-1} T_g\right) / W \right\rceil}
+\]</p>
+<p>例如在拥有 $S = 132$ 个 SM（$c = 1 \Rightarrow W = 132$）的 H100 上，计算 4 个 $512 \times 512$ 方阵乘法（$B_M = B_N = 128$），每个问题仅产生 $4 \times 4 = 16$ 个 Tile：</p>
+<ul>
+<li>顺序发射 4 次 cuBLAS：每次仅激活 $16 / 132 = 12.1\%$ 的 SM，耗时 4 个严重不满的波次（外加 4 次 Launch 开销）。</li>
+<li>Grouped GEMM 单核融合：4 个问题的 $4 \times 16 = 64$ 个 Tile 一次性塞入 <strong>1 个波次</strong>并发执行，波次数直接下降 $4\times$，SM 并发度提升 $4\times$。</li>
+</ul>
+<div class="callout"><p><strong>为什么不能直接用多 CUDA Stream（Multi-Stream）并发执行多个 <code>torch.matmul</code> 来替代 Grouped GEMM？</strong></p>
+<p>多 Stream 方案在实际生产中面临三重硬伤：① <strong>同步与流管理开销</strong>：需要 <code>cudaEventRecord</code> / <code>cudaStreamWaitEvent</code> 构成 Fork-Join 依赖图，在 $G$ 较大时同步开销显著；② <strong>硬件并发队列上限</strong>：NVIDIA GPU 的硬件 Hyper-Q（Work Queue）并发流数量上限通常为 32，超过后产生虚假序列化；③ <strong>无跨问题负载均衡与元数据局部性</strong>：不同 Stream 的 cuBLAS 内核可能选出寄存器/SMEM 占用不同的微内核，导致同 SM 无法混排（Occupancy Fragmentation），且每次仍需独立完成 Prologue 与 Epilogue 调度。因此，单核融合的 Grouped GEMM 是 MoE/Multi-LoRA 的唯一高吞吐解法。</p>
+</div>
+<hr>
+<h2 id="2-持久单内核动态-tile-循环深度解剖">2. 持久单内核动态 Tile 循环深度解剖</h2>
+<p>理解 <code>grouped_matmul_kernel</code> 的关键在于厘清其<strong>两层调度语义</strong>：</p>
+<ul>
+<li><strong>问题尺寸维度是设备端动态的（Dynamic On-Device Problem Sizing）</strong>：主机端不需要预先在 CPU 上扫描各矩阵大小、计算前缀和或构建巨大的 <code>tile_id -&gt; (g, tile_m, tile_n)</code> 查表数组；每个问题的 $(M_g, N_g, K_g)$ 存放在设备张量 <code>group_gemm_sizes</code> 中，由 CTA 在运行时读取并即时推算每个问题的分块数 <code>num_tiles</code>。</li>
+<li><strong>CTA 到 Tile 的分配策略是静态步进轮询（Static Strided Round-Robin）</strong>：整个 Kernel 仅启动固定数量 <code>NUM_SM</code> 个持久化 CTA（<code>grid = (NUM_SM,)</code>），第 $p$ 号 CTA（<code>tile_idx = tl.program_id(0)</code>）只负责处理全局编号满足 $\text{tile\_idx} \equiv p \pmod{\text{NUM\_SM}}$ 的所有 Tile，无需全局原子锁（<code>atomicAdd</code>）。</li>
+</ul>
+<h3 id="21-核心状态机逐行追踪">2.1 核心状态机逐行追踪</h3>
+<pre><code class="hljs language-python">tile_idx = tl.program_id(<span class="hljs-number">0</span>)
+last_problem_end = <span class="hljs-number">0</span>
+<span class="hljs-keyword">for</span> g <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(group_size):
+    gm = tl.load(group_gemm_sizes + g * <span class="hljs-number">3</span>)
+    gn = tl.load(group_gemm_sizes + g * <span class="hljs-number">3</span> + <span class="hljs-number">1</span>)
+    gk = tl.load(group_gemm_sizes + g * <span class="hljs-number">3</span> + <span class="hljs-number">2</span>)
+    num_m_tiles = tl.cdiv(gm, BLOCK_SIZE_M)
+    num_n_tiles = tl.cdiv(gn, BLOCK_SIZE_N)
+    num_tiles = num_m_tiles * num_n_tiles
+    <span class="hljs-keyword">while</span> (tile_idx &gt;= last_problem_end <span class="hljs-keyword">and</span> tile_idx &lt; last_problem_end + num_tiles):
+        ...
+        tile_idx_in_gemm = tile_idx - last_problem_end
+        tile_m_idx = tile_idx_in_gemm // num_n_tiles
+        tile_n_idx = tile_idx_in_gemm % num_n_tiles
+        ...  <span class="hljs-comment"># 执行该 Tile 的 K 维主循环与结果写回</span>
+        tile_idx += NUM_SM
+    last_problem_end = last_problem_end + num_tiles
+</code></pre>
+<p>将所有 $G$ 个问题的 Tile 逻辑上拼接为一条连续的一维数轴，定义问题 $g$ 的全局 Tile 区间为 $[L_g, R_g)$，其中：</p>
+<p>\[
+L_0 = 0, \qquad R_g = L_g + T_g, \qquad L_{g+1} = R_g
+\]</p>
+<p>随着外层循环变量 $g$ 从 $0$ 单调递增到 $G - 1$，每个 CTA 持有的游标 <code>tile_idx</code> 与问题区间 $[L_g, R_g)$ 存在三种相对位置关系：</p>
+<ol>
+<li><strong><code>tile_idx &gt;= R_g</code>（尚未追上）</strong>：当前 CTA 下一个要算的 Tile 落在后续某个更靠后的问题中，直接跳过 <code>while</code> 循环，将 <code>last_problem_end</code> 推进至 $R_g$。跳过单问题的代价仅是 3 次命中 L1/L2 Cache 的 <code>int32</code> 加载和 2 次整数除法。</li>
+<li><strong><code>L_g &lt;= tile_idx &lt; R_g</code>（命中区间）</strong>：进入 <code>while</code> 循环，计算局部线性编号 <code>tile_idx_in_gemm = tile_idx - L_g</code>，解码出二维坐标 $(m, n)$，完成整个 $K_g$ 维矩阵乘并写回全局显存，随后推进 <code>tile_idx += NUM_SM</code>。若问题 $g$ 很大（$T_g > \text{NUM\_SM}$），该 CTA 会在同一 <code>while</code> 内连续处理问题 $g$ 的多个 Tile；一旦 <code>tile_idx &gt;= R_g</code>，立刻退出 <code>while</code> 并自然滑入下一个问题 $g + 1$。</li>
+<li><strong><code>tile_idx &lt; L_g</code></strong>：由于每次命中都会把 <code>tile_idx</code> 推进到 $\ge R_g$，且初始 <code>tile_idx &gt;= 0 = L_0</code>，<strong>循环不变量 <code>tile_idx &gt;= last_problem_end</code> 在任意时刻恒成立</strong>！（代码中保留 <code>tile_idx &gt;= last_problem_end</code> 作为防御性区间检查。）</li>
+</ol>
+<h3 id="22-异构尺寸-tile-在-sm-间的调度时间线ascii-图解">2.2 异构尺寸 Tile 在 SM 间的调度时间线（ASCII 图解）</h3>
+<p>取官方测试案例中的 4 组异构方阵 $M_g = N_g = K_g \in \{1024, 512, 256, 128\}$，设分块 $B_M = B_N = 128$：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">问题 $g$</th>
+<th style="text-align:center">形状 $(M_g, N_g, K_g)$</th>
+<th style="text-align:center">分块网格 $(M_{\text{tiles}} \times N_{\text{tiles}})$</th>
+<th style="text-align:center">Tile 数 $T_g$</th>
+<th style="text-align:center">全局 Tile 区间 $[L_g, R_g)$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">P0</td>
+<td style="text-align:center">$1024 \times 1024 \times 1024$</td>
+<td style="text-align:center">$8 \times 8$</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">$[0,\ 64)$</td>
+</tr>
+<tr>
+<td style="text-align:center">P1</td>
+<td style="text-align:center">$512 \times 512 \times 512$</td>
+<td style="text-align:center">$4 \times 4$</td>
+<td style="text-align:center">16</td>
+<td style="text-align:center">$[64,\ 80)$</td>
+</tr>
+<tr>
+<td style="text-align:center">P2</td>
+<td style="text-align:center">$256 \times 256 \times 256$</td>
+<td style="text-align:center">$2 \times 2$</td>
+<td style="text-align:center">4</td>
+<td style="text-align:center">$[80,\ 84)$</td>
+</tr>
+<tr>
+<td style="text-align:center">P3</td>
+<td style="text-align:center">$128 \times 128 \times 128$</td>
+<td style="text-align:center">$1 \times 1$</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">$[84,\ 85)$</td>
+</tr>
+</tbody>
+</table></div>
+<p>在配置 <code>NUM_SM = 84</code>（如 A100/RTX 4090 级虚拟 SM 数）下，对比顺序 cuBLAS 与 Triton Persistent Grouped GEMM 的 SM 占用时间线：</p>
+<pre><code class="hljs language-text">【方式 A：顺序 4 次 cuBLAS / torch.matmul（4 次 Launch + 4 个独立波次）】
+SM 0..15  : [Launch][==== P0 (64 tiles) ====][Launch][== P1 (16) ==][Launch][P2][Launch][P3]
+SM 16..63 : [Launch][==== P0 (64 tiles) ====][Launch][--- IDLE ---][Launch][--][Launch][--]
+SM 64..83 : [Launch][------- IDLE ----------][Launch][--- IDLE ---][Launch][--][Launch][--]
+            ^       ^                        ^                     ^           ^
+            Gap 1   仅 64/84 SM 活跃          Gap 2 (16/84 SM)      Gap 3 (4)   Gap 4 (1)
+
+【方式 B：Triton Grouped GEMM（1 次 Launch，NUM_SM = 84 持久化网格）】
+            全局 Tile 空间拼接: [0..63: P0] [64..79: P1] [80..83: P2] [84: P3]
+SM 0      : [Launch][==== P0 tile 0  (K=1024) ====][P3 tile 84 (K=128)]  &lt;-- tile_idx: 0 -&gt; 84
+SM 1..63  : [Launch][==== P0 tile 1..63 (K=1024) ====]                   &lt;-- tile_idx: 1..63
+SM 64..79 : [Launch][== P1 tile 64..79 (K=512) ==]                       &lt;-- 零等待直接执行 P1!
+SM 80..83 : [Launch][= P2 tile 80..83 (K=256) =]                         &lt;-- 零等待直接执行 P2!
+            ^
+            仅 1 次 Launch！所有 84 个 SM 在第 1 波即 100% 饱和，P1/P2 完全隐藏在 P0 的执行阴影下！
+</code></pre>
+<p>这张时间线清晰揭示了一个容易被忽视的收益：<strong>当同组问题的 $K_g$ 不同时，单核并发不仅消除了 Launch Gap 和波次碎片，还让较小 $K_g$ 的子问题（P1、P2）完全隐藏在大 $K_g$ 子问题（P0）的并行执行时间内</strong>，使得 4 个 GEMM 的总耗时几乎等同于单个最大问题 P0 加上极短的 P3 尾块！</p>
+<hr>
+<h2 id="3-设备端指针维度表索引与内存工程陷阱">3. 设备端指针/维度表索引与内存工程陷阱</h2>
+<h3 id="31-设备端元数据布局与二级指针解引用">3.1 设备端元数据布局与二级指针解引用</h3>
+<p>由于 Triton/CUDA 核函数参数列表不能接收长度可变的 Python <code>list[Tensor]</code>，主机端 <code>group_gemm_fn</code> 将 5 类控制元数据打包为 5 个一维设备张量传入 GPU：</p>
+<pre><code class="hljs language-text">Host Python Lists                       Device Metadata Tensors (HBM / L2 Cached)
+──────────────────                      ──────────────────────────────────────────
+[A_0.data_ptr(), ..., A_{G-1}]  ──H2D──▶ d_a_ptrs  [int64 × G]  ──┐
+[B_0.data_ptr(), ..., B_{G-1}]  ──H2D──▶ d_b_ptrs  [int64 × G]  ──┼─▶ 指向离散分布的 HBM 矩阵：
+[C_0.data_ptr(), ..., C_{G-1}]  ──H2D──▶ d_c_ptrs  [int64 × G]  ──┘   A_0 (M0×K0), A_1 (M1×K1)...
+                                                                       B_0 (K0×N0), B_1 (K1×N1)...
+[M_0, N_0, K_0, M_1, N_1, ...]  ──H2D──▶ d_g_sizes [int32 × 3G]        C_0 (M0×N0), C_1 (M1×N1)...
+[lda_0, ldb_0, ldc_0, ...]      ──H2D──▶ d_g_lds   [int32 × 3G]
+</code></pre>
+<p>在内核内部，完成二级指针解引用的关键语句是：</p>
+<pre><code class="hljs language-python">a_ptr = tl.load(group_a_ptrs + g).to(tl.pointer_type(tl.float16))
+</code></pre>
+<p>在底层 LLVM IR / PTX 中，该操作分为两步：</p>
+<ol>
+<li><code>tl.load(group_a_ptrs + g)</code> 从全局显存（经 L1/L2 只读缓存高度复用）读取一个 64 位无符号整数，即矩阵 $A_g$ 在 HBM 中的虚拟首地址。</li>
+<li><code>.to(tl.pointer_type(tl.float16))</code> 执行零指令开销的 <code>inttoptr</code> 类型转换，使 <code>a_ptr</code> 成为合法的 <code>fp16*</code> 标量基址，供后续 <code>a_ptr + offs_am[:, None] * lda + offs_k[None, :]</code> 生成 64 位全局内存地址向量。</li>
+</ol>
+<p>紧接着在 $K$ 维内循环中，源码显式插入了两条对齐提示：</p>
+<pre><code class="hljs language-python">tl.multiple_of(a_ptrs, [<span class="hljs-number">16</span>, <span class="hljs-number">16</span>])
+tl.multiple_of(b_ptrs, [<span class="hljs-number">16</span>, <span class="hljs-number">16</span>])
+</code></pre>
+<p><strong>为什么这两行 <code>tl.multiple_of</code> 至关重要？</strong>
+因为 <code>a_ptr</code> 是从设备张量动态加载的运行时指针，<code>lda</code>、<code>ldb</code> 也是从 <code>g_lds</code> 动态加载的运行时标量，编译器在静态分析阶段完全无法推断 <code>a_ptrs</code> 与 <code>b_ptrs</code> 是否满足 16 字节对齐。若缺少 <code>tl.multiple_of(..., [16, 16])</code>，Triton 后端将保守退化为逐元素 16-bit 标量加载（<code>ld.global.u16</code>），不仅丧失 128-bit 向量化合并访存（<code>ld.global.v4.b32</code> / Ampere <code>cp.async.cg.shared.global</code> 16B），还会直接阻断 <code>cp.async</code> 多级软件流水线！提供 <code>[16, 16]</code> 对齐提示后（FP16 下 16 元素 = 32 字节，满足 16B 对齐要求），编译器即可安全发射全宽异步流水线拷贝。</p>
+<h3 id="32-教学源码中的三个真实生产陷阱production-gotchas">3.2 教学源码中的三个真实生产陷阱（Production Gotchas）</h3>
+<div class="callout"><p><strong>工程落地必查清单：从官方教程到生产级 MoE 内核必须修复的三处隐藏陷阱</strong></p>
+<ol>
+<li><strong>陷阱一：5 次小张量 H2D 拷贝开销（<code>group_gemm_fn</code> vs <code>triton_perf_fn</code>）</strong>
+<code>group_gemm_fn</code> 每次调用都在 Python 中构造 5 个列表并连续执行 5 次 <code>torch.tensor(..., device=DEVICE)</code>，触发 5 次独立的 PCIe H2D 小拷贝，总耗时高达 $50\text{–}100\ \mu\text{s}$——远超小矩阵分组 GEMM 本身的 $15\ \mu\text{s}$！这正是官方基准代码特意抽出 <code>triton_perf_fn</code> 的原因。在真实 MoE 推理引擎（如 vLLM、SGLang、DeepSeek-V3）中，路由重排（Token Permute）核函数会直接在 GPU 显存中生成 <code>expert_offsets</code>（或 <code>group_gemm_sizes</code>），<strong>全程零 H2D 拷贝</strong>；若必须由 CPU 传入指针表，也应合并为单个 Pinned Memory 缓冲区并通过单次 <code>non_blocking=True</code> 异步拷贝完成。</li>
+<li><strong>陷阱二：未加边界掩码的完整分块假设（<code># assume full tile for now</code>）</strong>
+基础版 <code>grouped_matmul_kernel</code> 的 <code>tl.load(a_ptrs)</code>、<code>tl.load(b_ptrs)</code> 与 <code>tl.store(c_ptrs, c)</code> 均省略了 <code>mask</code> 与 <code>other=0.0</code>。一旦 MoE 某专家路由到的 Token 数 $M_g$ 不是 <code>BLOCK_SIZE_M</code> 的整数倍（例如 $M_g = 37$），内核将发生<strong>越界读脏数据（污染累加器）以及越界写踩踏相邻张量显存</strong>！生产环境必须补全二维边界掩码（见自测题 3），或在 TMA 路径下满足 16 字节内维步长对齐。</li>
+<li><strong>陷阱三：<code>@triton.autotune(key=['group_size'])</code> 的缓存键碰撞</strong>
+因为 $(M_g, N_g, K_g)$ 存放在设备张量中，Triton Autotuner 在主机端看不到矩阵具体形状，只能用 <code>group_size</code> 作为唯一缓存键。当同一进程先后运行两组同样满足 <code>group_size=4</code> 但尺寸天差地别的工作负载（例如先跑 $128 \times 128$ 方阵、再跑 $1024 \times 8192 \times 8192$ 大矩阵）时，后者会直接复用前者缓存的次优配置！工业实践中应额外传入一个启发式分桶键（如 <code>avg_m_bucket</code>、<code>n_bucket</code>）参与 <code>key</code> 哈希。</li>
+</ol>
+</div>
+<hr>
+<h2 id="4-hopper-tma-加速变体与设备端描述符更新">4. Hopper TMA 加速变体与设备端描述符更新</h2>
+<p>在 NVIDIA Hopper（SM90）及 Blackwell（SM100）架构上，硬件引入了 <strong>TMA（Tensor Memory Accelerator）</strong>——专用异步多维张量搬运引擎。然而在常规单矩阵 GEMM（Tutorial 09）中，TMA 描述符（<code>CUtensorMap</code>，128 字节结构体）由主机端提前创建并通过核函数常量内存（<code>__grid_constant__</code>）传入；在 Grouped GEMM 中，组内矩阵数量可变、指针和尺寸均驻留设备端，主机端常量参数方案不再适用。</p>
+<p><code>grouped_matmul_tma_kernel</code> 展示了 Triton 如何利用 <strong>设备端动态 TMA 描述符（On-Device Tensor Descriptor Creation）</strong> 解决这一难题。</p>
+<h3 id="41-全局临时显存分配器与-ptx-描述符生命周期">4.1 全局临时显存分配器与 PTX 描述符生命周期</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">alloc_fn</span>(<span class="hljs-params">size: <span class="hljs-built_in">int</span>, alignment: <span class="hljs-built_in">int</span>, stream: <span class="hljs-type">Optional</span>[<span class="hljs-built_in">int</span>]</span>):
+    <span class="hljs-keyword">return</span> torch.empty(size, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.int8)
+
+triton.set_allocator(alloc_fn)
+</code></pre>
+<p>在底层硬件上，TMA 引擎只能从<strong>全局显存（Global Memory）</strong>中读取 64 字节对齐的 128 字节 <code>CUtensorMap</code> 对象。当 Triton 编译器在内核内遇到 <code>tl.make_tensor_descriptor(...)</code> 时：</p>
+<ol>
+<li>运行时通过用户注册的 <code>alloc_fn</code> 预分配一块设备端全局 Scratchpad 缓冲区，按每个 CTA 独占槽位（Per-CTA Slot）划分，避免跨 CTA 竞争。</li>
+<li>当 CTA 调用 <code>tl.make_tensor_descriptor(a_ptr, shape=[gm, gk], strides=[lda, 1], block_shape=[BLOCK_SIZE_M, BLOCK_SIZE_K])</code> 时，内核在设备端通过 PTX <code>tensormap.replace</code> 指令将动态的 <code>a_ptr</code>、<code>gm</code>、<code>gk</code>、<code>lda</code> 写入该 CTA 专属的全局显存 <code>CUtensorMap</code> 槽位，并自动插入 <code>fence.proxy.tensormap::generic</code> 内存屏障，确保 TMA 异步代理单元能立刻看到最新描述符。</li>
+<li>随后 <code>a_desc.load([offs_am, kk * BLOCK_SIZE_K])</code> 直接发射单线程硬件 TMA 异步拷贝指令（<code>cp.async.bulk.tensor.2d.shared::cluster.global</code>），由硬件自动完成多维地址生成、SMEM Swizzle 排布与<strong>越界自动补零（Hardware OOB Zero-Fill）</strong>；写回阶段 <code>c_desc.store([offs_cm, offs_cn], c)</code> 亦由硬件自动屏蔽越界写入，彻底消除了基础版中手写越界 Mask 的寄存器与分支开销！</li>
+</ol>
+<h3 id="42-关键优化将描述符构造外提至-while-循环之外">4.2 关键优化：将描述符构造外提至 <code>while</code> 循环之外</h3>
+<p>对比基础版与 TMA 版内层结构可以发现一处极其精巧的差异：</p>
+<ul>
+<li>基础版 <code>grouped_matmul_kernel</code>：直接在 <code>for g</code> 下写 <code>while (...)</code>，每处理一个 Tile 都重复加载 <code>lda, ldb, ldc, a_ptr, b_ptr, c_ptr</code>。</li>
+<li>TMA 版 <code>grouped_matmul_tma_kernel</code>：在 <code>while</code> 外层增加了一层<strong>守卫条件（Guard <code>if</code>）</strong>：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> tile_idx &gt;= last_problem_end <span class="hljs-keyword">and</span> tile_idx &lt; last_problem_end + num_tiles:
+    lda = tl.load(g_lds + g * <span class="hljs-number">3</span>)
+    ...
+    a_desc = tl.make_tensor_descriptor(...)
+    b_desc = tl.make_tensor_descriptor(...)
+    c_desc = tl.make_tensor_descriptor(...)
+
+    <span class="hljs-keyword">while</span> (tile_idx &gt;= last_problem_end <span class="hljs-keyword">and</span> tile_idx &lt; last_problem_end + num_tiles):
+        ...
+        tile_idx += NUM_SM
+</code></pre>
+<p>由于 <code>tensormap.replace</code> + <code>fence.proxy.tensormap</code> 存在数十至上百个周期的全局代理同步开销，将其外提至 <code>if</code> 分支内后，<strong>每个 CTA 对单个子问题 $g$ 最多只需构造一次 <code>a_desc / b_desc / c_desc</code></strong>；若该 CTA 在问题 $g$ 上连续负责 $m$ 个 Tile（$m = \lceil T_g / \text{NUM\_SM} \rceil$），描述符更新开销即被均摊为 $1/m$；若该 CTA 完全不参与问题 $g$，则连 1 次构造也不触发。</p>
+<h3 id="43-为什么-tma-版要求输入-b-转置为-n-k-并计算-tldota-bt">4.3 为什么 TMA 版要求输入 $B$ 转置为 <code>(N, K)</code> 并计算 <code>tl.dot(a, b.T)</code>？</h3>
+<p>观察 <code>group_gemm_tma_fn</code> 第 341–343 行：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">assert</span> A.shape[<span class="hljs-number">1</span>] == B.shape[<span class="hljs-number">1</span>]
+M, K = A.shape
+N, K = B.shape
+</code></pre>
+<p>与基础版 <code>A: (M, K), B: (K, N)</code> 不同，TMA 版要求将 $B$ 预先转置并连续化为 <code>B_T = B.T.contiguous()</code>（形状 <code>(N, K)</code>，步长 <code>[ldb, 1]</code>），并在内循环执行 <code>accumulator += tl.dot(a, b.T)</code>。背后有两条硬核硬件约束：</p>
+<ol>
+<li><strong>Hopper WGMMA 的操作数主序约束（尤其是 FP8）</strong>：Hopper 的第四代张量核指令 <code>wgmma.mma_async</code> 对 <strong>FP8（<code>tl.float8e4nv</code> / <code>e4m3</code>）</strong> 矩阵乘强制要求两个输入矩阵在共享内存中均为 <strong>$K$-主序（K-Major，即 TN 布局：$A$ 为行主序 $M \times K$，$B$ 为列主序 $K \times N$，等价于行主序存储的 $B^T \in \mathbb{R}^{N \times K}$）</strong>。只有满足此布局，硬件才能零转置地将 SMEM Swizzle 块直接馈入 WGMMA 阵列。</li>
+<li><strong>TMA 硬件内维 16 字节连续对齐要求</strong>：TMA 2D 拷贝要求最内维（步长为 1 的维度）连续且行步长 <code>stride(0)</code> 对齐至 16 字节。令 $A$ 和 $B^T$ 的内维均为 $K$，使两者均能以最大带宽沿 $K$ 维连续加载 <code>BLOCK_SIZE_K</code>（64 或 128 元素，对应 FP16 下 128B/256B 或 FP8 下 64B/128B，完美匹配 128B Cache Line 与 SMEM Swizzle 粒度）。</li>
+</ol>
+<div class="callout"><p><strong>TMA 调优空间 <code>tma_configs</code> 背后的 SMEM 容量账本</strong></p>
+<p><code>tma_configs</code> 固定 <code>BM = 128</code>，搜索 <code>BN ∈ {128, 256}</code>、<code>BK ∈ {64, 128}</code>、<code>num_stages ∈ {3, 4}</code>、<code>num_warps ∈ {4, 8}</code>。以 FP16 下最大配置 <code>(BM=128, BN=256, BK=64, num_stages=4)</code> 核算单 CTA 共享内存占用：</p>
+<ul>
+<li>每级流水线操作数大小：$(128 \times 64 + 256 \times 64) \times 2\ \text{B} = 48\ \text{KB}$。</li>
+<li>4 级流水线总 SMEM：$4 \times 48\ \text{KB} = 192\ \text{KB} < 228\ \text{KB}$（H100 单 SM 最大共享内存上限），同时 <code>num_warps = 8</code> 恰好构成 <strong>2 个 Hopper Warpgroup（每组 4 Warps = 128 线程）</strong>，协同发射大尺寸 WGMMA 充分喂饱张量核。</li>
+</ul>
+</div>
+<hr>
+<h2 id="5-官方基准测试曲线深度解读与硬件归因">5. 官方基准测试曲线深度解读与硬件归因</h2>
+<p>结合官方源码中的两组 <code>@triton.testing.perf_report</code> 基准测试图表，我们从硬件执行特征逐点剖析每一处曲线走势与拐点。</p>
+<h3 id="51-基准一4-组方阵乘法benchmarksquarematrices">5.1 基准一：4 组方阵乘法（<code>benchmark_square_matrices</code>）</h3>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_08-grouped-gemm_001.png" alt="官方基准图 1：4 组 $N \times N$ FP16 方阵分组矩阵乘运行时间对比（纵轴 runtime(ms)，越低越快）。" loading="lazy" /><figcaption>官方基准图 1：4 组 $N \times N$ FP16 方阵分组矩阵乘运行时间对比（纵轴 runtime(ms)，越低越快）。</figcaption></figure>
+<p>观察图中两条曲线（横轴 $N \in \{128, 256, 512, 1024\}$，纵轴 <code>runtime(ms)</code>）：</p>
+<ul>
+<li><strong>$N = 128 \to 512$（中小矩阵区间）</strong>：cuBLAS 顺序执行耗时从约 <code>0.0226 ms</code> 缓升至 <code>0.0329 ms</code>，而 Triton Grouped GEMM 仅为 <code>0.0124 ms</code> 至 <code>0.0175 ms</code>，稳定取得 <strong>$1.8\times\text{–}1.9\times$ 加速</strong>。
+<ul>
+<li><strong>硬件归因</strong>：$N = 128$ 时，每个矩阵乘仅 $1\text{–}4$ 个 Tile，计算量仅 $2 \times 128^3 \approx 4.2\ \text{MFLOPs}$（GPU 纯计算不足 $1\ \mu\text{s}$），cuBLAS 曲线的 <code>0.0226 ms</code> 几乎完全由 <strong>4 次核函数启动与命令流间同步延迟</strong>主导；而 $N = 512$ 时，单问题 $16$ 个 Tile 远不足以填满 GPU，cuBLAS 受限于 4 波低利用率，Triton 通过单核发射合并 64 个 Tile 一次打满 SM。</li>
+</ul>
+</li>
+<li><strong>$N = 1024$（中大型矩阵）</strong>：cuBLAS 约 <code>0.0740 ms</code>，Triton 约 <code>0.0604 ms</code>（仍快约 <strong>$1.22\times$</strong>）。此时单个问题已有 $64$ 个 $128 \times 128$ Tile，计算时间占比上升，Launch 开销相对摊薄，但单核消除的跨问题尾部波次碎片（Tail Effect）依然带来超过 20% 的净收益。</li>
+</ul>
+<h3 id="52-基准二大权重窄批处理benchmarkbatches固定-n-8192-k-8192">5.2 基准二：大权重窄批处理（<code>benchmark_batches</code>，固定 $N = 8192, K = 8192$）</h3>
+<figure class="book-figure"><img src="../../assets/images/sphx_glr_08-grouped-gemm_002.png" alt="官方基准图 2：4 组 $M \times 8192 \times 8192$ FP16 分组矩阵乘随 $M$ 变化的运行时间对比（纵轴 runtime(ms)，越低越快）。" loading="lazy" /><figcaption>官方基准图 2：4 组 $M \times 8192 \times 8192$ FP16 分组矩阵乘随 $M$ 变化的运行时间对比（纵轴 runtime(ms)，越低越快）。</figcaption></figure>
+<p>这张图极具系统教学价值，呈现了三个截然不同的物理区间（类似 MoE 中专家权重 $8192 \times 8192$、每专家路由 $M$ 个 Token 的场景）：</p>
+<ol>
+<li><strong>$M = 128, 256$</strong>：cuBLAS（<code>0.45 ms</code> / <code>0.73 ms</code>）与 Triton（<code>0.44 ms</code> / <code>0.74 ms</code>）几乎持平。因为当 $M = 128, N = 8192$ 时，单个问题的 Tile 数已达 $1 \times 64 = 64$（采用 $128 \times 128$ 分块），且 $K = 8192$ 使单 Tile 耗时较长，Launch 延迟已被完全隐藏，双方均处于受权重矩阵 $B$ 访存带宽制约的 Memory-Bound 区间。</li>
+<li><strong>$M = 512$ 的剧烈跃升拐点（cuBLAS <code>2.13 ms</code> vs Triton <code>1.48 ms</code>，Triton 快 $1.44\times$）</strong>：
+<ul>
+<li><strong>硬件归因</strong>：当 $M = 512, N = 8192$ 时，采用 $128 \times 128$ 分块，单个 GEMM 产生 $4 \times 64 = 256$ 个 Tile。在 108 SM（A100）或 84/128 级并发 GPU 上，单个 GEMM 的 $256$ 个 Tile 跨越了整数波次边界（例如 $256 / 108 = 2.37 \Rightarrow$ <strong>3 波</strong>，第 3 波仅激活 40 个 SM，高达 63% 的 SM 处于尾部空转！），同时 cuBLASLt 启发式策略在 $M = 512$ 处切换至更重计算分块，导致 4 个独立 GEMM 累加了 4 次尾部浪费（共 $4 \times 3 = 12$ 波）。而 Triton Grouped GEMM 将 $4 \times 256 = 1024$ 个 Tile 拼在一起连续调度（$1024 / 108 = 9.48 \Rightarrow$ 仅 <strong>10 波</strong>，甚至在 <code>NUM_SM = 128</code> 下恰好整除为 <strong>8 个满波</strong>！），耗时保持完美的线性增长。</li>
+</ul>
+</li>
+<li><strong>$M = 1024$ 时 cuBLAS 反超（<code>2.64 ms</code> vs Triton <code>2.87 ms</code>）</strong>：
+<ul>
+<li><strong>硬件归因</strong>：当 $M = 1024$ 时，单个 GEMM 已有 $8 \times 64 = 512$ 个 Tile，计算彻底进入 Compute-Bound 与 L2 缓存带宽敏感区。回顾基础版 <code>grouped_matmul_kernel</code> 第 136–137 行：<pre><code class="hljs language-python">tile_m_idx = tile_idx_in_gemm // num_n_tiles
+tile_n_idx = tile_idx_in_gemm % num_n_tiles
+</code></pre>
+它使用的是<strong>朴素行优先（Row-Major）Tile 映射</strong>，完全没有应用 Tutorial 03 中的 <strong><code>GROUP_SIZE_M</code> L2 Cache Swizzling</strong>！由于 <code>num_n_tiles = 64</code> 很大，同一时间并发的 84–128 个 CTA 沿同一行扫过整个 $8192$ 宽的权重矩阵 $B$，导致 $B$ 的列块在 L2 Cache 中发生严重颠簸（Thrashing），而 cuBLAS 内置了精细的 L2 光栅化（Rasterization）与手工微调的汇编 Epilogue，因此在大矩阵区反超未做 Swizzle 的基础版 Triton。在自测题 3 中，我们将直接用 8 行 Triton 代码补齐 L2 Swizzling 解决这一差距。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="6-工业级对比cutlass-grouped-gemm-vs-triton-grouped-gemm">6. 工业级对比：CUTLASS Grouped GEMM vs Triton Grouped GEMM</h2>
+<p>在实际 LLM 推理框架（TensorRT-LLM、vLLM、SGLang、DeepSeek DeepGEMM）中，<strong>NVIDIA CUTLASS Grouped GEMM</strong> 与 <strong>Triton Grouped GEMM</strong> 是最主流的两条技术路线。下表从 8 个核心系统维度进行深度对比：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">CUTLASS Grouped GEMM（2.x / 3.x SM90+）</th>
+<th style="text-align:left">Triton Grouped GEMM（本教程及工业扩展）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>编程抽象与代码量</strong></td>
+<td style="text-align:left">C++ 模板元编程（<code>GemmGrouped</code> / SM90 <code>GemmUniversalAdapter</code> + <code>GroupProblemShape</code>），核心模板实例化与绑定常需 500–2000 行 C++</td>
+<td style="text-align:left">纯 Python <code>@triton.jit</code> 块级编程，核心调度 + 计算内核仅 ~60–100 行代码</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>问题调度策略</strong></td>
+<td style="text-align:left">持久化 CTA 循环；支持<strong>二分查找</strong>或线性推进定位问题边界；SM90 结合 Warp-Specialized Persistent Tile Scheduler 异步预取下一问题元数据</td>
+<td style="text-align:left">持久化 CTA 固定步长轮询（<code>tile_idx += NUM_SM</code>），线性扫描 <code>for g in range(group_size)</code>；可在 Triton 中按需改写为二分查找或原子计数</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>设备端 TMA 描述符更新</strong></td>
+<td style="text-align:left">专用 DMA Warp 使用 SMEM 暂存模板 + <code>tensormap.replace</code> 更新并由硬件管理多缓冲描述符环，零阻塞计算 Warpgroup</td>
+<td style="text-align:left">通过 <code>triton.set_allocator</code> + <code>tl.make_tensor_descriptor</code> 自动生成 GMEM 槽位更新与代理屏障，开发门槛极低</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L2 Cache 局部性（Swizzling）</strong></td>
+<td style="text-align:left">内置可配置 Threadblock Swizzle / L2 Rasterization（Along-M / Along-N），大矩阵下 L2 命中率极高</td>
+<td style="text-align:left">官方基础教程默认行优先（导致 $M=1024$ 处略输 cuBLAS），需手动加入 <code>GROUP_SIZE_M</code> 二维 Swizzle 映射</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Tensor Core 与流水线极限</strong></td>
+<td style="text-align:left">手工极致编排的 Hopper WGMMA + Producer/Consumer Warp Specialization + 寄存器重配（<code>setmaxnreg</code>）+ Ping-Pong 调度，逼近硬件 95%+ 峰值</td>
+<td style="text-align:left">依赖 Triton 编译器自动生成软件流水线与 TMA/WGMMA；常规场景可达 CUTLASS 85%–95%，极致 Hopper/Blackwell 场景需借助 Gluon 方言</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>越界处理与任意形状</strong></td>
+<td style="text-align:left">原生 Predicated Load/Store 或 TMA 硬件越界处理，完美支持任意不规则 MoE Token 数 $M_g$</td>
+<td style="text-align:left">基础版教程假设完整分块（需手工补 <code>mask</code>）；TMA 版借助硬件自动补零（但仍需内维步长 16B 对齐）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Epilogue 算子融合灵活性</strong></td>
+<td style="text-align:left">需编写复杂的 EVT（Epilogue Visitor Tree）C++ 模板树，开发与编译调试成本极高</td>
+<td style="text-align:left"><strong>压倒性优势</strong>：在 <code>tl.store</code> 前直接加 3–5 行 Python 即可融合 SwiGLU、GeLU、MoE Router 门控加权或动态 FP8 量化 Scale</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>编译耗时与生态适用性</strong></td>
+<td style="text-align:left">C++ 模板膨胀导致编译极慢（数分钟至数十分钟），适合固定标准算子库（如 TensorRT-LLM / vLLM 预编译 Wheel）</td>
+<td style="text-align:left">JIT 秒级编译，极其适合快速迭代新型 MoE 激活融合、自定义量化分组（如 MXFP4/FP8）与 Multi-LoRA 研究</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>延伸架构提示（Contiguous MoE Grouped GEMM vs Pointer-Array Grouped GEMM）</strong>：本教程展示的是最通用的<strong>指针数组型（Pointer-Array）Grouped GEMM</strong>，允许每个子问题 $(M_g, N_g, K_g)$ 三维全异且显存完全不连续。在现代 MoE 层中，所有专家的 $N, K$ 相同且激活张量经过 Token Permute 后常在显存中拼成一个大连续矩阵 $A \in \mathbb{R}^{M_{\text{total}} \times K}$（配合 <code>expert_offsets</code> 索引），权重打包为 3D 张量 $W \in \mathbb{R}^{E \times K \times N}$。此时只需 1 个偏移数组即可替代 <code>d_a_ptrs / d_b_ptrs / d_c_ptrs / d_g_lds</code>，并在设备端直接算出各专家起始地址，进一步降低元数据访存开销。</p>
+</blockquote>
+<hr>
+<h2 id="7-深度学习工程实战自测推导与计算">7. 深度学习工程实战自测（推导与计算）</h2>
+<details class="problem-details"><summary>自测题 1：MoE 路由 Token 分布 → Grouped GEMM 尺寸建模与波次量化（Wave Quantization）精确计算</summary><div class="details-body"><p><strong>题目背景</strong>
+某 Mixtral 风格 MoE 层部署在单卡 <strong>NVIDIA H100 SXM（$S = 132$ 个 SM，设单 SM 驻留 $c = 1$ 个 CTA，单波容量 $W = 132$）</strong> 上，包含 $G = 8$ 个专家，每个专家的前馈投影权重维度均为 $K = 4096, N = 4096$。某次推理 Batch 经 Top-2 Router 路由后，8 个专家实际收到的 Token 数高度倾斜：</p>
+<p>\[
+M = [45,\ 190,\ 12,\ 310,\ 88,\ 140,\ 260,\ 55]
+\]</p>
+<p>请计算并回答以下三个问题：</p>
+<ol>
+<li>若采用分块 $(B_M, B_N) = (128, 128)$，逐一计算各专家的 Tile 数 $T_g$；对比<strong>顺序 8 次独立 GEMM</strong>与<strong>单内核 Grouped GEMM</strong>的总波次数及平均 SM 利用率 $\eta$。</li>
+<li>计算上述 $(B_M, B_N) = (128, 128)$ 方案中，由于 $M_g$ 向上对齐至 $B_M$ 倍数而产生的<strong>填充浪费率（Padding Waste Ratio）</strong>。</li>
+<li>若将分块调整为 $(B_M, B_N) = (64, 128)$，重新计算总 Tile 数、波次数与填充浪费率，并分析为何小批量 MoE 场景中 <code>BLOCK_SIZE_M</code> 的选择存在&quot;计算密度 vs 填充浪费&quot;的权衡。</li>
+</ol>
+<hr>
+<p><strong>完整推导与解答</strong></p>
+<p><strong>1. $(B_M, B_N) = (128, 128)$ 下的波次与 SM 利用率对比</strong></p>
+<p>在 $N = 4096$ 下，每个专家在 $N$ 方向上的分块数恒为：</p>
+<p>\[
+N_{\text{tiles}} = \left\lceil \frac{4096}{128} \right\rceil = 32
+\]</p>
+<p>逐专家计算 $M_{\text{tiles}, g} = \lceil M_g / 128 \rceil$、$T_g = M_{\text{tiles}, g} \times 32$ 及独立执行波次数 $\lceil T_g / 132 \rceil$：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">专家 $g$</th>
+<th style="text-align:center">Token 数 $M_g$</th>
+<th style="text-align:center">$M_{\text{tiles}, g} = \lceil M_g / 128 \rceil$</th>
+<th style="text-align:center">输出 Tile 数 $T_g$</th>
+<th style="text-align:center">顺序执行波次 $\lceil T_g / 132 \rceil$</th>
+<th style="text-align:center">对齐后行数 $M_{\text{pad}, g}$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">E0</td>
+<td style="text-align:center">45</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">128</td>
+</tr>
+<tr>
+<td style="text-align:center">E1</td>
+<td style="text-align:center">190</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">256</td>
+</tr>
+<tr>
+<td style="text-align:center">E2</td>
+<td style="text-align:center">12</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">128</td>
+</tr>
+<tr>
+<td style="text-align:center">E3</td>
+<td style="text-align:center">310</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">96</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">384</td>
+</tr>
+<tr>
+<td style="text-align:center">E4</td>
+<td style="text-align:center">88</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">128</td>
+</tr>
+<tr>
+<td style="text-align:center">E5</td>
+<td style="text-align:center">140</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">256</td>
+</tr>
+<tr>
+<td style="text-align:center">E6</td>
+<td style="text-align:center">260</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">96</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">384</td>
+</tr>
+<tr>
+<td style="text-align:center">E7</td>
+<td style="text-align:center">55</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">128</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>合计</strong></td>
+<td style="text-align:center"><strong>1100</strong></td>
+<td style="text-align:center"><strong>14</strong></td>
+<td style="text-align:center"><strong>448</strong></td>
+<td style="text-align:center"><strong>8 波</strong></td>
+<td style="text-align:center"><strong>1792</strong></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>顺序 8 次独立 GEMM</strong>：
+<ul>
+<li>总波次数：$N_{\text{waves}}^{\text{seq}} = 8$ 波（因为每个专家的 $T_g \le 96 < 132$，每次 Launch 均吃满 1 个不满波次）。</li>
+<li>平均 SM 利用率：
+\[
+    \eta_{\text{seq}} = \frac{448}{8 \times 132} = \frac{448}{1056} \approx \mathbf{42.4\%}
+    \]
+超过一半的 SM 算力在 8 次尾部空转中被白白浪费，且还需承受 8 次 Kernel Launch 延迟。</li>
+</ul>
+</li>
+<li><strong>单内核 Grouped GEMM</strong>：
+<ul>
+<li>总 Tile 数：$T_{\text{total}} = 448$。</li>
+<li>总波次数：
+\[
+    N_{\text{waves}}^{\text{grouped}} = \left\lceil \frac{448}{132} \right\rceil = \lceil 3.394 \rceil = \mathbf{4\ \text{波}}
+    \]</li>
+<li>平均 SM 利用率：
+\[
+    \eta_{\text{grouped}} = \frac{448}{4 \times 132} = \frac{448}{528} \approx \mathbf{84.8\%}
+    \]</li>
+<li>仅消除波次量化一项，理论有效吞吐即实现 <strong>$8 / 4 = 2.0\times$</strong> 翻倍！</li>
+</ul>
+</li>
+</ul>
+<p><strong>2. $(B_M, B_N) = (128, 128)$ 的填充浪费率</strong></p>
+<p>实际有效 Token 总数为 $\sum M_g = 1100$，而 Tensor Core 实际执行的完整分块等效行数为 $\sum M_{\text{pad}, g} = 14 \times 128 = 1792$，因此填充浪费的无效算力占比为：</p>
+<p>\[
+\text{Waste}_{128} = 1 - \frac{1100}{1792} = \frac{692}{1792} \approx \mathbf{38.6\%}
+\]</p>
+<p><strong>3. 切换为 $(B_M, B_N) = (64, 128)$ 后的重算与权衡</strong></p>
+<p>各专家 $M_{\text{tiles}, g} = \lceil M_g / 64 \rceil$ 分别为：$[1, 3, 1, 5, 2, 3, 5, 1]$，合计 $\sum M_{\text{tiles}, g} = 21$，等效总行数 $21 \times 64 = 1344$：</p>
+<ul>
+<li>填充浪费率骤降至：
+\[
+  \text{Waste}_{64} = 1 - \frac{1100}{1344} = \frac{244}{1344} \approx \mathbf{18.2\%}
+  \]
+（无效 FLOPs 减少一半以上！）</li>
+<li>总 Tile 数：$21 \times 32 = 672$。注意由于每个 $64 \times 128$ Tile 的计算量恰好是 $128 \times 128$ 的一半，单波时长更短；此时波次数为 $\lceil 672 / 132 \rceil = \mathbf{6\ \text{波}}$（且 SM 利用率 $\eta = 672 / (6 \times 132) = \mathbf{84.8\%}$）。</li>
+<li><strong>有效耗时对比</strong>（忽略访存差异，按单位 $64 \times 128$ Tile 耗时 $\tau$、$128 \times 128$ 耗时 $2\tau$ 估算）：
+<ul>
+<li>$B_M = 128$ 方案：$4\ \text{波} \times 2\tau = 8\tau$；</li>
+<li>$B_M = 64$ 方案：$6\ \text{波} \times \tau = 6\tau$，反而快 <strong>$25\%$</strong>！</li>
+</ul>
+</li>
+<li><strong>工程权衡结论</strong>：减小 $B_M$ 会降低权重矩阵 $B$ 在寄存器/SMEM 内的复用率（算术强度 $\text{AI} \propto \frac{B_M B_N}{B_M + B_N}$ 下降），但大幅压缩了 MoE 稀疏小专家的尾部填充浪费。因此在大规模 MoE 推理（如 DeepSeek-V3 / vLLM）中，常根据路由后的平均每专家 Token 数动态选择 $B_M \in \{16, 32, 64, 128\}$，甚至支持按专家粒度分组（小专家走 $B_M=16/32$，大专家走 $B_M=128$）。</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>自测题 2：持久调度循环的跨问题边界追踪与 TMA 描述符构造次数精算</summary><div class="details-body"><p><strong>题目背景</strong>
+沿用官方正确性测试的 4 组异构方阵尺寸 <code>group_m = group_n = group_k = [1024, 512, 256, 128]</code>，取 <code>BLOCK_SIZE_M = 128, BLOCK_SIZE_N = 128</code>，假设本次启动的持久化网格大小为 <code>NUM_SM = 32</code>（即共启动 32 个 CTA，编号 <code>0..31</code>）。</p>
+<ol>
+<li>完整手推 <strong>CTA 0</strong>（<code>program_id(0) = 0</code>）和 <strong>CTA 20</strong>（<code>program_id(0) = 20</code>）在整个 Kernel 生命周期中依次执行的所有 <code>(g, tile_idx, tile_m_idx, tile_n_idx)</code> 四元组轨迹。</li>
+<li>分别统计在 <code>grouped_matmul_tma_kernel</code> 中，CTA 0 与 CTA 20 各自调用了多少次 <code>tl.make_tensor_descriptor</code>（每次命中构造 <code>a_desc, b_desc, c_desc</code> 计 3 次）？而在基础版 <code>grouped_matmul_kernel</code> 中，它们各自加载了多少次 <code>a_ptr / b_ptr / c_ptr</code>？</li>
+<li>给出任意 CTA $p \in [0, \text{NUM\_SM})$ 对问题 $g$（区间 $[L_g, R_g)$）<strong>恰好构造 0 次 TMA 描述符</strong>的充要数学条件。</li>
+</ol>
+<hr>
+<p><strong>完整推导与解答</strong></p>
+<p>首先明确 4 个问题的全局 Tile 区间与局部行宽 <code>num_n_tiles</code>：</p>
+<ul>
+<li>$g = 0$（$1024 \times 1024$）：<code>num_m_tiles = 8, num_n_tiles = 8, num_tiles = 64</code>，区间 $[0, 64)$。</li>
+<li>$g = 1$（$512 \times 512$）：<code>num_m_tiles = 4, num_n_tiles = 4, num_tiles = 16</code>，区间 $[64, 80)$。</li>
+<li>$g = 2$（$256 \times 256$）：<code>num_m_tiles = 2, num_n_tiles = 2, num_tiles = 4</code>，区间 $[80, 84)$。</li>
+<li>$g = 3$（$128 \times 128$）：<code>num_m_tiles = 1, num_n_tiles = 1, num_tiles = 1</code>，区间 $[84, 85)$。</li>
+</ul>
+<p>总 Tile 数 $T_{\text{total}} = 85$，步长 <code>NUM_SM = 32</code>。</p>
+<p><strong>1. CTA 0 与 CTA 20 的完整执行轨迹</strong></p>
+<ul>
+<li>
+<p><strong>CTA 0</strong>（访问全局序列 $0, 32, 64, 96\text{（越界结束）}$）：</p>
+<ol>
+<li>$g = 0$，区间 $[0, 64)$：
+<ul>
+<li><code>tile_idx = 0</code>：局部编号 <code>0 - 0 = 0</code>，<code>tile_m_idx = 0 // 8 = 0</code>，<code>tile_n_idx = 0 % 8 = 0</code> $\Rightarrow$ <strong><code>(g=0, tile_idx=0, m=0, n=0)</code></strong>；推进 <code>tile_idx = 32</code>。</li>
+<li><code>tile_idx = 32</code>（仍在 $[0, 64)$ 内）：局部编号 <code>32</code>，<code>tile_m_idx = 32 // 8 = 4</code>，<code>tile_n_idx = 32 % 8 = 0</code> $\Rightarrow$ <strong><code>(g=0, tile_idx=32, m=4, n=0)</code></strong>；推进 <code>tile_idx = 64</code>。退出 <code>while</code>。</li>
+</ul>
+</li>
+<li>$g = 1$，区间 $[64, 80)$：
+<ul>
+<li><code>tile_idx = 64</code>：局部编号 <code>64 - 64 = 0</code>，<code>tile_m_idx = 0 // 4 = 0</code>，<code>tile_n_idx = 0 % 4 = 0</code> $\Rightarrow$ <strong><code>(g=1, tile_idx=64, m=0, n=0)</code></strong>；推进 <code>tile_idx = 96</code>。退出 <code>while</code>。</li>
+</ul>
+</li>
+<li>$g = 2$（$[80, 84)$）与 $g = 3$（$[84, 85)$）：<code>tile_idx = 96 &gt;= 84</code> 且 <code>&gt;= 85</code>，直接跳过。</li>
+</ol>
+</li>
+<li>
+<p><strong>CTA 20</strong>（访问全局序列 $20, 52, 84, 116\text{（越界结束）}$）：</p>
+<ol>
+<li>$g = 0$，区间 $[0, 64)$：
+<ul>
+<li><code>tile_idx = 20</code>：局部编号 <code>20</code>，<code>m = 20 // 8 = 2, n = 20 % 8 = 4</code> $\Rightarrow$ <strong><code>(g=0, tile_idx=20, m=2, n=4)</code></strong>；推进 <code>tile_idx = 52</code>。</li>
+<li><code>tile_idx = 52</code>：局部编号 <code>52</code>，<code>m = 52 // 8 = 6, n = 52 % 8 = 4</code> $\Rightarrow$ <strong><code>(g=0, tile_idx=52, m=6, n=4)</code></strong>；推进 <code>tile_idx = 84</code>。退出 <code>while</code>。</li>
+</ul>
+</li>
+<li>$g = 1$（$[64, 80)$）：<code>tile_idx = 84 &gt;= 80</code>，<strong>跳过整个问题 1</strong>！</li>
+<li>$g = 2$（$[80, 84)$）：<code>tile_idx = 84 &gt;= 84</code>，<strong>跳过整个问题 2</strong>！</li>
+<li>$g = 3$（$[84, 85)$）：
+<ul>
+<li><code>tile_idx = 84</code>：局部编号 <code>84 - 84 = 0</code>，<code>m = 0, n = 0</code> $\Rightarrow$ <strong><code>(g=3, tile_idx=84, m=0, n=0)</code></strong>；推进 <code>tile_idx = 116</code>。退出 <code>while</code>。</li>
+</ul>
+</li>
+</ol>
+</li>
+</ul>
+<p><strong>2. 描述符构造次数与指针加载次数对比</strong></p>
+<ul>
+<li><strong>CTA 0</strong>（命中问题 $g \in \{0, 1\}$，共处理 3 个 Tile）：
+<ul>
+<li><code>grouped_matmul_tma_kernel</code>：外提 <code>if</code> 仅在 $g = 0$ 和 $g = 1$ 处各触发 1 次，共调用 $2 \times 3 = \mathbf{6}$ 次 <code>tl.make_tensor_descriptor</code>（在 $g=0$ 的 2 个 Tile 间复用了同一组描述符）。</li>
+<li><code>grouped_matmul_kernel</code>：指针加载位于 <code>while</code> 内部，3 个 Tile 每次均加载 3 个指针，共 $3 \times 3 = \mathbf{9}$ 次指针加载。</li>
+</ul>
+</li>
+<li><strong>CTA 20</strong>（命中问题 $g \in \{0, 3\}$，跳过 $g = 1, 2$，共处理 3 个 Tile）：
+<ul>
+<li><code>grouped_matmul_tma_kernel</code>：同样仅触发 2 次外提 <code>if</code>，共 $2 \times 3 = \mathbf{6}$ 次 <code>tl.make_tensor_descriptor</code>，对跳过的 $g=1, 2$ 零描述符开销。</li>
+<li><code>grouped_matmul_kernel</code>：共 $3 \times 3 = \mathbf{9}$ 次指针加载。</li>
+</ul>
+</li>
+</ul>
+<p><strong>3. 构造 0 次 TMA 描述符的充要条件</strong></p>
+<p>CTA $p$ 覆盖的全局 Tile 集合为 $\{ p + k \cdot \text{NUM\_SM} \mid k \in \mathbb{Z}_{\ge 0} \}$。其在问题 $g$ 的区间 $[L_g, R_g)$ 内不命中任何 Tile（即构造 0 次描述符）当且仅当区间 $[L_g, R_g)$ 中不包含任何模 $\text{NUM\_SM}$ 余 $p$ 的整数。等价写成代数形式：</p>
+<p>\[
+\left\lceil \frac{L_g - p}{\text{NUM\_SM}} \right\rceil = \left\lceil \frac{R_g - p}{\text{NUM\_SM}} \right\rceil
+\]</p>
+<p>特别地，当问题规模小于并发 CTA 数（$T_g = R_g - L_g < \text{NUM\_SM}$）时，恰好有 $\text{NUM\_SM} - T_g$ 个 CTA 会自动跳过问题 $g$；而当 $T_g \ge \text{NUM\_SM}$ 时，所有 CTA 均至少命中 1 次并构造 1 组描述符。</p>
+</div></details>
+<details class="problem-details"><summary>自测题 3：面向生产环境的三大升级——L2 Swizzling、任意尺寸边界掩码与异构 $K_g$ 负载均衡</summary><div class="details-body"><p><strong>题目背景</strong>
+官方教程中的基础版 <code>grouped_matmul_kernel</code> 在三个方面做了简化：① 局部 Tile 坐标采用朴素行优先映射（导致 <code>benchmark_batches</code> 在 $M=1024, N=K=8192$ 处落后 cuBLAS）；② 假设完整分块，未加边界掩码；③ 采用静态轮询 <code>tile_idx += NUM_SM</code>，在组内各问题 $K_g$ 差异极大时可能引发严重的 SM 尾延迟。</p>
+<p>请分别给出这三项生产级改进的精确代码实现或调度策略与数学分析。</p>
+<hr>
+<p><strong>完整工程改进方案</strong></p>
+<p><strong>1. 补齐问题内 <code>GROUP_SIZE_M</code> L2 Cache Swizzling</strong></p>
+<p>将第 136–137 行的朴素行优先解码替换为 Tutorial 03 的二维分组光栅化映射（令 <code>GROUP_SIZE_M: tl.constexpr = 8</code>）：</p>
+<pre><code class="hljs language-python">tile_idx_in_gemm = tile_idx - last_problem_end
+num_pid_in_group = GROUP_SIZE_M * num_n_tiles
+group_id = tile_idx_in_gemm // num_pid_in_group
+first_pid_m = group_id * GROUP_SIZE_M
+group_size_m = tl.minimum(num_m_tiles - first_pid_m, GROUP_SIZE_M)
+tile_m_idx = first_pid_m + ((tile_idx_in_gemm % num_pid_in_group) % group_size_m)
+tile_n_idx = (tile_idx_in_gemm % num_pid_in_group) // group_size_m
+</code></pre>
+<ul>
+<li><strong>收益量化</strong>：在 $M = 1024, N = 8192$（<code>num_m_tiles = 8, num_n_tiles = 64</code>）下，朴素行优先的 64 个并发 CTA 读取 1 行 $A$ + 64 列 $B$（共 65 个 K-strip 块，权重 $B$ 复用率为 $1\times$）；引入 <code>GROUP_SIZE_M = 8</code> 后，同批 64 个并发 CTA 聚集在 $8 \times 8$ 的方阵子块内，仅读取 8 行 $A$ + 8 列 $B$（共 16 个 K-strip 块），<strong>L2 Cache 流量直降 $75\%$</strong>，直接抹平甚至反超大矩阵场景下的 cuBLAS 性能差距。</li>
+</ul>
+<p><strong>2. 补齐任意形状边界掩码（支持任意 MoE Token 数 $M_g$）</strong></p>
+<p>在非 TMA 内核中，必须对 $A, B$ 的读取附加 <code>mask</code> 与 <code>other=0.0</code>，并对 $C$ 的写回附加 <code>mask</code>（同时注意：<strong>一旦 $K_g$ 不是 16 的倍数，必须去掉或按运行时对齐条件审慎使用 <code>tl.multiple_of</code></strong>，防止生成非法越界向量化指令）：</p>
+<pre><code class="hljs language-python">offs_am = tile_m_idx * BLOCK_SIZE_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)
+offs_bn = tile_n_idx * BLOCK_SIZE_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+offs_k = tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_K)
+a_ptrs = a_ptr + offs_am[:, <span class="hljs-literal">None</span>] * lda + offs_k[<span class="hljs-literal">None</span>, :]
+b_ptrs = b_ptr + offs_k[:, <span class="hljs-literal">None</span>] * ldb + offs_bn[<span class="hljs-literal">None</span>, :]
+
+accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+<span class="hljs-keyword">for</span> kk <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, tl.cdiv(k, BLOCK_SIZE_K)):
+    k_remaining = k - kk * BLOCK_SIZE_K
+    a_mask = (offs_am[:, <span class="hljs-literal">None</span>] &lt; gm) &amp; (offs_k[<span class="hljs-literal">None</span>, :] &lt; k_remaining)
+    b_mask = (offs_k[:, <span class="hljs-literal">None</span>] &lt; k_remaining) &amp; (offs_bn[<span class="hljs-literal">None</span>, :] &lt; gn)
+    a = tl.load(a_ptrs, mask=a_mask, other=<span class="hljs-number">0.0</span>)
+    b = tl.load(b_ptrs, mask=b_mask, other=<span class="hljs-number">0.0</span>)
+    accumulator += tl.dot(a, b)
+    a_ptrs += BLOCK_SIZE_K
+    b_ptrs += BLOCK_SIZE_K * ldb
+
+c = accumulator.to(tl.float16)
+offs_cm = tile_m_idx * BLOCK_SIZE_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)
+offs_cn = tile_n_idx * BLOCK_SIZE_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+c_ptrs = c_ptr + ldc * offs_cm[:, <span class="hljs-literal">None</span>] + offs_cn[<span class="hljs-literal">None</span>, :]
+c_mask = (offs_cm[:, <span class="hljs-literal">None</span>] &lt; gm) &amp; (offs_cn[<span class="hljs-literal">None</span>, :] &lt; gn)
+tl.store(c_ptrs, c, mask=c_mask)
+</code></pre>
+<blockquote>
+<p><strong>TMA 路径的边界说明</strong>：<code>grouped_matmul_tma_kernel</code> 无需手写上述 <code>mask</code>，TMA 硬件会自动对超出 <code>shape=[gm, gk]</code>、<code>[gn, gk]</code> 的区域补零并丢弃越界 Store；但硬件强制要求 <code>a_ptr / b_ptr / c_ptr</code> 基址以及最外维步长 <code>lda * sizeof(dtype)</code>、<code>ldb * sizeof(dtype)</code>、<code>ldc * sizeof(dtype)</code> 为 <strong>16 字节的整数倍</strong>（即 FP16 下 <code>K</code> 和 <code>N</code> 需为 8 的倍数，FP8 下需为 16 的倍数）。</p>
+</blockquote>
+<p><strong>3. 异构 $K_g$ 导致的静态轮询长尾及缓解方案</strong></p>
+<p>假设 $G = 2$，问题 0 有 $T_0 = 32$ 个 Tile 且 $K_0 = 16384$（极重），问题 1 有 $T_1 = 64$ 个 Tile 且 $K_1 = 512$（极轻），并发 <code>NUM_SM = 64</code>：</p>
+<ul>
+<li>在静态轮询 <code>tile_idx += 64</code> 下：
+<ul>
+<li>CTA <code>0..31</code> 既拿到 1 个极重的 P0 Tile（$K = 16384$），推进 $+64$ 后在全局号 <code>64..95</code> <strong>又拿到 1 个 P1 Tile（$K = 512$）</strong>，总工作量 $16896$；</li>
+<li>CTA <code>32..63</code> 仅拿到 1 个极轻的 P1 Tile（全局号 <code>32..63</code>，工作量 $512$），完成后立刻闲置，导致严重的负载均衡失调！</li>
+</ul>
+</li>
+<li><strong>三种工业级缓解方案</strong>：
+<ol>
+<li><strong>长作业优先排序（Longest-K-First Sorting）</strong>：在主机端按 $K_g$ 降序排列问题元数据，避免轻作业排在重作业之后成为重 CTA 的二次尾块，代价为零核内开销。</li>
+<li><strong>全局原子计数器动态工作窃取（Atomic Work-Stealing）</strong>：将 <code>tile_idx += NUM_SM</code> 替换为设备端单一全局计数器 <code>tile_idx = tl.atomic_add(work_counter_ptr, 1)</code>，先干完轻 Tile 的 SM 立即窃取剩余重 Tile，彻底消除异构 $K_g$ 尾延迟（在每次 Tile 耗时 $> 2\ \mu\text{s}$ 时，一次 L2 原子加的数十纳秒开销可完全忽略）。</li>
+<li><strong>Blackwell 硬件 CLC 动态调度（Cluster Launch Control）</strong>：在 SM100 架构上，使用硬件级异步工作取消指令（详见 Gluon 12 教程）实现零原子竞争的硬件动态负载均衡。</li>
+</ol>
+</li>
+</ul>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../07-extern-functions/"><span class="pager-dir">← 上一节 (T07)</span><span class="pager-title">07 外部 Libdevice 函数</span></a>
+        <a class="pager-card next" href="../09-persistent-matmul/"><span class="pager-dir">下一节 (T09) →</span><span class="pager-title">09 持久 GEMM 与 TMA 流水线</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-为什么顺序-for-循环调用-torchmatmul-会拖垮-gpu">1. 为什么顺序 for 循环调用 torch.matmul 会拖垮 GPU？</a></li><li class="toc-h3"><a href="#11-瓶颈一cpu-核函数启动延迟kernel-launch-overhead">1.1 瓶颈一：CPU 核函数启动延迟（Kernel Launch Overhead）</a></li><li class="toc-h3"><a href="#12-瓶颈二gpu-sm-波次量化与利用率坍塌wave-quantization-amp-tail-effect">1.2 瓶颈二：GPU SM 波次量化与利用率坍塌（Wave Quantization &amp;amp; Tail Effect）</a></li><li class="toc-h2"><a href="#2-持久单内核动态-tile-循环深度解剖">2. 持久单内核动态 Tile 循环深度解剖</a></li><li class="toc-h3"><a href="#21-核心状态机逐行追踪">2.1 核心状态机逐行追踪</a></li><li class="toc-h3"><a href="#22-异构尺寸-tile-在-sm-间的调度时间线ascii-图解">2.2 异构尺寸 Tile 在 SM 间的调度时间线（ASCII 图解）</a></li><li class="toc-h2"><a href="#3-设备端指针维度表索引与内存工程陷阱">3. 设备端指针/维度表索引与内存工程陷阱</a></li><li class="toc-h3"><a href="#31-设备端元数据布局与二级指针解引用">3.1 设备端元数据布局与二级指针解引用</a></li><li class="toc-h3"><a href="#32-教学源码中的三个真实生产陷阱production-gotchas">3.2 教学源码中的三个真实生产陷阱（Production Gotchas）</a></li><li class="toc-h2"><a href="#4-hopper-tma-加速变体与设备端描述符更新">4. Hopper TMA 加速变体与设备端描述符更新</a></li><li class="toc-h3"><a href="#41-全局临时显存分配器与-ptx-描述符生命周期">4.1 全局临时显存分配器与 PTX 描述符生命周期</a></li><li class="toc-h3"><a href="#42-关键优化将描述符构造外提至-while-循环之外">4.2 关键优化：将描述符构造外提至 while 循环之外</a></li><li class="toc-h3"><a href="#43-为什么-tma-版要求输入-b-转置为-n-k-并计算-tldota-bt">4.3 为什么 TMA 版要求输入 $B$ 转置为 (N, K) 并计算 tl.dot(a, b.T)？</a></li><li class="toc-h2"><a href="#5-官方基准测试曲线深度解读与硬件归因">5. 官方基准测试曲线深度解读与硬件归因</a></li><li class="toc-h3"><a href="#51-基准一4-组方阵乘法benchmarksquarematrices">5.1 基准一：4 组方阵乘法（benchmark_square_matrices）</a></li><li class="toc-h3"><a href="#52-基准二大权重窄批处理benchmarkbatches固定-n-8192-k-8192">5.2 基准二：大权重窄批处理（benchmark_batches，固定 $N = 8192, K = 8192$）</a></li><li class="toc-h2"><a href="#6-工业级对比cutlass-grouped-gemm-vs-triton-grouped-gemm">6. 工业级对比：CUTLASS Grouped GEMM vs Triton Grouped GEMM</a></li><li class="toc-h2"><a href="#7-深度学习工程实战自测推导与计算">7. 深度学习工程实战自测（推导与计算）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

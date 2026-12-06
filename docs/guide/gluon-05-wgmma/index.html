@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 05：Hopper Warpgroup 矩阵乘（WGMMA）与深度流水线编排 · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="4-Warp 协同异步 MMA、NVMMASharedLayout 描述符、wait_group 重叠与寄存器累加布局" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../gluon-05-wgmma/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link active" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G05 · 交互精学版</div>
+        <h1 class="chapter-title">Gluon 05：Hopper Warpgroup 矩阵乘（WGMMA）与深度流水线编排</h1>
+        <p class="chapter-subtitle">4-Warp 协同异步 MMA、NVMMASharedLayout 描述符、wait_group 重叠与寄存器累加布局</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../gluon-05-wgmma/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在 Hopper（SM90）架构之前，GPU 的矩阵乘累加指令（如 Ampere 的 <code>mma.sync</code>）以单个 Warp（32 线程）为执行粒度，且强制要求将操作数 $A$、$B$ 全部先从共享内存（SMEM）经由 <code>ldmatrix</code> 搬入寄存器堆（Register File, RF），再同步触发 Tensor Core 计算。当 Tensor Core 算力在 Hopper H100 上跃升至近 <strong>989 TFLOPS（FP16 稠密）</strong> 时，旧的“Warp 级同步 + 全 RF 供数”范式暴露出两大硬瓶颈：<strong>寄存器堆带宽与容量耗尽</strong>，以及<strong>同步发射导致的长延迟停顿</strong>。</p>
+<p>Hopper 引入的 <strong>WGMMA（Warpgroup Matrix Multiply-Accumulate，MMAv3）</strong> 彻底重构了张量核执行模型：它以 <strong>4 个 Warp（128 线程）组成的 Warpgroup</strong> 为协同发射单位，支持<strong>异步执行（<code>wgmma.mma_async</code>）</strong>，并且允许硬件直接通过 <strong>64 位共享内存矩阵描述符</strong>从 SMEM 读取操作数 $A$ 和 $B$，实现<strong>零寄存器加载（Zero RF Load）</strong>的同时将累加器 $D$ 保留在分布式寄存器堆中。本精学指南将从微架构数据通路、数学布局推导、内存一致性代理（Proxy）边界、异步提交组流水线以及 SM 资源占用率博弈五个维度，完整拆解 <code>gluon-05-wgmma</code> 的工程核心。</p>
+<hr>
+<h2 id="架构演进全景为什么需要-4-warp-异步-wgmma">架构演进全景：为什么需要 4-Warp 异步 WGMMA？</h2>
+<p>先通过下方的交互式微架构对比面板，观察从 Ampere（<code>cp.async + mma.sync</code>）到 Hopper（<code>TMA + WGMMA</code>）再到 Blackwell（<code>TMA + tcgen05</code>）的三代异步流水线演进，并拖动 <code>num_stages</code> 滑块直观测算不同缓冲深度对单 SM 共享内存容量的压力：</p>
+<div data-widget="triton-gluon-pipeline"></div>
+<p>从硬件微架构视角看，Hopper WGMMA 相对 Ampere <code>mma.sync</code> 的三项根本变革如下表所示：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">架构维度</th>
+<th style="text-align:left">Ampere (<code>mma.sync</code>, MMAv2)</th>
+<th style="text-align:left">Hopper (<code>wgmma.mma_async</code>, MMAv3)</th>
+<th style="text-align:left">硬件工程收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>执行协同粒度</strong></td>
+<td style="text-align:left">1 Warp（32 线程）</td>
+<td style="text-align:left"><strong>1 Warpgroup = 4 Warps（128 线程）</strong></td>
+<td style="text-align:left">单条指令覆盖 <code>64 × N × K</code> 大矩阵，摊薄发射开销并提高复用率</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>执行同步语义</strong></td>
+<td style="text-align:left">同步阻塞（指令完成前挂起 Warp）</td>
+<td style="text-align:left"><strong>异步非阻塞（Commit Group + Wait Group）</strong></td>
+<td style="text-align:left">允许 Tensor Core 计算与 TMA 访存、地址计算及后处理重叠</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>操作数 $A, B$ 来源</strong></td>
+<td style="text-align:left">$A \in \text{RF}, B \in \text{RF}$（需 <code>ldmatrix</code> 搬运）</td>
+<td style="text-align:left"><strong>SS 模式</strong>：$A \in \text{SMEM}, B \in \text{SMEM}$<br><strong>RS 模式</strong>：$A \in \text{RF}, B \in \text{SMEM}$</td>
+<td style="text-align:left"><strong>SS 模式实现操作数零 RF 加载</strong>，消除寄存器端口竞争与 <code>ldmatrix</code> 指令开销</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单指令 $N$ 维宽度</strong></td>
+<td style="text-align:left">固定 $n = 8$（如 <code>m16n8k16</code>）</td>
+<td style="text-align:left"><strong>可编程 $n \in \{8, 16, \dots, 256\}$</strong></td>
+<td style="text-align:left">$N$ 越大，单次读取 $A$ 复用次数越高，寄存器与 SMEM 带宽比越优</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>累加器 $C, D$ 驻留</strong></td>
+<td style="text-align:left">分布式 RF（每 Warp 独立）</td>
+<td style="text-align:left"><strong>分布式 RF（跨 4 Warp <code>NVMMADistributedLayout</code>）</strong></td>
+<td style="text-align:left">保留零延迟寄存器累加，但大 Tile 下仍受每线程 256 寄存器上限约束</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>核心架构洞察：为什么 WGMMA 能“零 RF 加载”读取 $A$ 和 $B$？</strong></p>
+<p>在 Ampere 上，计算一个 $128 \times 256 \times 64$ 的 FP16 分块需要将 $A$（16 KB）和 $B$（32 KB）反复切片并用 <code>ldmatrix</code> 装入寄存器，不仅消耗大量寄存器槽位，还会在每周期的 RF 读端口上引发严重 Bank 冲突。而在 Hopper SM 内部，Tensor Core 数据通路直接连接到了 Shared Memory 的交叉开关（Crossbar），<code>wgmma.mma_async</code> 仅需传入两个 64 位<strong>共享内存矩阵描述符（Matrix Descriptor）</strong>，即可由硬件状态机按 Swizzle 模式直接流式拉取 $A$、$B$ 进入脉动阵列，RF 只需专注存放累加器 $D$（以及 RS 模式下的 $A$）。</p>
+</div>
+<hr>
+<h2 id="wgmma-操作数模式ss-vs-rs与矩阵描述符剖析">WGMMA 操作数模式（SS vs RS）与矩阵描述符剖析</h2>
+<h3 id="1-ss-模式与-rs-模式的数据通路对比">1. SS 模式与 RS 模式的数据通路对比</h3>
+<p><code>warpgroup_mma(a, b, c)</code> 执行 $D = A \cdot B + C$，其硬件底层提供两种指令形态：</p>
+<ul>
+<li><strong>SS 模式（SMEM-SMEM，<code>LHS_IN_REG = False</code>）</strong>：$A$ 和 $B$ 均驻留在共享内存（<code>NVMMASharedLayout</code>），通过描述符传入 Tensor Core；$C/D$ 驻留在寄存器（<code>NVMMADistributedLayout</code>）。</li>
+<li><strong>RS 模式（Register-SMEM，<code>LHS_IN_REG = True</code>）</strong>：$A$ 驻留在寄存器（<code>DotOperandLayout</code>），$B$ 驻留在共享内存（<code>NVMMASharedLayout</code>）；$C/D$ 驻留在寄存器。<strong>注意：硬件不支持 $B$ 从寄存器传入（不存在 SR 或 RR 模式）。</strong></li>
+</ul>
+<pre><code class="hljs language-text">  [SS 模式: LHS_IN_REG = False]                   [RS 模式: LHS_IN_REG = True]
+  =============================                   ============================
+  SMEM (a_smem) ──(64b desc)──┐                   SMEM (a_smem) ─(ldmatrix)─&gt; RF (DotOperandLayout)
+                              ▼                                                   │
+  SMEM (b_smem) ──(64b desc)─►[ Hopper Tensor Core ]◄──(64b desc)── SMEM (b_smem) │
+                              ▲   (wgmma.mma_async)                               │
+                              │                                                   ▼
+  RF (c: NVMMADistributed) ───┴──► RF (d: NVMMADistributed) ◄─────── [ Hopper Tensor Core ]
+  (操作数 A/B 零 RF 占用!)                                            (适合 A 已在 RF 的融合场景)
+</code></pre>
+<p>这直接解释了教程中 <code>small_mma</code> 基准测试的反直觉细节：</p>
+<ul>
+<li>在纯 GEMM 中，数据由 TMA 搬入 SMEM，若强行设置 <code>LHS_IN_REG=True</code>，就会平白多出一条 <code>a = a_smem.load(a_reg_layout)</code>（底层生成多条 <code>ldmatrix</code>）指令与额外的寄存器占用，因此在 $N=128$ 时耗时从 <code>8.32 us</code> 微升至 <code>8.36 us</code>（在更大 Tile 下还会因寄存器压力诱发 Spill 或降 Occupancy）。</li>
+<li>相反，在 <strong>FlashAttention-3 的第二个 GEMM（$O = P \cdot V$）</strong> 或 <strong>权重量化反量化（W4A16）</strong> 中，左操作数 $P = \text{softmax}(QK^\top)$ 或反量化后的激活/权重原本就刚计算完停留在寄存器堆中；此时使用 <strong>RS 模式</strong>直接喂给 WGMMA，可省去一次 <code>RF -&gt; SMEM -&gt; fence_async_shared -&gt; WGMMA</code> 的往返延迟与共享内存容量开销。</li>
+</ul>
+<h3 id="2-nvmmasharedlayout-与-64-位共享内存矩阵描述符">2. <code>NVMMASharedLayout</code> 与 64 位共享内存矩阵描述符</h3>
+<p>为何教程中强调两行静态断言：</p>
+<pre><code class="hljs language-python">gl.static_assert(<span class="hljs-built_in">isinstance</span>(a_smem.<span class="hljs-built_in">type</span>.layout, gl.NVMMASharedLayout))
+gl.static_assert(<span class="hljs-built_in">isinstance</span>(b_smem.<span class="hljs-built_in">type</span>.layout, gl.NVMMASharedLayout))
+</code></pre>
+<p>因为在 Hopper 硬件层面，TMA 引擎与 WGMMA 引擎共享<strong>完全相同的 SMEM Swizzle 寻址硬件逻辑</strong>。WGMMA 接收的 64 位矩阵描述符（Matrix Descriptor）编码了以下关键位域：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">描述符位域</th>
+<th style="text-align:left">硬件含义</th>
+<th style="text-align:left">在 Gluon 中的对应机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Start Address</strong></td>
+<td style="text-align:left">共享内存基址（按 16 字节对齐右移 4 位）</td>
+<td style="text-align:left"><code>a_smem</code> / <code>a_smem.index(index)</code> 的首地址</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LBO (Leading Dim Byte Offset)</strong></td>
+<td style="text-align:left">主维方向跨 Core Matrix 步长（字节）</td>
+<td style="text-align:left">由 <code>NVMMASharedLayout</code> 块形状与主序决定</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SBO (Stride Dim Byte Offset)</strong></td>
+<td style="text-align:left">次维方向跨 Core Matrix 步长（字节）</td>
+<td style="text-align:left">同上，用于支持任意 2D 分块步进</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Swizzle Mode</strong></td>
+<td style="text-align:left"><code>None</code> / <code>32B</code> / <code>64B</code> / <code>128B</code> 异或交织模式</td>
+<td style="text-align:left"><code>NVMMASharedLayout.get_default_for</code> 自动选择无 Bank 冲突的最宽 Swizzle（通常为 128B）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Matrix Base Offset</strong></td>
+<td style="text-align:left">Swizzle 初始相位偏移</td>
+<td style="text-align:left">当缓冲区基址非 1024B 对齐时硬件自动修正</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>零拷贝转置视图（<code>b = b_smem.permute((1, 0))</code>）的底层本质</strong>：
+当 <code>TRANSPOSE_B=True</code> 时，全局内存中的 $B$ 形状为 <code>[N, K]</code>（行优先，即 $K$ 维连续，称作 <strong>K-major</strong>）。TMA 直接以 <code>[BLOCK_N, BLOCK_K]</code> 的形状将它搬入 <code>b_smem</code>；随后 <code>b_smem.permute((1, 0))</code> 在编译期仅交换张量逻辑维度并翻转描述符/指令上的 <code>trans_b</code> 标志位，<strong>不发射任何一条共享内存拷贝或重排指令</strong>。Tensor Core 硬件原生支持 16-bit 浮点（FP16/BF16）的 K-major 与 MN-major 两种输入主序（注：对于 FP8/INT8 等 8-bit 类型，Hopper WGMMA 硬件仅支持 K-major，若遇到 MN-major 则必须在 SMEM 或寄存器侧显式转置）。</p>
+<hr>
+<h2 id="数学推导instrshapewarpsperctamaxn-与寄存器分布">数学推导：<code>instr_shape</code>、<code>warps_per_cta</code>、<code>maxN</code> 与寄存器分布</h2>
+<p>教程中的三个 <code>@gluon.constexpr_function</code> 函数看起来只有二十行代码，但其背后浓缩了 Hopper WGMMA 指令集的全部几何与寄存器映射约束。下面我们逐条展开数学推导。</p>
+<h3 id="1-原子形状-m-n-k-的由来">1. 原子形状 <code>[m, n, k]</code> 的由来</h3>
+<p>在 PTX 层面，单条 Hopper 指令记作 <code>wgmma.mma_async.sync.aligned.m64nNkK</code>。而在 Gluon 的 <code>NVMMADistributedLayout(version=[3, 0], warps_per_cta=..., instr_shape=[m, n, k])</code> 中，<strong><code>m</code> 表示单个 Warp 承担的行数</strong>而非整个 Warpgroup 的行数：</p>
+<ol>
+<li><strong><code>m = 16</code> 与最小 $M = 64$ 约束</strong>：
+一个 Warpgroup 固定包含 4 个 Warp，在 $M$ 维纵向拼接（<code>warps_per_cta</code> 的最小不可分割原子是 <code>[4, 1]</code>）。每个 Warp 负责 $m = 16$ 行，因此一个 Warpgroup 单次原子操作精确覆盖：
+\[M_{\text{wg}} = 4 \times m = 4 \times 16 = 64 \text{ 行}\]
+这就是为何 WGMMA 要求 <code>num_warps &gt;= 4</code> 且分块维度 <code>BLOCK_M &gt;= 64</code>（若 <code>BLOCK_M &lt; 64</code>，部分 Warp 将越界或被迫广播，硬件不原生支持）。</li>
+<li><strong><code>k = 256 // bitwidth</code>（固定 32 字节宽度）</strong>：
+Hopper Tensor Core 每个周期阵列脉动宽度在 $K$ 维固定吞吐 <strong>256 bit（32 字节）</strong>：
+<ul>
+<li>FP16 / BF16（16 bit）：$k = 256 / 16 = 16$；</li>
+<li>FP8 / INT8（8 bit）：$k = 256 / 8 = 32$；</li>
+<li>TF32（32 bit）：$k = 256 / 32 = 8$。
+注意在 RS 模式下，<code>DotOperandLayout</code> 的 <code>k_width = 32 // bitwidth</code> 表示单个 32-bit 通用寄存器沿 $K$ 维打包的元素个数（FP16 打包 2 个，FP8 打包 4 个）。</li>
+</ul>
+</li>
+<li><strong><code>warps_per_cta</code> 与 <code>maxN</code> 公式推导</strong>：
+设 CTA 共有 <code>num_warps</code> 个 Warp，分块大小为 <code>[BLOCK_M, BLOCK_N]</code>。
+<ul>
+<li>首先沿 $M$ 维最多能切分出 $\text{mReps} = \lceil \text{BLOCK\_M} / 16 \rceil$ 个 Warp 行槽位（每 Warp 16 行）；</li>
+<li>当 <code>num_warps &gt; mReps</code> 时（例如 <code>BLOCK_M = 64</code> 时 $\text{mReps} = 4$，但 <code>num_warps = 8</code>），多余的 Warp 必须沿 $N$ 维切分：
+\[\text{nReps} = \left\lceil \frac{\text{num\_warps}}{\text{mReps}} \right\rceil\]</li>
+<li>每个沿 $N$ 维切分的 Warpgroup 组只能拿到 $\text{BLOCK\_N} / \text{nReps}$ 列，因此单条 WGMMA 指令的 $n$ 绝不能超过每个 Warpgroup 实际拥有的列数（同时硬件最小 $n$ 为 8）：
+\[\text{maxN} = \max\left(\left\lfloor \frac{\text{BLOCK\_N}}{\text{nReps}} \right\rfloor, \; 8\right)\]</li>
+<li>最后在满足 $n \le \text{maxN}$ 且 $n \mid \text{BLOCK\_N}$（整除）的前提下，从 256 向下按步长 8 搜索最大的 $n$。</li>
+</ul>
+</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">分块配置 <code>(BLOCK_M, BLOCK_N)</code></th>
+<th style="text-align:center"><code>num_warps</code></th>
+<th style="text-align:center"><code>warps_per_cta</code></th>
+<th style="text-align:center"><code>mReps</code></th>
+<th style="text-align:center"><code>nReps</code></th>
+<th style="text-align:center"><code>maxN</code></th>
+<th style="text-align:center">最终 <code>instr_shape</code> (FP16)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>(64, 256)</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>[4, 1]</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>[16, 256, 16]</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(64, 256)</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>[4, 2]</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>[16, 128, 16]</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(128, 256)</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>[8, 1]</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>[16, 256, 16]</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(128, 128)</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>[4, 1]</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>[16, 128, 16]</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(128, 128)</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>[8, 1]</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>[16, 128, 16]</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-累加器-d-在寄存器堆中的精确分布nvmmadistributedlayout">2. 累加器 $D$ 在寄存器堆中的精确分布（<code>NVMMADistributedLayout</code>）</h3>
+<p>每个 <code>wgmma.mma_async</code> 原子结果尺寸为 $64 \times n$（FP32，4 字节/元素），由 1 个 Warpgroup（128 个线程）共同保存在寄存器中：</p>
+<ul>
+<li><strong>每个线程持有的 FP32 累加器寄存器数（单原子）</strong>：
+\[\text{regs\_per\_thread}_{\text{atom}} = \frac{64 \times n}{128} = \frac{n}{2}\]</li>
+<li><strong>整个分块 <code>[BLOCK_M, BLOCK_N]</code> 的每线程累加器寄存器数</strong>：
+\[\text{regs\_per\_thread}(D) = \frac{\text{BLOCK\_M} \times \text{BLOCK\_N}}{\text{num\_warps} \times 32}\]</li>
+</ul>
+<p>在每个 Warp（32 线程，覆盖 16 行 $\times n$ 列）内部，32 个线程按 <code>8 × 4</code> 二维排布（每 4 个连续线程覆盖 8 列中的连续元素，每个线程每 8 行、每 8 列持有 2 个连续 FP32 寄存器）：</p>
+<ul>
+<li>对于 <code>BLOCK_M = 64, BLOCK_N = 256, num_warps = 4</code>：每线程持有 $\frac{64 \times 256}{128} = 128$ 个 FP32 寄存器。加上约 16~24 个控制/地址寄存器，总计约 152 个寄存器/线程；每 CTA 总寄存器 $\approx 152 \times 128 = 19,456$，而 Hopper 单 SM 拥有 <strong>65,536 个 32-bit 寄存器</strong>，因此可轻松容纳 <strong>2 个常驻 CTA（<code>occupancy = 2</code>）</strong>！</li>
+<li>对于 <code>BLOCK_M = 128, BLOCK_N = 256, num_warps = 4</code>：仅累加器就需要 $\frac{128 \times 256}{128} = 256$ 个寄存器/线程，触及 NVIDIA 架构<strong>单线程硬上限 256 寄存器</strong>（必然触发严重的 Local Memory Register Spill），所以必须将 <code>num_warps</code> 翻倍至 <code>8</code>（每线程降至 128 寄存器），但此时每 CTA 总寄存器达 $\sim 38\text{K}$，单 SM 只能放下 1 个 CTA（<code>occupancy = 1</code>）。</li>
+</ul>
+<hr>
+<h2 id="内存一致性模型generic-proxy-vs-async-proxy-与-ssa-依赖链">内存一致性模型：Generic Proxy vs Async Proxy 与 SSA 依赖链</h2>
+<p>在 Gluon 中编写正确的 Hopper 异步内核，最容易引入隐蔽数据竞争（Data Race）或编译期指令重排错误的两个地方是 <strong>Proxy Fence</strong> 与 <strong><code>deps</code> SSA 依赖串接</strong>。</p>
+<h3 id="1-共享内存双代理dual-proxy屏障矩阵">1. 共享内存双代理（Dual Proxy）屏障矩阵</h3>
+<p>Hopper 的共享内存子系统同时服务两类访存代理：</p>
+<ul>
+<li><strong>Generic Proxy（通用代理）</strong>：线程执行常规 <code>ld.shared</code> / <code>st.shared</code> / <code>ldmatrix</code>（对应 Gluon 的 <code>smem.load(...)</code> 与 <code>smem.store(...)</code>）；</li>
+<li><strong>Async Proxy（异步代理）</strong>：硬件异步引擎执行 TMA（<code>tma.async_load</code> / <code>tma.async_store</code>）与 WGMMA（<code>warpgroup_mma</code>）。</li>
+</ul>
+<p>两类代理拥有独立的内存顺序域，跨越代理边界访问同一块 SMEM 时的同步规则如下表所示：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">前序操作（Producer）</th>
+<th style="text-align:left">后序操作（Consumer）</th>
+<th style="text-align:center">是否跨 Proxy？</th>
+<th style="text-align:left">必需的同步原语</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>tma.async_load</code>（Async 写）</td>
+<td style="text-align:left"><code>warpgroup_mma</code>（Async 读）</td>
+<td style="text-align:center">否（同属 Async）</td>
+<td style="text-align:left">仅需 <code>mbarrier.wait</code>，<strong>无需 <code>fence_async_shared()</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>b_smem.store(b)</code>（Generic 写）</td>
+<td style="text-align:left"><code>warpgroup_mma</code>（Async 读）</td>
+<td style="text-align:center"><strong>是（Generic → Async）</strong></td>
+<td style="text-align:left"><strong>必须</strong>插入 <code>fence_async_shared()</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>d_smem.store(d)</code>（Generic 写）</td>
+<td style="text-align:left"><code>tma.async_store</code>（Async 读）</td>
+<td style="text-align:center"><strong>是（Generic → Async）</strong></td>
+<td style="text-align:left"><strong>必须</strong>插入 <code>fence_async_shared()</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>warpgroup_mma</code>（Async 读 SMEM）</td>
+<td style="text-align:left"><code>b_smem.store(b)</code>（Generic 写）</td>
+<td style="text-align:center">是（Async 读 → Generic 写）</td>
+<td style="text-align:left"><code>warpgroup_mma_wait(0)</code> 即保证读完成，可直接写</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>a = a_smem.load(...)</code> → <code>warpgroup_mma(a, ...)</code></td>
+<td style="text-align:left"><code>tma.async_load(..., a_smem)</code>（Async 写）</td>
+<td style="text-align:center">是（Generic 读 → Async 写）</td>
+<td style="text-align:left"><code>warpgroup_mma_wait(0)</code> 隐含前置 <code>load</code> 完成，<strong>无需 Fence</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-为什么必须使用-warpgroupmmainit-与-depsacc">2. 为什么必须使用 <code>warpgroup_mma_init</code> 与 <code>deps=(acc, )</code>？</h3>
+<p>观察流水线内核中的这两行关键代码：</p>
+<pre><code class="hljs language-python">acc = warpgroup_mma_init(gl.zeros((BLOCK_M, BLOCK_N), dtype=gl.float32, layout=mma_layout))
+...
+<span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, K, BLOCK_K):
+    ...
+    acc = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(acc, ))
+    acc = warpgroup_mma(a, b, acc, is_async=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>这背后是编译器 SSA（Static Single Assignment）数据流分析的严格要求：</p>
+<ol>
+<li><strong>类型闭环（<code>warpgroup_mma_init</code>）</strong>：在 MLIR/Gluon IR 中，异步 <code>warpgroup_mma(..., is_async=True)</code> 返回的是一个“在途异步张量句柄”，而在 <code>for</code> 循环的 <code>iter_args</code>（循环携带变量）里，进入第 0 次迭代前的初始值必须与循环体末尾传回的值具有完全一致的 IR 类型。<code>warpgroup_mma_init</code> 将普通寄存器张量包装为异步累加器令牌，使第 0 次迭代的 <code>warpgroup_mma_wait(0, deps=(acc, ))</code> 能以类型安全的方式直接退化为空操作（No-op）。</li>
+<li><strong>阻止编译器非法重排（<code>deps=(acc, )</code>）</strong>：WGMMA 的提交组队列状态是硬件隐式状态，对编译器优化器而言不可见。如果不把 <code>acc</code> 传入 <code>deps=(acc, )</code> 并接收返回值覆盖 <code>acc</code>，后端指令调度器可能将 <code>acc.to(dtype)</code> 或下一轮的 <code>warpgroup_mma</code> 提前调度到 <code>wgmma.wait_group</code> 之前，造成读出未计算完成的脏寄存器数据！</li>
+</ol>
+<div class="callout"><p><strong>高频工程陷阱：<code>use_acc=False</code> 的隐式清零技巧</strong></p>
+<p>在许多真实算子（如 FlashAttention 或 Persistent GEMM 切换新 Output Tile）中，初始化一个全零的 <code>gl.zeros((128, 256), gl.float32)</code> 会在循环前生成上百条 <code>MOV R_i, 0</code> 指令。Hopper WGMMA 的指令标志位原生支持 <strong><code>use_acc=False</code></strong>（对应 PTX <code>scale-d = 0</code>）：首轮 $k = 0$ 发射时将 <code>use_acc=False</code>，Tensor Core 硬件会直接跳过读取旧累加器 $C$ 并以 0 为初值写入 $D = A \cdot B$，既消除清零指令，又打破与前一个 Tile 累加器的假数据依赖（WAR/WAW）。</p>
+</div>
+<hr>
+<h2 id="warpgroupmmawaitnumoutstanding-流水线重叠机制详解"><code>warpgroup_mma_wait(num_outstanding)</code> 流水线重叠机制详解</h2>
+<p>在底层 PTX 中，每调用一次 <code>warpgroup_mma(..., is_async=True)</code>，Gluon 会依次发射：</p>
+<ol>
+<li><code>wgmma.fence.sync.aligned</code>（对齐 Warpgroup 内全部 128 个线程的累加器寄存器状态）；</li>
+<li>覆盖整个 <code>[BLOCK_M, BLOCK_N, BLOCK_K]</code> 的若干条 <code>wgmma.mma_async.sync.aligned</code> 指令；</li>
+<li><code>wgmma.commit_group.sync.aligned</code>（将这批指令打包提交为一个 Commit Group，压入硬件 FIFO 队列）。</li>
+</ol>
+<p>随后，<code>warpgroup_mma_wait(num_outstanding=N)</code> 发射 <code>wgmma.wait_group.sync.aligned N</code>，语义为：<strong>阻塞直到硬件队列中未完成的 Commit Group 数量 $\le N$</strong>。</p>
+<p>下面用精确的时间轴 ASCII 图对比<strong>三种</strong>流水线调度策略的硬件执行重叠情况：</p>
+<h3 id="策略-a基线同步版blockedmatmulkernel单缓冲零-cta-内重叠">策略 A：基线同步版（<code>blocked_matmul_kernel</code>，单缓冲，零 CTA 内重叠）</h3>
+<pre><code class="hljs language-text">时间轴 ──────────────────────────────────────────────────────────────────────►
+TMA 引擎  : [TMA Load k=0]              [TMA Load k=1]              [TMA Load k=2]
+mbarrier  :               ▼wait(0)                    ▼wait(1)                    ▼wait(0)
+TensorCore:                [WGMMA k=0]                 [WGMMA k=1]                 [WGMMA k=2]
+WGMMA wait:                           ▼wait(0)                    ▼wait(0)                    ▼wait(0)
+          └─ TMA 与 WGMMA 完全串行！仅靠 SM 上第 2 个 CTA (occupancy=2) 切换填充空泡 ─┘
+</code></pre>
+<h3 id="策略-b教程双缓冲版blockedmatmulpipelinedkernel先等后发重叠">策略 B：教程双缓冲版（<code>blocked_matmul_pipelined_kernel</code>，先等后发重叠）</h3>
+<p>通过将 <code>warpgroup_mma_wait(0)</code> 移到 <code>warpgroup_mma</code> 之前并引入双缓冲 <code>index ^= 1</code>，让第 $k$ 轮的 WGMMA 与第 $k+1$ 轮的 TMA 加载完全并行：</p>
+<pre><code class="hljs language-text">时间轴 ──────────────────────────────────────────────────────────────────────────────►
+槽位 index:   buf 0         buf 1                 buf 0                 buf 1
+TMA 引擎  : [TMA k=0]     [TMA k=1]             [TMA k=2]             [TMA k=3]
+mbarrier  :          ▼w0           ▼w1                   ▼w0                   ▼w1
+WGMMA wait:          (noop)         ▼wait(k=0)            ▼wait(k=1)            ▼wait(k=2)
+TensorCore:           [=== WGMMA k=0 ===]    [=== WGMMA k=1 ===]   [=== WGMMA k=2 ===]
+                               ▲                     ▲                     ▲
+                      TMA k=1 与 WGMMA k=0  TMA k=2 与 WGMMA k=1  TMA k=3 与 WGMMA k=2
+                      真正实现并发重叠！     真正实现并发重叠！     真正实现并发重叠！
+</code></pre>
+<p>注意此处为何可以安全复用单个 <code>bar</code> 且 <code>wait(num_outstanding=0)</code> 不会覆写正在被 WGMMA 读取的数据：</p>
+<ul>
+<li>当 <code>WGMMA k=0</code> 正在读取 <code>buf 0</code> 时，循环已执行 <code>index ^= 1</code>，因此 <code>TMA k=1</code> 写入的是 <strong><code>buf 1</code></strong>，无写后读（WAR）冲突；</li>
+<li>进入下一轮 <code>k=2</code> 之前，在 <code>k=1</code> 迭代内部就已经调用了 <code>warpgroup_mma_wait(0)</code>，<strong>保证了 <code>WGMMA k=0</code> 对 <code>buf 0</code> 的读取已经彻底结束</strong>，因此 <code>k=2</code> 的 TMA 覆写 <code>buf 0</code> 完全安全！</li>
+</ul>
+<h3 id="策略-c双向异步深度流水线多级-ring-buffer-numoutstanding-1-epilogue-重叠">策略 C：双向异步深度流水线（多级 Ring Buffer + <code>num_outstanding = 1</code> / Epilogue 重叠）</h3>
+<p>策略 B 的局限在于：<code>TMA k+1</code> 虽然与 <code>WGMMA k</code> 重叠了，但每个迭代内仍然要先同步 <code>mbarrier.wait</code> 等完 TMA 再发 WGMMA，若某次 TMA 遭遇 L2 Cache Miss 发生长尾抖动，Tensor Core 仍会短暂饥饿。在生产级 Hopper GEMM（也是教程结尾留下的进阶练习）中，会采用 <strong>3~4 级环形缓冲（Ring Buffer）</strong>：</p>
+<ul>
+<li>在 Prologue 预发射 $S - 1$ 轮 <code>tma.async_load</code>（各自绑定独立的 <code>mbarrier[slot]</code>）；</li>
+<li>主循环中只需等待最老的 <code>mbarrier[read_slot]</code>，立刻发射 <code>WGMMA</code>，随即在释放出的安全槽位上异步预发射未来的 <code>TMA k + S - 1</code>；</li>
+<li>甚至在存在多个独立累加器（如双 Warpgroup Ping-Pong 或 FlashAttention 的 $S$/$O$ 交替计算）时，设置 <code>warpgroup_mma_wait(num_outstanding=1)</code>，允许同时有 2 组 WGMMA 在硬件队列中无缝衔接，彻底消除发射空泡与 Epilogue 停顿。</li>
+</ul>
+<pre><code class="hljs language-text">时间轴 (3-Stage Ring Buffer: TMA 异步预取 + WGMMA 异步流水) ──────────────────────────►
+TMA 引擎  : [TMA k=0][TMA k=1][TMA k=2][TMA k=3][TMA k=4] ... (持续满载预取，隐藏 DRAM 长尾)
+TensorCore:          [WGMMA 0][WGMMA 1][WGMMA 2][WGMMA 3][WGMMA 4] ... (零空泡背靠背执行!)
+</code></pre>
+<hr>
+<h2 id="资源约束与实测性能剖析occupancy-vs-tile-size-博弈">资源约束与实测性能剖析：Occupancy vs Tile Size 博弈</h2>
+<p><code>05-wgmma.py</code> 最具实战价值的洞察之一，就是揭示了<strong>双缓冲如何触发 SMEM 占用率悬崖（Occupancy Cliff）</strong>。让我们直接对照公式核算单 SM 资源账单（Hopper H100 单 SM 拥有 <strong>228 KB 可配置 SMEM</strong> 与 <strong>65,536 个 32-bit 寄存器</strong>）：</p>
+<ol>
+<li><strong>共享内存账单</strong>（FP16 = 2 Bytes，且 <code>A/B</code> 的 SMEM 生命周期与 Epilogue 的 <code>c_smem</code> 不重叠，编译器可复用同一段地址空间）：
+\[\text{SMEM}_{\text{CTA}} = \max\Big( \text{num\_buffers} \times (M_B K_B + N_B K_B) \times 2, \; M_B N_B \times 2 \Big) + 1\text{ KB}\]</li>
+<li><strong>寄存器账单</strong>：
+\[\text{Regs}_{\text{CTA}} \approx M_B N_B + 16 \times (\text{num\_warps} \times 32), \quad \text{且 } \frac{M_B N_B}{\text{num\_warps} \times 32} < 256\]</li>
+<li><strong>单 Tile 算术强度（Arithmetic Intensity, 决定对 L2/HBM 带宽的压力）</strong>：
+\[\text{AI}_{\text{tile}} = \frac{2 M_B N_B K_B}{2 (M_B K_B + N_B K_B)} = \frac{M_B N_B}{M_B + N_B} \;\; [\text{FLOPs / Byte}]\]</li>
+</ol>
+<p>将上述三个公式套用到教程两次基准测试的关键配置上，性能胜负立刻一目了然：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">配置 <code>(BM, BN, BK, W)</code></th>
+<th style="text-align:center"><code>num_buffers</code></th>
+<th style="text-align:center"><code>A+B</code> SMEM</th>
+<th style="text-align:center"><code>C</code> SMEM</th>
+<th style="text-align:center">实际 Occupancy</th>
+<th style="text-align:center"><code>instr_n</code></th>
+<th style="text-align:center">Tile AI (FLOP/B)</th>
+<th style="text-align:center">实测算力 (TFLOPS)</th>
+<th style="text-align:left">瓶颈根因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>(64, 256, 128, 4)</code></td>
+<td style="text-align:center"><code>1</code>（基线）</td>
+<td style="text-align:center"><strong>80 KB</strong></td>
+<td style="text-align:center">32 KB</td>
+<td style="text-align:center"><strong>2</strong>（$160 \le 228$）</td>
+<td style="text-align:center">256</td>
+<td style="text-align:center">51.2</td>
+<td style="text-align:center"><strong>474.03</strong></td>
+<td style="text-align:left">基线最优：<code>n=256</code> 最大化 + 双 CTA 隐藏停顿</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(64, 256, 128, 4)</code></td>
+<td style="text-align:center"><code>2</code>（流水线）</td>
+<td style="text-align:center"><strong>160 KB</strong></td>
+<td style="text-align:center">32 KB</td>
+<td style="text-align:center"><strong>1</strong>（$320 > 228$！）</td>
+<td style="text-align:center">256</td>
+<td style="text-align:center">51.2</td>
+<td style="text-align:center"><strong>363.36</strong></td>
+<td style="text-align:left"><strong>掉下 Occupancy 悬崖</strong>！浪费 68 KB SMEM，暴跌 110 TFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(128, 256, 128, 8)</code></td>
+<td style="text-align:center"><code>2</code>（流水线）</td>
+<td style="text-align:center"><strong>192 KB</strong></td>
+<td style="text-align:center">64 KB</td>
+<td style="text-align:center"><strong>1</strong></td>
+<td style="text-align:center">256</td>
+<td style="text-align:center">85.3</td>
+<td style="text-align:center">426.06</td>
+<td style="text-align:left">算术强度最高但 <code>occ=1</code>，且 8 Warp 调度竞争略高</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong><code>(128, 128, 64, 4)</code></strong></td>
+<td style="text-align:center"><strong><code>2</code>（流水线）</strong></td>
+<td style="text-align:center"><strong>64 KB</strong></td>
+<td style="text-align:center">32 KB</td>
+<td style="text-align:center"><strong>2</strong>（$128 \le 228$）</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center"><strong>64.0</strong></td>
+<td style="text-align:center"><strong>495.31</strong></td>
+<td style="text-align:left"><strong>流水线最优</strong>：同时保住 <code>occ=2</code> + 更高 Tile AI (64 vs 51.2) + WGMMA/TMA 重叠！</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>通往更高算力（700+ TFLOPS）的演进路线</strong></p>
+<p>为什么本教程流水线版停留在 <strong>495 TFLOPS</strong>（约为 H100 FP16 理论峰值的 50%），距离 cuBLAS / 生产级 Gluon GEMM 还有差距？主要受限于四项尚未引入的技术（将在后续教程逐一解锁）：</p>
+<ol>
+<li><strong>L2 Cache Swizzle（PID 分组调度）</strong>：本例采用朴素行优先 <code>(pid_m, pid_n)</code>，导致大量 SM 同时请求不同的 $A/B$ 切片，L2 命中率低；</li>
+<li><strong>异步多级 TMA 预取（3–4 级 Ring Buffer）</strong>：当前 TMA 仍是迭代内同步等待，无法完全隐藏 DRAM 抖动；</li>
+<li><strong>Warp Specialization + <code>setmaxnreg</code>（见 Gluon 08）</strong>：将 1 个 Producer WarpGroup（缩减至 40 寄存器）与 2 个 Consumer WarpGroups（扩充至 232 寄存器）解耦，在单 SM 内用 Ping-Pong 调度彻底填满 Tensor Core；</li>
+<li><strong>Persistent Kernel（见 Gluon 07）</strong>：消除 CTA 启停开销与 Epilogue 写回时的 Wave Quantization 尾波空泡。</li>
+</ol>
+</div>
+<hr>
+<h2 id="深度推导与工程自测题">深度推导与工程自测题</h2>
+<details class="problem-details"><summary>练习 1：手算 <code>NVMMADistributedLayout</code> 的 <code>warps_per_cta</code>、<code>instr_shape</code> 与寄存器溢出边界</summary><div class="details-body"><p><strong>题目</strong>：
+假设在 Hopper GPU（单 SM 65,536 个 32-bit 寄存器，单线程上限 256 寄存器，单 SM 最大 SMEM 228 KB）上运行 WGMMA GEMM，请按 <code>05-wgmma.py</code> 中的推导规则计算以下三种配置的 <code>warps_per_cta</code>、<code>instr_shape = [m, n, k]</code>、每线程累加器寄存器数，并判断能否通过 <code>find_configs</code> 的资源检查：</p>
+<ol>
+<li><code>dtype = gl.float16</code>, <code>BLOCK_M = 64, BLOCK_N = 192, BLOCK_K = 64, num_warps = 8</code>；</li>
+<li><code>dtype = gl.float8e4nv</code>（8-bit）, <code>BLOCK_M = 128, BLOCK_N = 256, BLOCK_K = 128, num_warps = 4</code>；</li>
+<li><code>dtype = gl.float8e4nv</code>（8-bit）, <code>BLOCK_M = 128, BLOCK_N = 256, BLOCK_K = 128, num_warps = 8</code>（<code>num_buffers = 2</code>）。</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<p><strong>情况 1（FP16, <code>64 × 192 × 64</code>, <code>num_warps = 8</code>）</strong>：</p>
+<ul>
+<li><code>m = 16</code>, <code>k = 256 // 16 = 16</code>。</li>
+<li><code>warps_per_cta</code>：从 <code>[4, 1]</code> 起步，检查 <code>BLOCK_M &gt; 16 * 4</code>（$64 > 64$ 为 <code>False</code>），故沿 $N$ 维翻倍 $\implies$ <code>warps_per_cta = [4, 2]</code>。</li>
+<li><code>mReps = cdiv(64, 16) = 4</code>，<code>nReps = cdiv(8, 4) = 2</code>，$\text{maxN} = \max(192 // 2, 8) = 96$。</li>
+<li>检查 96 是否为 8 的倍数且整除 192：$192 \bmod 96 = 0$，故 <code>n = 96</code>，<code>instr_shape = [16, 96, 16]</code>。</li>
+<li>累加器寄存器/线程：$\frac{64 \times 192}{8 \times 32} = 48$ regs/thread（远低于 256 上限）。</li>
+<li>每 CTA 总寄存器 $\approx 64 \times 192 + 16 \times 256 = 16,384$，完全支持 <code>occupancy = 2</code>（甚至寄存器上支持 3）。</li>
+</ul>
+<p><strong>情况 2（FP8, <code>128 × 256 × 128</code>, <code>num_warps = 4</code>）</strong>：</p>
+<ul>
+<li>累加器为 FP32，所需每线程寄存器数为：
+\[\frac{128 \times 256}{4 \times 32} = \frac{32768}{128} = 256 \text{ regs/thread}\]</li>
+<li>触发硬约束 <code>acc_regs // num_warps // 32 &gt;= 256</code>！即使不计任何循环索引与地址变量也已耗尽单线程全部 256 个物理寄存器，必然产生严重 Register Spill，被 <code>find_configs</code> 直接淘汰。</li>
+</ul>
+<p><strong>情况 3（FP8, <code>128 × 256 × 128</code>, <code>num_warps = 8</code>, <code>num_buffers = 2</code>）</strong>：</p>
+<ul>
+<li><code>m = 16</code>, <code>k = 256 // 8 = 32</code>（FP8 单指令沿 $K$ 吞吐 32 个元素）。</li>
+<li><code>warps_per_cta</code>：从 <code>[4, 1]</code> 起步，$128 > 16 \times 4 = 64$ 为 <code>True</code>，沿 $M$ 维翻倍 $\implies$ <code>warps_per_cta = [8, 1]</code>。</li>
+<li><code>mReps = cdiv(128, 16) = 8</code>，<code>nReps = cdiv(8, 8) = 1</code>，$\text{maxN} = 256$；因 FP8 属于浮点类型，支持 <code>n = 256</code>（注意若是 INT8 则上限为 224 且无法整除 256，会回退到 <code>n = 128</code>！），故 FP8 下 <code>instr_shape = [16, 256, 32]</code>。</li>
+<li>累加器寄存器/线程：$\frac{128 \times 256}{8 \times 32} = 128$ regs/thread；每 CTA 总寄存器 $\approx 32768 + 16 \times 256 = 36,864 \le 65,536$，支持 <code>occupancy = 1</code>。</li>
+<li>SMEM 占用（FP8 = 1 Byte，输出假设 FP8）：
+<ul>
+<li>双缓冲 <code>A+B</code>：$2 \times (128 \times 128 + 256 \times 128) \times 1\text{ B} = 96\text{ KB}$；</li>
+<li>输出 <code>C</code>：$128 \times 256 \times 1\text{ B} = 32\text{ KB}$；</li>
+<li>$\max(96, 32) + 1 = 97\text{ KB} \le 227\text{ KB}$，轻松通过 <code>occupancy = 1</code> 检查（受寄存器 36.8K 限制无法达到 <code>occupancy = 2</code>，因为 $2 \times 36.8\text{K} > 65.5\text{K}$）。</li>
+</ul>
+</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>练习 2：为什么同样在 <code>occupancy = 2</code> 下，流水线版 <code>(128, 128, 64, 4)</code> 能击败 <code>(64, 256, 64, 4)</code> 接近 78 TFLOPS？</summary><div class="details-body"><p><strong>题目</strong>：
+观察流水线基准表中的两行 <code>occupancy = 2</code>、<code>num_warps = 4</code>、<code>BLOCK_K = 64</code> 配置：</p>
+<ul>
+<li>配置 X：<code>BLOCK_M = 64, BLOCK_N = 256, BLOCK_K = 64</code>（<code>instr_shape_n = 256</code>）$\rightarrow$ <strong>417.50 TFLOPS/s</strong>；</li>
+<li>配置 Y：<code>BLOCK_M = 128, BLOCK_N = 128, BLOCK_K = 64</code>（<code>instr_shape_n = 128</code>）$\rightarrow$ <strong>495.31 TFLOPS/s</strong>。</li>
+</ul>
+<p>明明配置 X 拥有更大的硬件指令宽度 <code>instr_shape_n = 256</code>，为何反而比 <code>instr_shape_n = 128</code> 的配置 Y 慢了 77.8 TFLOPS？请从<strong>访存总量（Tile 算术强度）</strong>与<strong>TMA 搬运时间 vs WGMMA 计算时间比值</strong>两方面做定量推导。</p>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>
+<p><strong>单 Tile 算术强度（单位计算量对应的全局/L2 内存流量）</strong>：
+两组配置每个输出 Tile 的总元素数完全相同：$M_B \times N_B = 16,384$，每次 $K$ 步（$K_B = 64$）的计算量也完全相同：
+\[\text{FLOPs}_{\text{step}} = 2 \times 16384 \times 64 = 2,097,152 \text{ FLOPs}\]
+但每步 TMA 需要从 L2/HBM 读取的字节数却截然不同：</p>
+<ul>
+<li><strong>配置 X（长条形 $64 \times 256$）</strong>：
+\[\text{Bytes}_X = (64 + 256) \times 64 \times 2\text{ B} = 40,960\text{ B} = 40\text{ KB} \implies \text{AI}_X = 51.2 \text{ FLOP/B}\]</li>
+<li><strong>配置 Y（正方形 $128 \times 128$）</strong>：
+\[\text{Bytes}_Y = (128 + 128) \times 64 \times 2\text{ B} = 32,768\text{ B} = 32\text{ KB} \implies \text{AI}_Y = 64.0 \text{ FLOP/B}\]
+对于整个 $8192 \times 8192 \times 16384$ 矩阵乘，<strong>正方形分块 Y 使总 TMA 搬运字节数直接减少了 $\frac{40 - 32}{40} = 20\%$！</strong>（由均值不等式 $M_B + N_B \ge 2\sqrt{M_B N_B}$，固定面积时正方形周长最小、数据复用率最高。）</li>
+</ul>
+</li>
+<li>
+<p><strong>指令效率饱和点与瓶颈转移</strong>：
+从前面 <code>small_mma</code> 的微基准结果可见，当 <code>instr_shape_n</code> 从 <code>64</code> 增至 <code>128</code> 时延迟已基本饱和（<code>8.32 us</code>），从 <code>128</code> 增至 <code>256</code> 带来的边际指令效率提升微乎其微（不足 1–2%）；而此时内核由于缺乏 L2 Swizzle 且 TMA 尚未多级异步预取，处于明显的<strong>访存带宽/延迟受限区间</strong>。配置 Y 减少 20% TMA 流量带来的收益，远超 <code>instr_shape_n</code> 从 256 降为 128 的微小开销，同时其双缓冲 SMEM 仅为 64 KB（配置 X 为 80 KB），为 L1/SMEM 划分留出更大余量，最终胜出近 78 TFLOPS。</p>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>练习 3：完成教程课后进阶题——设计“异步 TMA 多级预取 + 异步 WGMMA”双流水线主循环</summary><div class="details-body"><p><strong>题目</strong>：
+在 <code>blocked_matmul_pipelined_kernel</code> 结尾，官方留下一道进阶练习：“<em>Pipelining both the async TMA loads and the WGMMA is left as an exercise to the reader.</em>”
+请给出基于 <code>NUM_STAGES</code>（例如 <code>NUM_STAGES = 3</code> 或 <code>4</code>）环形缓冲区与 <code>mbarrier</code> 数组的 Gluon 双异步流水线主循环实现，并指出最容易踩坑的两个竞态条件（Race Condition）。</p>
+<p><strong>解答</strong>：</p>
+<p>核心设计原则：<strong>在 <code>TMA</code> 写入槽位 <code>write_idx</code> 之前，必须确认上一轮使用该槽位的 <code>WGMMA</code> 已经读完</strong>。当 <code>NUM_STAGES = S</code>（$S \ge 3$）时，我们同时保持最多 $S - 1$ 组在途 TMA 和 1 组在途 WGMMA：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">blocked_matmul_dual_pipelined_kernel</span>(<span class="hljs-params">
+    a_desc, b_desc, c_desc,
+    NUM_STAGES: gl.constexpr,  <span class="hljs-comment"># 例如 3 或 4</span>
+    num_warps: gl.constexpr,
+</span>):
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>]
+    dtype: gl.constexpr = a_desc.dtype
+    K = a_desc.shape[<span class="hljs-number">1</span>]
+    num_tiles_k = gl.cdiv(K, BLOCK_K)
+
+    <span class="hljs-comment"># 1. 分配 S 级环形缓冲与 S 个独立 mbarrier</span>
+    a_smem = gl.allocate_shared_memory(dtype, [NUM_STAGES] + a_desc.block_type.shape, a_desc.layout)
+    b_smem = gl.allocate_shared_memory(dtype, [NUM_STAGES] + b_desc.block_type.shape, b_desc.layout)
+    bars = gl.allocate_shared_memory(gl.int64, [NUM_STAGES, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> gl.static_range(NUM_STAGES):
+        mbarrier.init(bars.index(s), count=<span class="hljs-number">1</span>)
+
+    pid_m = gl.program_id(axis=<span class="hljs-number">0</span>)
+    pid_n = gl.program_id(axis=<span class="hljs-number">1</span>)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+    tile_bytes: gl.constexpr = a_desc.block_type.nbytes + b_desc.block_type.nbytes
+
+    <span class="hljs-comment"># 2. Prologue：预先异步发射前 (NUM_STAGES - 1) 个 K 分块的 TMA 加载</span>
+    prefetch_stages: gl.constexpr = NUM_STAGES - <span class="hljs-number">1</span>
+    <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> gl.static_range(prefetch_stages):
+        k_off = s * BLOCK_K
+        bar = bars.index(s)
+        mbarrier.expect(bar, tile_bytes)
+        tma.async_load(a_desc, [off_m, k_off], bar, a_smem.index(s))
+        tma.async_load(b_desc, [k_off, off_n], bar, b_smem.index(s))
+
+    mma_layout: gl.constexpr = pick_wgmma_layout(dtype, BLOCK_M, BLOCK_N, num_warps)
+    acc = warpgroup_mma_init(gl.zeros((BLOCK_M, BLOCK_N), dtype=gl.float32, layout=mma_layout))
+
+    read_slot = <span class="hljs-number">0</span>
+    read_phase = <span class="hljs-number">0</span>
+    write_slot = prefetch_stages  <span class="hljs-comment"># 初始指向空闲的最后一个槽位 (NUM_STAGES - 1)</span>
+
+    <span class="hljs-comment"># 3. 主循环：等待当前槽位 TMA -&gt; 发射下一未来槽位 TMA -&gt; 发射当前 WGMMA</span>
+    <span class="hljs-keyword">for</span> tile_k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, num_tiles_k):
+        <span class="hljs-comment"># 3a. 等待本轮消费槽位的 TMA 完成</span>
+        mbarrier.wait(bars.index(read_slot), phase=read_phase)
+
+        <span class="hljs-comment"># 3b. 确保上一个 WGMMA 完成（从而释放其占用的旧槽位，避免写覆盖正在读取的槽位）</span>
+        <span class="hljs-comment">#     当 NUM_STAGES &gt;= 3 且允许 1 个在途 WGMMA 时，可使用 num_outstanding=0（严格安全）</span>
+        <span class="hljs-comment">#     或配合写槽滞后 2 步使用 num_outstanding=1 实现双 WGMMA 队列重叠。</span>
+        acc = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(acc, ))
+
+        <span class="hljs-comment"># 3c. 为未来第 (tile_k + prefetch_stages) 块发射异步 TMA 预取（写入已释放的 write_slot）</span>
+        next_tile_k = tile_k + prefetch_stages
+        <span class="hljs-keyword">if</span> next_tile_k &lt; num_tiles_k:
+            k_next = next_tile_k * BLOCK_K
+            w_bar = bars.index(write_slot)
+            mbarrier.expect(w_bar, tile_bytes)
+            tma.async_load(a_desc, [off_m, k_next], w_bar, a_smem.index(write_slot))
+            tma.async_load(b_desc, [k_next, off_n], w_bar, b_smem.index(write_slot))
+
+        <span class="hljs-comment"># 3d. 发射本轮异步 WGMMA（与上面刚发射的 TMA 预取及此前在途的 TMA 完全并发）</span>
+        acc = warpgroup_mma(a_smem.index(read_slot), b_smem.index(read_slot), acc, is_async=<span class="hljs-literal">True</span>)
+
+        <span class="hljs-comment"># 3e. 推进环形指针；仅当 read_slot 回绕归 0 时翻转 read_phase</span>
+        read_slot = (read_slot + <span class="hljs-number">1</span>) % NUM_STAGES
+        <span class="hljs-keyword">if</span> read_slot == <span class="hljs-number">0</span>:
+            read_phase ^= <span class="hljs-number">1</span>
+        write_slot = (write_slot + <span class="hljs-number">1</span>) % NUM_STAGES
+
+    <span class="hljs-comment"># 4. Epilogue：排空最后一个 WGMMA，销毁屏障并写回 C</span>
+    acc = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(acc, ))
+    <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> gl.static_range(NUM_STAGES):
+        mbarrier.invalidate(bars.index(s))
+
+    c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+    c_smem.store(acc.to(dtype))
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], c_smem)
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+</code></pre>
+<p><strong>两大高频工程陷阱排查清单</strong>：</p>
+<ol>
+<li><strong>槽位写覆盖竞态（WAR Hazard）</strong>：若将 <code>tma.async_load(..., write_slot)</code> 放在 <code>warpgroup_mma_wait</code> 之前，当 <code>NUM_STAGES == 2</code> 时，<code>write_slot</code> 恰好是上一轮 WGMMA 仍在读取的缓冲区，会直接导致 TMA 覆盖 WGMMA 正在计算的输入！因此要么保持 <code>NUM_STAGES &gt;= 3</code> 且在发射 TMA 前等待足够老的 WGMMA 完成（即满足 $S - 1 - \text{num\_outstanding} \ge 2$，或像上例先 <code>wait(0)</code> 再向空槽写）。</li>
+<li><strong><code>mbarrier</code> 相位翻转时机错误</strong>：当使用 $S$ 个独立屏障组成环形数组时，每个屏障<strong>每经过 $S$ 轮迭代才会被复用一次</strong>，因此 <code>read_phase ^= 1</code> 只能在 <code>read_slot</code> 回绕归零时执行一次，绝不能像单屏障那样每轮都翻转，否则第 2 轮 <code>mbarrier.wait(..., phase=1)</code> 将永久死锁！</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-04-tma/"><span class="pager-dir">← 上一节 (G04)</span><span class="pager-title">G04 TMA 异步拷贝与 mbarrier</span></a>
+        <a class="pager-card next" href="../gluon-06-tcgen05/"><span class="pager-dir">下一节 (G06) →</span><span class="pager-title">G06 Blackwell tcgen05 与 TMEM</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#架构演进全景为什么需要-4-warp-异步-wgmma">架构演进全景：为什么需要 4-Warp 异步 WGMMA？</a></li><li class="toc-h2"><a href="#wgmma-操作数模式ss-vs-rs与矩阵描述符剖析">WGMMA 操作数模式（SS vs RS）与矩阵描述符剖析</a></li><li class="toc-h3"><a href="#1-ss-模式与-rs-模式的数据通路对比">1. SS 模式与 RS 模式的数据通路对比</a></li><li class="toc-h3"><a href="#2-nvmmasharedlayout-与-64-位共享内存矩阵描述符">2. NVMMASharedLayout 与 64 位共享内存矩阵描述符</a></li><li class="toc-h2"><a href="#数学推导instrshapewarpsperctamaxn-与寄存器分布">数学推导：instr_shape、warps_per_cta、maxN 与寄存器分布</a></li><li class="toc-h3"><a href="#1-原子形状-m-n-k-的由来">1. 原子形状 [m, n, k] 的由来</a></li><li class="toc-h3"><a href="#2-累加器-d-在寄存器堆中的精确分布nvmmadistributedlayout">2. 累加器 $D$ 在寄存器堆中的精确分布（NVMMADistributedLayout）</a></li><li class="toc-h2"><a href="#内存一致性模型generic-proxy-vs-async-proxy-与-ssa-依赖链">内存一致性模型：Generic Proxy vs Async Proxy 与 SSA 依赖链</a></li><li class="toc-h3"><a href="#1-共享内存双代理dual-proxy屏障矩阵">1. 共享内存双代理（Dual Proxy）屏障矩阵</a></li><li class="toc-h3"><a href="#2-为什么必须使用-warpgroupmmainit-与-depsacc">2. 为什么必须使用 warpgroup_mma_init 与 deps=(acc, )？</a></li><li class="toc-h2"><a href="#warpgroupmmawaitnumoutstanding-流水线重叠机制详解">warpgroup_mma_wait(num_outstanding) 流水线重叠机制详解</a></li><li class="toc-h3"><a href="#策略-a基线同步版blockedmatmulkernel单缓冲零-cta-内重叠">策略 A：基线同步版（blocked_matmul_kernel，单缓冲，零 CTA 内重叠）</a></li><li class="toc-h3"><a href="#策略-b教程双缓冲版blockedmatmulpipelinedkernel先等后发重叠">策略 B：教程双缓冲版（blocked_matmul_pipelined_kernel，先等后发重叠）</a></li><li class="toc-h3"><a href="#策略-c双向异步深度流水线多级-ring-buffer-numoutstanding-1-epilogue-重叠">策略 C：双向异步深度流水线（多级 Ring Buffer + num_outstanding = 1 / Epilogue 重叠）</a></li><li class="toc-h2"><a href="#资源约束与实测性能剖析occupancy-vs-tile-size-博弈">资源约束与实测性能剖析：Occupancy vs Tile Size 博弈</a></li><li class="toc-h2"><a href="#深度推导与工程自测题">深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

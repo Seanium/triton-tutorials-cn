@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 09：Blackwell TMA Gather / Scatter 非连续张量硬件搬运 · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="索引驱动的行级 Gather4/Scatter4 异步指令、Embedding/MoE 路由稀疏访存加速" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../gluon-09-tma-gather-scatter/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link active" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G09 · 交互精学版</div>
+        <h1 class="chapter-title">Gluon 09：Blackwell TMA Gather / Scatter 非连续张量硬件搬运</h1>
+        <p class="chapter-subtitle">索引驱动的行级 Gather4/Scatter4 异步指令、Embedding/MoE 路由稀疏访存加速</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../gluon-09-tma-gather-scatter/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在现代大语言模型与推荐系统的核心算子中——尤其是 <strong>MoE（Mixture-of-Experts）的 Token-to-Expert 路由重排（Permute / Unpermute）</strong>、<strong>大规模 Embedding Table Lookup</strong> 以及 <strong>稀疏注意力 KV-Cache 分页拉取</strong>——张量的第 0 维（行/Token 维）往往是<strong>非连续的间接索引</strong>，而第 1 维（特征/Hidden 维）则是<strong>高度连续的宽行向量</strong>。在 Hopper（<code>sm_90</code>）时代，开发者被迫陷入两难：要么忍受块级 TMA（<code>async_load</code>）无法处理间接行索引、退回额外的 HBM 重排内核（Permute Kernel），要么退回逐线程 <code>gl.load</code> / <code>cp.async</code> 承担沉重的地址算术、寄存器压力与 SMEM Bank Conflict 代价。<strong>Blackwell（<code>sm_100</code>）原生引入的 TMA <code>gather4</code> / <code>scatter4</code> 硬件指令</strong>彻底填补了这一架构断层，允许单条 Warp 级异步指令按间接行索引表直接搬运 4 行数据并由 TMA 硬件完成 Swizzle 与越界掩码，直通 <code>tcgen05</code> 张量核流水线。</p>
+<hr>
+<h2 id="1-全栈定位gpu-数据搬运谱系与稀疏行访存断层">1. 全栈定位：GPU 数据搬运谱系与“稀疏行访存断层”</h2>
+<p>从微架构演进视角看，NVIDIA GPU 上的全局显存（HBM）到片上存储（RF / SMEM）的数据搬运机制构成了四档能力谱系：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">搬运机制</th>
+<th style="text-align:left">底层 PTX 指令</th>
+<th style="text-align:left">寻址灵活性</th>
+<th style="text-align:left">地址计算与发射开销</th>
+<th style="text-align:left">硬件 Swizzle 直写 SMEM</th>
+<th style="text-align:left">越界掩码（OOB）</th>
+<th style="text-align:left">典型瓶颈场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>常规标量/向量访存</strong> (<code>gl.load</code> / <code>gl.store</code>)</td>
+<td style="text-align:left"><code>LDG.E.128</code> / <code>STG.E.128</code></td>
+<td style="text-align:left">任意逐元素 2D/ND 间接寻址</td>
+<td style="text-align:left"><strong>极高</strong>：每线程独立算指针、判越界、占寄存器与 LSU</td>
+<td style="text-align:left">否（须经 RF 中转并手工排布）</td>
+<td style="text-align:left">软件 Predicate 掩码</td>
+<td style="text-align:left">占用大量寄存器与发射槽，破坏 Tensor Core 计算流水</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>异步全局到共享拷贝</strong> (<code>cp.async</code>)</td>
+<td style="text-align:left"><code>LDGSTS</code> (<code>cp.async.cg</code>)</td>
+<td style="text-align:left">逐线程 16B 独立地址</td>
+<td style="text-align:left"><strong>高</strong>：仍需每线程计算源地址与 Predication</td>
+<td style="text-align:left">否（按线程物理地址线性写入）</td>
+<td style="text-align:left">软件 <code>src-size=0</code> 填充</td>
+<td style="text-align:left">绕过了 RF，但高维索引算术与指令发射压力仍在 SM 内部</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>常规 2D 块级 TMA</strong> (<code>async_load</code> / <code>async_store</code>)</td>
+<td style="text-align:left"><code>cp.async.bulk.tensor.2d.tile</code></td>
+<td style="text-align:left"><strong>严格受限</strong>：仅支持全局显存中的连续矩形 Box</td>
+<td style="text-align:left"><strong>极低</strong>：单线程单条指令搬运整个 <code>[BM, BK]</code> Tile</td>
+<td style="text-align:left"><strong>是</strong>（直接写入 <code>NVMMASharedLayout</code>）</td>
+<td style="text-align:left"><strong>硬件自动补零 / 丢弃</strong></td>
+<td style="text-align:left">无法直接处理 MoE 路由索引或 Embedding 查表，被迫拆出额外 HBM Permute 内核</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Blackwell TMA Gather4 / Scatter4</strong> (<code>async_gather</code> / <code>async_scatter</code>)</td>
+<td style="text-align:left"><code>cp.async.bulk.tensor.2d...tile::gather4</code> / <code>tile::scatter4</code></td>
+<td style="text-align:left"><strong>行独立间接索引 + 列连续切片</strong></td>
+<td style="text-align:left"><strong>低</strong>：每 Warp 单条指令同时索引并搬运 <strong>4 行</strong></td>
+<td style="text-align:left"><strong>是</strong>（硬件直写/直读 Swizzled SMEM）</td>
+<td style="text-align:left"><strong>硬件自动补零 / 丢弃</strong>（注：Scatter 禁负数）</td>
+<td style="text-align:left"><strong>专治 MoE 路由 GEMM、Embedding 查表、行置换算子</strong></td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>核心架构洞察：为什么 MoE 算子迫切需要 TMA <code>gather4</code> / <code>scatter4</code>？</strong></p>
+<p>在标准 MoE 层的 <code>Permute -&gt; Expert GEMM -&gt; Unpermute</code> 流程中，若采用常规 2D TMA，必须先启动一个独立的 Permute 内核将分散在激活矩阵 $X \in \mathbb{R}^{M \times K}$ 中的 Token 行拷贝到一个连续的临时缓冲区 $X_{\text{perm}}$，做完矩阵乘得到 $Y_{\text{perm}} \in \mathbb{R}^{M \times N}$ 后，再启动 Unpermute 内核写回原 Token 顺序。这意味着<strong>凭空多出 $2MK + 2MN$ 个元素的 HBM 往返流量</strong>（对 $M=4096, K=N=4096$ 的 BF16 激活而言，额外读写高达 <strong>256 MB</strong>！）外加两次核间排空气泡。而 Blackwell 的 <code>async_gather</code> / <code>async_scatter</code> 允许在 GEMM 的 $K$ 维主循环与 Epilogue 中<strong>原地按索引拉取与离散写回</strong>，将中间缓冲区彻底从 HBM 中抹除。</p>
+</div>
+<hr>
+<h2 id="2-blackwell-硬件微架构解析tma-gather4-scatter4-数据通路">2. Blackwell 硬件微架构解析：TMA <code>gather4</code> / <code>scatter4</code> 数据通路</h2>
+<h3 id="21-底层-ptx-指令映射与硬件数据通路">2.1 底层 PTX 指令映射与硬件数据通路</h3>
+<p>在 Gluon 中调用 <code>tma.async_gather</code> 与 <code>tma.async_scatter</code> 后，编译器会将其降级（Lower）为 Blackwell（<code>sm_100</code>）专属的 PTX 9.x / 8.6+ 批量张量异步指令：</p>
+<ul>
+<li><strong>Gather 路径</strong>：
+<code>cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes [smem_ptr], [tensorMap, {y_offset, row0, row1, row2, row3}], [mbar];</code></li>
+<li><strong>Scatter 路径</strong>：
+<code>cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group [tensorMap, {y_offset, row0, row1, row2, row3}], [smem_ptr];</code></li>
+</ul>
+<p>注意硬件指令的操作数结构：单条指令<strong>只接收 1 个标量列偏移 <code>y_offset</code> 和 4 个独立的行偏移 <code>{row0, row1, row2, row3}</code></strong>，配合 2D <code>CUtensorMap</code> 描述符（其 Box 形状固定为 <code>[1, BLOCK_Y]</code>），在硬件 TMA 单元内一次性拆解出 4 条独立的全局显存行事务，并按目标 <code>NVMMASharedLayout</code> 的 Swizzle 规则直接落盘到 SMEM 中连续的 4 行槽位里。</p>
+<pre><code class="hljs language-text">═══════════════════════════════════════════════════════════════════════════════════════════════
+               Blackwell TMA Gather4 硬件数据通路（单条 Warp 级指令 = 4 行异步搬运）
+═══════════════════════════════════════════════════════════════════════════════════════════════
+
+ [Warp 内 32 个线程的寄存器堆]                  [Uniform / 标量参数]       [Constant Memory]
+  Lane 0..31 持有完全相同的 4 个行索引:            y_offset (16B 对齐)       CUtensorMap (2D)
+  ┌───────────────────────────┐                  │                         • base_ptr = X
+  │ R0 = x_offsets[4q + 0]    │                  │                         • global_shape = [M, K]
+  │ R1 = x_offsets[4q + 1]    │                  │                         • box_shape = [1, BLOCK_Y]
+  │ R2 = x_offsets[4q + 2]    │                  │                         • swizzle = NVMMAShared
+  │ R3 = x_offsets[4q + 3]    │                  │                           ([BLOCK_X, BLOCK_Y])
+  └─────────────┬─────────────┘                  │                                  │
+                │  (单 Lane / Warp 统一发射)       ▼                                  ▼
+                └───────────────────────► ┌───────────────────────────────────────────────────┐
+                                          │        Blackwell TMA 硬件地址与搬运引擎              │
+                                          │  1. 4-Row 地址生成: base + row_i * stride + y_off  │
+                                          │  2. 硬件越界检测:                                  │
+                                          │     - row_i &lt; 0 或 &gt;= M  ──► 整行硬件零填充         │
+                                          │     - col   &lt; 0 或 &gt;= K  ──► 越界元素硬件零填充     │
+                                          │  3. 并发发起 4 条 Coalesced HBM/L2 读事务           │
+                                          │  4. 硬件 Swizzle 矩阵重排（无 SMEM Bank Conflict）  │
+                                          └──────────┬─────────────────────────────┬──────────┘
+                                                     │                             │
+                         按 4 行连续写入 Swizzled SMEM │                             │ 每完成 1 字节
+                                                     ▼                             ▼ 递减 tx_count
+   ┌──────────────────────────────────────────────────────────┐        ┌───────────────────────┐
+   │  SMEM 缓冲区: smem_dest [BLOCK_X, BLOCK_Y]                │        │  mbarrier (SMEM)      │
+   │  ┌────────────────────────────────────────────────────┐  │        │  expect_tx =          │
+   │  │ 行 4q + 0  ◄── X[row0, y_off : y_off + BLOCK_Y]    │  │        │   BLOCK_X * (1 *      │
+   │  │ 行 4q + 1  ◄── X[row1, y_off : y_off + BLOCK_Y]    │  │        │   BLOCK_Y * sizeof)   │
+   │  │ 行 4q + 2  ◄── X[row2, y_off : y_off + BLOCK_Y]    │  │        │  tx_count == 0 ──►    │
+   │  │ 行 4q + 3  ◄── X[row3, y_off : y_off + BLOCK_Y]    │  │        │  翻转 Phase 唤醒 MMA   │
+   │  └────────────────────────────────────────────────────┘  │        └───────────────────────┘
+   │              (已直接满足 tcgen05.mma 的 Swizzle 布局)       │
+   └──────────────────────────┬───────────────────────────────┘
+                              ▼
+                 [ Blackwell tcgen05.mma Tensor Core ]
+                    直接从 SMEM 读取操作数 A，累加至 TMEM
+</code></pre>
+<h3 id="22-深度对比软件逐线程间接加载-vs-硬件-tma-gather4面向-moe-与-embedding">2.2 深度对比：软件逐线程间接加载 vs. 硬件 TMA <code>gather4</code>（面向 MoE 与 Embedding）</h3>
+<p>假设我们要加载一个用于 GEMM 或 Embedding 聚类的分块：<code>BLOCK_M = 128</code> 行、<code>BLOCK_K = 64</code> 列、<code>BF16</code>（单行 128 字节，总计 16 KB），CTA 配置 <code>num_warps = 4</code>（128 个线程）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件评估维度</th>
+<th style="text-align:left">软件逐线程间接加载（<code>gl.load</code> + <code>smem.store</code> 或 <code>cp.async</code>）</th>
+<th style="text-align:left">硬件 TMA <code>gather4</code>（<code>tma.async_gather</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>指令发射总数（每 Tile）</strong></td>
+<td style="text-align:left"><code>LDG.E.128</code>（每次 16B）需 $16384 / 16 = 1024$ 线程次 $\Rightarrow$ 约 <strong>32 条 Warp 向量读指令</strong> + <strong>32 条 SMEM 写指令</strong>（若经 RF），外加 ~60–100 条 64 位地址乘加、越界比较与 Predicate 指令</td>
+<td style="text-align:left">共 $128 / 4 = 32$ 条 <code>gather4</code> 指令，均匀分摊到 4 个 Warp $\Rightarrow$ <strong>每个 Warp 仅发射 8 条指令</strong>，<strong>0 条地址乘加指令</strong>，<strong>0 条越界分支/掩码指令</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>寄存器堆占用（RF Pressure）</strong></td>
+<td style="text-align:left"><code>gl.load</code> 需暂存 16 KB 数据 $\Rightarrow$ 每线程多占 <strong>32 个 32-bit 寄存器</strong>（外加指针与掩码寄存器），极易触发 Register Spilling；<code>cp.async</code> 虽省去数据寄存器，仍占大量地址/Predicate 寄存器</td>
+<td style="text-align:left"><strong>数据完全绕过寄存器堆</strong>！在 <code>BLOCK_M = 128</code>、<code>num_warps = 4</code> 且采用推荐 <code>SliceLayout</code> 时，每个 Warp 仅负责 $128 / 4 = 32$ 行（即 8 组 4 行），每线程仅需暂存 <strong>32 个 <code>int32</code> 行索引寄存器</strong>（发射完 <code>gather4</code> 后立刻释放复用）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SMEM Swizzle 与 Bank Conflict</strong></td>
+<td style="text-align:left">写入 <code>NVMMASharedLayout</code> 时，必须由 SM 内部 ALU 为每条 <code>STS</code> 计算 XOR Swizzle 偏移地址，耗费大量 <code>IMAD</code>/<code>LOP3</code> 周期</td>
+<td style="text-align:left"><strong>TMA 硬件引擎在写入 SMEM 途中透明完成 Swizzle 映射</strong>，SM 计算单元零介入，落盘后直接喂给 <code>tcgen05.mma</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L2/HBM 内存事务合并度</strong></td>
+<td style="text-align:left">若线程映射到跨行元素，极易出现非合并扇区放大；即便按行映射，16B 细粒度请求仍对 LSU/MSHR 队列施加高并发压力</td>
+<td style="text-align:left">每行 <code>BLOCK_Y</code> 字节（如 128B）以<strong>大块突发事务（Bulk Burst）</strong>直通 HBM/L2，显著降低 LSU 队列压力</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>越界行 / 越界列处理</strong></td>
+<td style="text-align:left">MoE Padding Token（如索引越界或为 <code>-1</code>）需要逐线程做 <code>mask = (idx &gt;= 0) &amp; (idx &lt; M)</code> 与 <code>other=0.0</code> 条件赋值</td>
+<td style="text-align:left"><strong>硬件零开销自动补零</strong>（Gather 支持负索引与超界索引双端补零；Scatter 自动丢弃超界索引）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>适用前提与局限</strong></td>
+<td style="text-align:left">任意列偏移、任意 <code>BLOCK_Y</code>（如小维度 Embedding $D < 16$）、无需 SMEM 中转</td>
+<td style="text-align:left">必须满足 <code>BLOCK_X &gt;= 8</code>、行宽 $\ge 32\text{ B}$、<code>y_offset</code> 16B 对齐、必须经 SMEM 中转</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="3-深度数学推导xoffsets-的线性布局linear-layout约束与发射吞吐">3. 深度数学推导：<code>x_offsets</code> 的线性布局（Linear Layout）约束与发射吞吐</h2>
+<p><code>tma.async_gather</code> 与 <code>tma.async_scatter</code> 最容易让初学者踩坑的地方，是行偏移张量 <code>x_offsets</code> 的布局报错。本节直接从 Gluon 02 的 <strong>$\mathbb{F}_2$ 线性布局代数</strong> 推导出官方两条铁律的数学根源。</p>
+<h3 id="31-mathbbf2-线性布局映射公式">3.1 $\mathbb{F}_2$ 线性布局映射公式</h3>
+<p>对于长度为 $B_X = 2^m$ 的一维张量 <code>x_offsets</code>，Gluon 的 <code>DistributedLinearLayout</code> 用二进制基向量矩阵将硬件坐标 <code>(reg_id, lane_id, warp_id)</code> 线性映射到张量元素索引 $x \in [0, B_X)$：</p>
+<p>\[x(r, \ell, w) = \bigoplus_{i=0}^{k-1} r_i \cdot \mathbf{b}^{\text{reg}}_i \;\oplus\; \bigoplus_{j=0}^{4} \ell_j \cdot \mathbf{b}^{\text{lane}}_j \;\oplus\; \bigoplus_{p=0}^{u-1} w_p \cdot \mathbf{b}^{\text{warp}}_p\]</p>
+<p>其中 $r_i \in \{0,1\}$ 为寄存器编号的第 $i$ 位，$\ell_j \in \{0,1\}$ 为 Warp 内 Lane ID（$0\dots 31$）的第 $j$ 位，$w_p \in \{0,1\}$ 为 Warp ID（$0\dots W-1$）的第 $p$ 位，$\oplus$ 表示按位异或（$\mathbb{F}_2$ 加法）。</p>
+<h3 id="32-两条硬件合法性铁律的推导">3.2 两条硬件合法性铁律的推导</h3>
+<p>硬件指令 <code>gather4</code> / <code>scatter4</code> 的两个物理特性直接决定了上述基向量的形态：</p>
+<ol>
+<li>
+<p><strong>为什么前 2 个寄存器基向量必须是 $\mathbf{b}^{\text{reg}}_0 = [1]$ 且 $\mathbf{b}^{\text{reg}}_1 = [2]$？</strong></p>
+<ul>
+<li>单条 <code>gather4</code> 指令要求从<strong>同一个线程的 4 个连续寄存器</strong> <code>(R[4q+0], R[4q+1], R[4q+2], R[4q+3])</code> 中读出对应 SMEM 中连续 4 行 <code>(4q, 4q+1, 4q+2, 4q+3)</code> 的行索引，不得经过跨线程 Shuffle。</li>
+<li>当固定高位寄存器比特 $r_{\ge 2}$、固定 $\ell$ 与 $w$，令最低两位寄存器比特 $(r_1, r_0)$ 遍历 $\{00, 01, 10, 11\}$ 时，索引增量必须精确覆盖 $\{0, 1, 2, 3\}$：
+\[r_0 \cdot [1] \oplus r_1 \cdot [2] \in \{0, 1, 2, 3\}\]</li>
+<li>这等价于 $\mathbf{b}^{\text{reg}}_0 = [1],\; \mathbf{b}^{\text{reg}}_1 = [2]$！</li>
+</ul>
+</li>
+<li>
+<p><strong>为什么全部 5 个通道基向量（Lane Bases）必须全为 $[0]$？</strong></p>
+<ul>
+<li><code>gather4</code> / <code>scatter4</code> 是 <strong>Warp 级统一发射指令</strong>（类似于 Hopper/Blackwell 上通过 <code>elect.sync</code> 选出一个代表 Lane 发射 TMA）。编译器需要保证 Warp 内无论选中哪个 Lane，它寄存器里拿到的 4 个行索引都与同 Warp 其他 31 个 Lane <strong>完全一致</strong>。</li>
+<li>数学上，即对任意 $\ell \in \{0, \dots, 31\}$，$x(r, \ell, w)$ 必须与 $\ell$ 无关：
+\[\forall j \in \{0,1,2,3,4\},\quad \mathbf{b}^{\text{lane}}_j = [0]\]</li>
+</ul>
+</li>
+</ol>
+<h3 id="33-三种典型布局的基向量解剖与-warp-发射吞吐对比">3.3 三种典型布局的基向量解剖与 Warp 发射吞吐对比</h3>
+<p>以源码中 <code>BLOCK_X = 256</code>、<code>num_threads_per_warp = 32</code>、<code>num_warps = 4</code> 为例，逐一检验三种布局：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">布局方案</th>
+<th style="text-align:left"><code>reg_bases</code></th>
+<th style="text-align:left"><code>lane_bases</code></th>
+<th style="text-align:left"><code>warp_bases</code></th>
+<th style="text-align:center">合法性</th>
+<th style="text-align:left">硬件执行行为与每 Warp 指令数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>方案 A（推荐）</strong><br><code>SliceLayout(0, BlockedLayout([1,4], [32,1], [1,4], [1,0]))</code></td>
+<td style="text-align:left"><code>[[1],[2],[16],[32],[64],[128]]</code></td>
+<td style="text-align:left"><code>[[0],[0],[0],[0],[0]]</code></td>
+<td style="text-align:left"><code>[[4],[8]]</code></td>
+<td style="text-align:center"><strong>合法且高效</strong></td>
+<td style="text-align:left">4 个 Warp 各自负责不重叠的 4 行分组（Stride = 16）：<br>• Warp 0 负责行 <code>0..3, 16..19, ..., 240..243</code><br>• Warp 1 负责行 <code>4..7, 20..23, ..., 244..247</code><br>• Warp 2 负责行 <code>8..11, ...</code>，Warp 3 负责 <code>12..15, ...</code><br><strong>4 个 Warp 并行发射，每 Warp 仅发 $256 / (4 \times 4) = 16$ 条 <code>gather4</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>方案 B（反例：跨 Warp 广播）</strong><br><code>BlockedLayout([256], [32], [4], [0])</code></td>
+<td style="text-align:left"><code>[[1],[2],[4],[8],[16],[32],[64],[128]]</code></td>
+<td style="text-align:left"><code>[[0],[0],[0],[0],[0]]</code></td>
+<td style="text-align:left"><code>[[0],[0]]</code></td>
+<td style="text-align:center"><strong>合法但低效</strong></td>
+<td style="text-align:left">全部 4 个 Warp 持有完全相同的 256 个索引！为避免重复发起 4 次 TMA 事务导致 <code>mbarrier</code> 计数错误，编译器强制插入 <code>if (warp_id == 0)</code> 谓词，<strong>仅由 Warp 0 串行发射全部 $256 / 4 = 64$ 条 <code>gather4</code></strong>，其余 3 个 Warp 空转，发射吞吐暴跌 <strong>$4\times$</strong>，且每线程寄存器占用暴涨 $4\times$（256 vs. 64 个寄存器）！</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>方案 C（非法布局）</strong><br><code>BlockedLayout([4], [32], [4], [0])</code></td>
+<td style="text-align:left"><code>[[1],[2]]</code></td>
+<td style="text-align:left"><code>[[4],[8],[16],[32],[64]]</code></td>
+<td style="text-align:left"><code>[[128],[0]]</code></td>
+<td style="text-align:center"><strong>编译报错</strong></td>
+<td style="text-align:left">Lane 0 持有行 <code>0..3</code>，Lane 1 持有行 <code>4..7</code>……不同 Lane 持有不同行索引，违背 <code>lane_bases == [0]</code> 的 Warp 统一性约束</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么转置切片布局与方案 A 数学上完全等价？</strong>
+考虑 <code>SliceLayout(dim=1, BlockedLayout([4,1], [1,32], [4,1], [0,1]))</code>：</p>
+<ul>
+<li>在父 2D 布局中，<code>dim=0</code> 上按 <code>order=[0,1]</code> 先分给每线程 4 个连续元素（$\mathbf{b}^{\text{reg}}_0 = [1,0], \mathbf{b}^{\text{reg}}_1 = [2,0]$），再沿 4 个 Warp 切分（$\mathbf{b}^{\text{warp}}_0 = [4,0], \mathbf{b}^{\text{warp}}_1 = [8,0]$），高维重复继续落入寄存器（$[16,0], \dots, [128,0]$）；而 <code>dim=1</code> 全部由 Warp 内 32 个线程覆盖（$\mathbf{b}^{\text{lane}}_j = [0, 2^j]$）。</li>
+<li>执行 <code>SliceLayout(dim=1)</code> 即<strong>投影掉第 1 维坐标</strong>，所有 $\mathbf{b}^{\text{lane}}_j = [0, 2^j]$ 投影后全部归零为 <code>[0]</code>，而 <code>reg_bases</code> 和 <code>warp_bases</code> 的第 0 维坐标完整保留——得到的 <code>DistributedLinearLayout</code> 与方案 A <strong>逐比特完全一致</strong>！</li>
+</ul>
+<h3 id="34-索引加载策略权衡coalesced1d-convertlayout-vs-直接按-gatherindxlayout-加载">3.4 索引加载策略权衡：<code>coalesced_1d + convert_layout</code> vs. 直接按 <code>gather_indx_layout</code> 加载</h3>
+<p>细读官方源码会发现一个极其精妙的工程差异：</p>
+<ul>
+<li>在<strong>独立基础内核</strong>（<code>async_gather_kernel</code> / <code>async_scatter_kernel</code>）中，作者先用 <code>coalesced_1d_layout = BlockedLayout([1], [32], [num_warps], [0])</code> 合并读取 <code>x_offsets</code>，再调用 <code>gl.convert_layout(x_offsets, offsets_layout)</code> 转换布局。</li>
+<li>而在<strong>高性能持久化 GEMM 内核</strong>（<code>issue_loads</code> 与 Epilogue <code>out_offs_m</code>）中，作者<strong>直接用 <code>gather_indx_layout</code> 发起 <code>gl.load</code></strong>，完全跳过了 <code>convert_layout</code>！</li>
+</ul>
+<p>原因在于硬件微架构代价对比：</p>
+<ul>
+<li>从 <code>coalesced_1d_layout</code> 转换到 <code>offsets_layout</code> 需要<strong>跨 Warp 数据交换</strong>（因为在 <code>coalesced_1d</code> 中，Warp 0 读走了 <code>0..31</code>，而 <code>offsets_layout</code> 要求 Warp 0 持有 <code>0..3, 16..19, 32..35, ...</code>）。在 GPU 上，跨 Warp 重排必须经过 <strong>SMEM 写入 $\rightarrow$ <code>__syncthreads()</code> $\rightarrow$ SMEM 广播读回</strong>，带来至少 <strong>30–50 周期延迟 + 额外屏障同步 + 额外 SMEM 占用</strong>。</li>
+<li>当 <code>BLOCK_M &lt;= 128</code> 时，索引张量总大小仅 $128 \times 4\text{ B} = 512\text{ B}$（仅占 4 条 128B Cache Line），且整个索引数组高度命中 <strong>L1 Data Cache</strong>。直接用 <code>gather_indx_layout</code> 加载时，同一 Warp 内 32 个线程发出相同地址的 <code>LDG.E.128</code>（128-bit 向量读一次取回 4 个 <code>int32</code>），GPU 硬件的 <strong>L1 Cache 广播合并单元（Uniform / Broadcast Load Coalescing）</strong> 会自动把同 Warp 32 个线程对同一地址的读合并为<strong>单次 L1 Cache 请求</strong>，不仅零 SMEM 同步开销，甚至可直接编译为高效标量/统一读路径！</li>
+</ul>
+<hr>
+<h2 id="4-硬件约束全景对齐数学与-runtime-排错指南">4. 硬件约束全景、对齐数学与 Runtime 排错指南</h2>
+<p>Blackwell 的 <code>gather4</code> / <code>scatter4</code> 硬件电路对参数有着严格的静态与动态不变量检查。下表汇总了全部 <strong>7 项硬件铁律</strong>及其底层硬件成因：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">约束维度</th>
+<th style="text-align:left">数学 / API 规则</th>
+<th style="text-align:left">按数据类型的具体数值（FP8 / BF16 / FP32）</th>
+<th style="text-align:left">违反后果与硬件成因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. 描述符维度与双形状配置</strong></td>
+<td style="text-align:left">• 描述符必须 2D，Box 为 <code>[1, BLOCK_Y]</code><br>• SMEM 布局必须按 <code>[BLOCK_X, BLOCK_Y]</code> 构建</td>
+<td style="text-align:left"><code>layout = NVMMASharedLayout.get_default_for([BLOCK_X, BLOCK_Y], dtype)</code><br><code>desc = TensorDescriptor.from_tensor(X, [1, BLOCK_Y], layout)</code></td>
+<td style="text-align:left">编译错误或 SMEM Swizzle 错乱。原因：Swizzle 周期跨越整个 2D SMEM Tile 的多行（8/16 行），而 TMA 每次按单行偏移索引，故 Box 高为 <code>1</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. 最小行数</strong></td>
+<td style="text-align:left">$\text{BLOCK\_X} \ge 8$</td>
+<td style="text-align:left">任意 dtype 均须 $\ge 8$ 行（且为 4 的倍数）</td>
+<td style="text-align:left">硬件/编译器校验失败。原因：至少需匹配 2 组 <code>gather4</code> 及 <code>NVMMASharedLayout</code> 最小行 Swizzle 高度（8 行）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. 最小列数（32B 行宽下限）</strong></td>
+<td style="text-align:left">$\text{BLOCK\_Y} \ge \left\lfloor\frac{32}{\text{bitwidth}}\right\rfloor \times 8 = \frac{256}{\text{bitwidth}}$<br>等价于 $\text{BLOCK\_Y} \times \text{sizeof(dtype)} \ge 32\text{ B}$</td>
+<td style="text-align:left">• <strong>FP8 / INT8</strong> (8b): <code>BLOCK_Y &gt;= 32</code><br>• <strong>FP16 / BF16</strong> (16b): <code>BLOCK_Y &gt;= 16</code><br>• <strong>FP32 / INT32</strong> (32b): <code>BLOCK_Y &gt;= 8</code></td>
+<td style="text-align:left">硬件/编译器报错。原因：TMA 最小物理突发传输与 Swizzle 原子块宽度为 <strong>32 字节（256 bits）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4. 列偏移 16B 对齐</strong></td>
+<td style="text-align:left">$y_{\text{offset}} \cdot \text{sizeof(dtype)} \equiv 0 \pmod{16}$</td>
+<td style="text-align:left">• <strong>FP8 / INT8</strong>: <code>y_offset % 16 == 0</code><br>• <strong>FP16 / BF16</strong>: <code>y_offset % 8 == 0</code><br>• <strong>FP32 / INT32</strong>: <code>y_offset % 4 == 0</code></td>
+<td style="text-align:left"><strong>运行时 <code>CUDA_EXCEPTION_4: Warp Illegal Instruction</code></strong>（破坏 CUDA Context）。原因：TMA 全局起始地址低 4 比特必须为 0</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>5. 正向越界语义</strong></td>
+<td style="text-align:left"><code>x_offsets[i] &gt;= X_MAX</code> 或 <code>col &gt;= Y_MAX</code></td>
+<td style="text-align:left">任意合法 dtype 均支持</td>
+<td style="text-align:left"><strong>安全</strong>：<code>async_gather</code> 自动填 <code>0</code>；<code>async_scatter</code> 自动静默丢弃写操作</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>6. 负偏移不对称性（高危！）</strong></td>
+<td style="text-align:left"><code>x_offsets[i] &lt; 0</code> 或 <code>y_offset &lt; 0</code></td>
+<td style="text-align:left">• <strong><code>async_gather</code></strong>：完全合法，硬件填 <code>0</code><br>• <strong><code>async_scatter</code></strong>：<strong>严格禁止！</strong></td>
+<td style="text-align:left">向 <code>async_scatter</code> 传入任意负的行或列偏移会立刻触发 <strong>运行时 <code>Warp Illegal Instruction</code></strong>！</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>7. Proxy 一致性与完成同步</strong></td>
+<td style="text-align:left">• Gather：<code>mbarrier.expect(bar, BLOCK_X * desc.block_type.nbytes)</code> + <code>mbarrier.wait</code><br>• Scatter：<code>smem.store</code> $\rightarrow$ <code>fence_async_shared()</code> $\rightarrow$ <code>async_scatter</code> $\rightarrow$ <code>store_wait</code></td>
+<td style="text-align:left">注意 <code>desc.block_type.nbytes</code> 仅为 <strong>1 行</strong> 的字节数，必须乘以 <code>BLOCK_X</code>！</td>
+<td style="text-align:left">• 漏乘 <code>BLOCK_X</code> $\Rightarrow$ <code>mbarrier</code> 计数不匹配导致<strong>永久死锁（Deadlock）</strong>或提前放行读取脏数据<br>• 漏写 <code>fence_async_shared()</code> $\Rightarrow$ Scatter 读到 SMEM 陈旧数据（Generic-to-Async 乱序）</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>高危工程陷阱：MoE Padding Token 的 <code>-1</code> 索引为何会炸毁 <code>async_scatter</code>？</strong></p>
+<p>在 PyTorch / Triton MoE 路由代码中，开发者极其习惯用 <code>-1</code> 标记无效的 Padding Token 槽位。如果直接把含 <code>-1</code> 的索引数组喂给 <code>tma.async_gather</code>，硬件会完美地将其零填充，测试全部通过；但一旦在 Epilogue 中把同样含 <code>-1</code> 的数组喂给 <code>tma.async_scatter</code>，Blackwell 硬件会立刻抛出 <strong><code>Warp Illegal Instruction</code></strong> 并摧毁整个训练进程的 CUDA 上下文！</p>
+<p><strong>标准修复范式</strong>：对所有无效/Padding 槽位，统一将其索引映射为 <strong><code>M</code>（或任意 $\ge X_{\text{MAX}}$ 的正整数）</strong>而非 <code>-1</code>。由于正向越界在 <code>async_gather</code>（补零）和 <code>async_scatter</code>（静默丢弃）两端均 100% 合法，即可用同一套索引编码同时安全驱动 Gather 与 Scatter！</p>
+</div>
+<h3 id="41-排错利器iisan-插桩与-cuda-gdb-精确定位">4.1 排错利器：<code>iisan</code> 插桩与 <code>cuda-gdb</code> 精确定位</h3>
+<p>在单元测试 <code>test_async_gather</code> / <code>test_async_scatter</code> 中，官方开启了：</p>
+<pre><code class="hljs language-python">triton.knobs.compilation.instrumentation_mode = <span class="hljs-string">&quot;iisan&quot;</span>
+</code></pre>
+<p>这是 Triton 为底层异步原语提供的<strong>指令级不变量检查插桩（Illegal Instruction / Invariant Sanitizer）</strong>，可在编译/运行期捕获异常内存访问与同步违例。而当生产环境出现 <code>RuntimeError: CUDA error: an illegal instruction was encountered</code> 时，由于异步内核异常具有延迟报告特性且会污染上下文，最可靠的定位方式是用 <code>cuda-gdb</code> 挂载运行：</p>
+<pre><code class="hljs language-bash">cuda-gdb --args python your_script.py
+(cuda-gdb) r
+</code></pre>
+<p><code>cuda-gdb</code> 会直接停在触发 <code>CUDA_EXCEPTION_4, Warp Illegal Instruction</code> 的精确 PC 与源码行（如 <code>tma.async_gather(...)</code> 或 <code>tma.async_scatter(...)</code>），此时使用 <code>info registers</code> 检查 <code>y_offset</code> 低 4 位以及 <code>x_offsets</code> 寄存器值是否出现负数即可瞬间定位根因。</p>
+<hr>
+<h2 id="5-端到端系统实战解剖持久化融合-gather-gemm-scatter-流水线">5. 端到端系统实战解剖：持久化融合 Gather-GEMM-Scatter 流水线</h2>
+<p>源码后半部分构建了完整的 Blackwell 持久化矩阵乘法内核：</p>
+<p>\[\text{out}[\text{out\_scatter\_indx},\; :] = X[X_{\text{gather\_indx}},\; :] \cdot W\]</p>
+<p>这是一个极其精炼的工业级模板——只需要将 <code>X_gather_indx</code> 和 <code>out_scatter_indx</code> 替换为 MoE Top-K 路由生成的排序置换表，它就是 <strong>零中间显存开销的 Fused Permute-GEMM-Unpermute</strong> 核心引擎。</p>
+<h3 id="51-多缓冲-跨-tile-epilogue-流水线时间轴numbuffers-3">5.1 多缓冲 + 跨 Tile Epilogue 流水线时间轴（<code>num_buffers = 3</code>）</h3>
+<p>以默认参数 <code>num_buffers = 3</code> 为例，<code>x_bufs</code> 与 <code>w_bufs</code> 各分配 3 个 SMEM 环形槽位（Slot <code>0, 1, 2</code>），配合 3 个 <code>mbarrier</code>（<code>bars[0..2]</code>）和一个独立的 <code>out_smem</code> 槽位。内核将内循环 Prologue 剥离（Peel）并与上一个 Tile 的 Drain 阶段及 Epilogue 深度交织：</p>
+<pre><code class="hljs language-text">═══════════════════════════════════════════════════════════════════════════════════════════════
+    matmul_fused_gather_scatter_kernel 流水线执行时空图（num_buffers = 3, 单 CTA 视角）
+═══════════════════════════════════════════════════════════════════════════════════════════════
+
+[阶段 1: 首个 Tile 0 的 Peeled Prologue（填满 num_buffers - 1 = 2 个预取槽位）]
+  producer=0: issue_loads(Tile 0, k=0)    ──► Gather X[0] + Load W[0] ──► Slot 0 (bar[0])
+  producer=1: issue_loads(Tile 0, k=BK)   ──► Gather X[1] + Load W[1] ──► Slot 1 (bar[1])
+
+═════════════════════════════════════ 持久化外循环 (Tile t) ═════════════════════════════════════
+
+[阶段 2: 稳态 K 维主循环（TMA Gather/Load 与 tcgen05.mma 完全重叠）]
+  consumer=0: wait(bar[0]) ──► MMA(Slot 0)
+  for k = 2*BK, 3*BK, ..., K-BK:
+    producer: issue_loads(Tile t, k)      ──► Gather X + Load W ──► Slot (p % 3)  [异步进行中]
+    consumer: wait(bar[c%3]) ──► MMA(Slot c%3)                                    [并行计算中]
+
+[阶段 3: Epilogue 索引提前预取（关键延迟隐藏！）]
+  out_offs_m = gl.load(out_scatter_indx_ptr + epilogue_off_m + ...)
+  ▲ 此时并不立刻使用 out_offs_m！让它的 ~400 周期 HBM 读延迟被下面的 Drain + Next Prologue 彻底掩盖！
+
+[阶段 4: 融合 Drain（消费 Tile t 尾槽）与 Next Tile (t+1) 的 Peeled Prologue]
+  idx += 1;  pid_m, pid_n = scheduler.get_tile(idx);  pred = (idx &lt; num_tiles)
+  producer: issue_loads(Tile t+1, k=0, pred)  ──► 预取下一 Tile 首块！
+  consumer: wait(bar[c%3]) ──► MMA(Tile t 最后一块 K)
+  producer: issue_loads(Tile t+1, k=BK)       ──► 预取下一 Tile 第二块！
+
+[阶段 5: TMEM 读回与跨 Tile 流水线化 Async Scatter]
+  mma.wait_num_outstanding(0)
+  out = mma.take_result().to(dtype)           ◄── 从 Blackwell TMEM 读回 FP32 累加器并转 BF16
+  tma.store_wait(pendings=0, deps=[out_smem]) ◄── 仅在覆写 out_smem 前，等待 Tile (t-1) 的 Scatter 完成！
+  out_smem.store(out)                         ◄── Generic Proxy 写入 out_smem
+  fence_async_shared()                        ◄── 跨越 Generic → Async Proxy 内存栅栏
+  tma.async_scatter(out_desc, out_offs_m, epilogue_off_n, out_smem)
+                                              ▲ 发射后立刻进入 Tile (t+1) 的阶段 2！
+                                              │ Tile t 的 HBM Scatter 与 Tile (t+1) 的整个 K 循环重叠！
+═══════════════════════════════════════════════════════════════════════════════════════════════
+[循环结束后]
+  tma.store_wait(pendings=0, deps=[out_smem]) ◄── 排空最后一个 Tile 的异步 Scatter 后安全退出
+</code></pre>
+<h3 id="52-五大核心工程细节逐行拆解">5.2 五大核心工程细节逐行拆解</h3>
+<ol>
+<li>
+<p><strong><code>mbarrier.expect</code> 字节计数的精确公式（第 472 行）</strong></p>
+<pre><code class="hljs language-python">mbarrier.expect(bar, W_desc.block_type.nbytes + BLOCK_M * X_desc.block_type.nbytes)
+</code></pre>
+<ul>
+<li><code>W_desc</code> 是常规 2D 描述符，其 <code>block_type</code> 形状为 <code>[BLOCK_K, BLOCK_N]</code>，因此 <code>W_desc.block_type.nbytes</code> 就是整个 $W$ 分块的字节数。</li>
+<li><code>X_desc</code> 是 Gather 描述符，其 <code>block_type</code> 形状为 <strong><code>[1, BLOCK_K]</code></strong>（仅 1 行！），因此必须显式乘以 <code>BLOCK_M</code> 才能得到全部 <code>BLOCK_M</code> 行的总字节数。</li>
+</ul>
+</li>
+<li>
+<p><strong>将 <code>out_offs_m</code> 的加载提前至 Drain 之前（第 545 行）</strong></p>
+<ul>
+<li><code>out_offs_m</code> 直到第 570 行 <code>tma.async_scatter</code> 时才真正被消费，但作者早在第 545 行（Drain 阶段与下一 Tile Prologue 之前）就发起了 <code>gl.load</code>。</li>
+<li>这样一来，即便是 Cold Miss 需访问 HBM 的 400+ 周期延迟，也会被随后的 <code>issue_loads</code>、<code>issue_mma</code>、<code>mma.wait_num_outstanding(0)</code> 以及 <code>tmem.load()</code> + 类型转换全部掩盖，Epilogue 发射 <code>async_scatter</code> 时索引早已就绪于寄存器中。</li>
+</ul>
+</li>
+<li>
+<p><strong>跨持久化 Tile 的 <code>out_smem</code> 异步写出重叠（第 567–570 行）</strong></p>
+<ul>
+<li>注意 <code>tma.store_wait(pendings=0, deps=[out_smem])</code> 放在 <code>out_smem.store(out)</code> <strong>之前</strong>而非 <code>tma.async_scatter</code> 之后！</li>
+<li>当 Tile $t$ 发射完 <code>tma.async_scatter</code> 后，CTA 不做任何等待，立刻开始执行 Tile $t+1$ 的所有 $K$ 维 <code>tcgen05_mma</code> 迭代。等到 Tile $t+1$ 算完准备往 <code>out_smem</code> 写新结果时，Tile $t$ 的 Scatter 早在数千周期前就已经完成，<code>store_wait</code> 零停顿瞬间通过，<strong>仅用单个 <code>out_smem</code> 缓冲区就实现了接近双缓冲的写出掩盖效果</strong>！</li>
+</ul>
+</li>
+<li>
+<p><strong>Warp Specialization 下的多 Warp 分区配比（第 586–589 行）</strong></p>
+<ul>
+<li>在常规 2D TMA GEMM（如 Gluon 08）中，Producer 分区通常只分配 <strong>1 个 Warp</strong>（甚至只用 1 个线程），因为每轮 $K$ 迭代只需发 2 条 TMA 指令（1 条加载 $A$，1 条加载 $B$）。</li>
+<li>但在引入 <code>async_gather</code> / <code>async_scatter</code> 后，每个 $K$ 步仅加载 $X$ 就需要发射 $B_M / 4$ 条 <code>gather4</code> 指令（当 <code>BLOCK_M = 128</code> 时为 <strong>32 条指令</strong>），Epilogue 写回同样需要发射 <strong>32 条 <code>scatter4</code> 指令</strong>。</li>
+<li>如果仍只给 Load 分区分配 1 个 Warp，单 Warp 串行发射 32 条 <code>gather4</code>（加上索引加载）极易成为关键路径瓶颈，导致 Tensor Core 出现供给饥饿；为 Load 分区分配 <strong>2–4 个 Warp</strong>（同时保持 <code>offsets_layout</code> 的 <code>warps_per_cta</code> 与分区 Warp 数一致）可使指令发射速率线性扩展 $2\text{–}4\times$！</li>
+</ul>
+</li>
+<li>
+<p><strong>上游源码中的一处微妙 Predication 细节（工程排雷）</strong></p>
+<ul>
+<li>对比 <code>07-persistence.py</code> 与本教程第 472、554–561 行：
+<ul>
+<li>在 <code>issue_loads</code> 中，<code>mbarrier.expect(bar, ...)</code> 未传入 <code>pred=pred</code>；</li>
+<li>在第 560 行的最后一条 Peeled Load 调用 <code>producer = issue_loads(..., BLOCK_M, num_buffers)</code> 处未传入 <code>pred</code>。</li>
+</ul>
+</li>
+<li><strong>为什么在官方测试中未引发死锁或越界崩溃？</strong>
+<ol>
+<li>当 <code>idx == num_tiles</code>（最后一个 Tile 结束后），内核会在完成当前 Tile 的 Epilogue 与 <code>tma.store_wait</code> 后直接退出，<strong>永远不会</strong>再调用 <code>mbarrier.wait</code> 去等待那个多余的 <code>expect</code>，因此不会死锁；</li>
+<li>对于 <code>X_gather_indx_ptr + off_m</code>，如果该越界指针落在未映射虚拟内存页上则会触发 <code>Illegal Memory Access</code>！在生产级代码中，务必为 <code>gl.load(X_gather_indx_ptr + ..., mask=pred)</code>、<code>mbarrier.expect(..., pred=pred)</code> 以及第 560 行的 <code>issue_loads(..., pred)</code> <strong>全部补齐 <code>pred</code> 掩码保护</strong>。</li>
+</ol>
+</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="6-深度推导与工程自测题">6. 深度推导与工程自测题</h2>
+<details class="problem-details"><summary>思考题 1：Linear Layout $\mathbb{F}_2$ 基向量推导与每 Warp <code>gather4</code> 指令数计算</summary><div class="details-body"><p><strong>题目</strong>：
+设 <code>BLOCK_X = 128</code>、<code>num_threads_per_warp = 32</code>、<code>num_warps = 8</code>。判断以下三个用于 <code>x_offsets</code>（形状 <code>[128]</code>）的布局是否满足 Blackwell <code>tma.async_gather</code> 的合法性约束；若合法，请写出其 <code>DistributedLinearLayout</code> 的 <code>reg_bases</code>、<code>lane_bases</code>、<code>warp_bases</code>，并计算每个 Warp 实际发射的 <code>gather4</code> 指令数。</p>
+<ol>
+<li><code>L1 = gl.SliceLayout(0, gl.BlockedLayout([1, 4], [32, 1], [1, 8], [1, 0]))</code></li>
+<li><code>L2 = gl.SliceLayout(0, gl.BlockedLayout([1, 8], [32, 1], [1, 8], [1, 0]))</code></li>
+<li><code>L3 = gl.SliceLayout(1, gl.BlockedLayout([2, 1], [1, 32], [8, 1], [0, 1]))</code></li>
+</ol>
+<hr>
+<p><strong>参考解答</strong>：</p>
+<p>回顾合法性充要条件：</p>
+<ul>
+<li>前 2 个 <code>reg_bases</code> 必须为 <code>[1]</code> 和 <code>[2]</code>；</li>
+<li>全部 5 个 <code>lane_bases</code> 必须全为 <code>[0]</code>。</li>
+</ul>
+<ol>
+<li>
+<p><strong>分析 <code>L1</code></strong>（<code>size_per_thread=[1,4]</code>, <code>threads_per_warp=[32,1]</code>, <code>warps_per_cta=[1,8]</code>, <code>order=[1,0]</code>, slice <code>dim=0</code>）：</p>
+<ul>
+<li><code>dim=0</code> 仅由 32 个 lane 覆盖，slice 后全部 5 个 <code>lane_bases</code> 归零：<code>[[0], [0], [0], [0], [0]]</code>。</li>
+<li><code>dim=1</code> 先由每线程 4 个连续寄存器覆盖（<code>[1], [2]</code>），再由 8 个 Warp 覆盖（<code>[4], [8], [16]</code>），共覆盖 $4 \times 8 = 32$ 元素；剩余 $128 / 32 = 4$ 倍重复落回寄存器高比特（<code>[32], [64]</code>）。</li>
+<li>结果：
+<ul>
+<li><code>reg_bases = [[1], [2], [32], [64]]</code></li>
+<li><code>lane_bases = [[0], [0], [0], [0], [0]]</code></li>
+<li><code>warp_bases = [[4], [8], [16]]</code></li>
+</ul>
+</li>
+<li><strong>结论</strong>：<strong>合法且高效</strong>。每个 Warp 持有 $2^4 = 16$ 个行索引（4 组 4 行），8 个 Warp 均分 128 行，<strong>每 Warp 仅发射 $16 / 4 = 4$ 条 <code>gather4</code> 指令</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>分析 <code>L2</code></strong>（<code>size_per_thread=[1,8]</code>, <code>threads_per_warp=[32,1]</code>, <code>warps_per_cta=[1,8]</code>, <code>order=[1,0]</code>, slice <code>dim=0</code>）：</p>
+<ul>
+<li><code>dim=0</code> slice 后 <code>lane_bases = [[0], [0], [0], [0], [0]]</code>。</li>
+<li><code>dim=1</code> 先由每线程 8 个连续寄存器覆盖（<code>[1], [2], [4]</code>），再由 8 个 Warp 覆盖（<code>[8], [16], [32]</code>），共覆盖 64 元素；剩余 $128 / 64 = 2$ 倍重复落回寄存器（<code>[64]</code>）。</li>
+<li>结果：
+<ul>
+<li><code>reg_bases = [[1], [2], [4], [64]]</code></li>
+<li><code>lane_bases = [[0], [0], [0], [0], [0]]</code></li>
+<li><code>warp_bases = [[8], [16], [32]]</code></li>
+</ul>
+</li>
+<li><strong>结论</strong>：<strong>合法且同样高效</strong>！前两个 <code>reg_bases</code> 为 <code>[1], [2]</code>，全部 <code>lane_bases</code> 为 <code>[0]</code>，且 8 个 Warp 互不重叠地覆盖 128 行。<strong>每 Warp 同样发射 $16 / 4 = 4$ 条 <code>gather4</code> 指令</strong>（区别仅在于每个 Warp 负责连续的 8 行块而非 4 行块，例如 Warp 0 负责 <code>0..7</code> 与 <code>64..71</code>）。</li>
+</ul>
+</li>
+<li>
+<p><strong>分析 <code>L3</code></strong>（<code>size_per_thread=[2,1]</code>, <code>threads_per_warp=[1,32]</code>, <code>warps_per_cta=[8,1]</code>, <code>order=[0,1]</code>, slice <code>dim=1</code>）：</p>
+<ul>
+<li><code>dim=1</code> slice 后 <code>lane_bases = [[0], [0], [0], [0], [0]]</code>。</li>
+<li><code>dim=0</code> 先由每线程 2 个连续寄存器覆盖（<code>[1]</code>），再由 8 个 Warp 覆盖（<code>[2], [4], [8]</code>），随后重复落回寄存器（<code>[16], [32], [64]</code>）。</li>
+<li>结果：
+<ul>
+<li><code>reg_bases = [[1], [16], [32], [64]]</code></li>
+<li><code>lane_bases = [[0], [0], [0], [0], [0]]</code></li>
+<li><code>warp_bases = [[2], [4], [8]]</code></li>
+</ul>
+</li>
+<li><strong>结论</strong>：<strong>非法！</strong> 虽然每线程拥有 16 个寄存器且 <code>lane_bases</code> 全为 <code>[0]</code>，但第 2 个寄存器基向量为 <code>[16]</code> 而非 <code>[2]</code>——相邻索引 <code>(0, 1)</code> 在 Warp 0，而 <code>(2, 3)</code> 在 Warp 1，单个线程寄存器中并不连续包含 4 个相邻行索引，无法拼出单条 <code>gather4</code> 指令！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 2：MoE 路由 GEMM 中的 FP8/BF16 对齐边界、HBM 流量收益与 Padding 负索引排雷</summary><div class="details-body"><p><strong>题目</strong>：
+某 MoE 专家层接收路由后的激活矩阵 $X \in \mathbb{R}^{M \times K}$ 与权重 $W \in \mathbb{R}^{K \times N}$，其中 $M = 2048,\; K = 4096,\; N = 4096$，采用融合内核计算 <code>out[out_scatter_indx, :] = X[X_gather_indx, :] @ W</code>。</p>
+<ol>
+<li>当数据类型分别为 <strong>BF16</strong> 与 <strong>FP8（<code>float8_e4m3fn</code>）</strong> 时，求解 <code>X_desc</code> 与 <code>out_desc</code> 各自允许的最小 <code>BLOCK_K</code>、<code>BLOCK_N</code> 以及迭代步长（<code>y_offset</code>）对齐要求；</li>
+<li>对比非融合方案（<code>Permute -&gt; GEMM -&gt; Unpermute</code> 三个内核）与融合 TMA Gather/Scatter 方案，定量计算 <strong>BF16</strong> 下每层节省的 HBM 读写流量（单位：MB）与百分比降幅；</li>
+<li>假设有 17 个尾部的 Padding 槽位无有效 Token，路由系统在 <code>X_gather_indx</code> 与 <code>out_scatter_indx</code> 中均填入 <code>-1</code>。分析直接运行融合内核会发生什么硬件行为，并给出零额外分支开销的修复方案。</li>
+</ol>
+<hr>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li>
+<p><strong>最小列宽与 <code>y_offset</code> 对齐约束</strong>：
+由硬件公式 $\text{BLOCK\_Y} \ge \frac{256}{\text{bitwidth}}$（即行宽 $\ge 32\text{ B}$）与 $y_{\text{offset}} \cdot \text{sizeof(dtype)} \equiv 0 \pmod{16}$：</p>
+<ul>
+<li><strong>BF16</strong>（16-bit，2 B）：
+<ul>
+<li><code>BLOCK_K &gt;= 16</code>，<code>BLOCK_N &gt;= 16</code>；</li>
+<li>沿 $K$ 维步进的 <code>k</code>（即 <code>X_desc</code> 的 <code>y_offset</code>）和沿 $N$ 维步进的 <code>epilogue_off_n</code>（即 <code>out_desc</code> 的 <code>y_offset</code>）必须均为 <strong>8 的倍数</strong>。</li>
+</ul>
+</li>
+<li><strong>FP8</strong>（8-bit，1 B）：
+<ul>
+<li><code>BLOCK_K &gt;= 32</code>，<code>BLOCK_N &gt;= 32</code>；</li>
+<li><code>k</code> 与 <code>epilogue_off_n</code> 必须均为 <strong>16 的倍数</strong>。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>HBM 流量节省定量推导（BF16，每元素 2 字节）</strong>：</p>
+<ul>
+<li>矩阵物理体积：
+<ul>
+<li>$|X| = 2048 \times 4096 \times 2\text{ B} = 16\text{ MB}$</li>
+<li>$|W| = 4096 \times 4096 \times 2\text{ B} = 32\text{ MB}$</li>
+<li>$|\text{out}| = 2048 \times 4096 \times 2\text{ B} = 16\text{ MB}$</li>
+<li>索引数组大小：$2 \times 2048 \times 4\text{ B} = 16\text{ KB}$（可忽略不计）</li>
+</ul>
+</li>
+<li><strong>非融合三内核方案最低理论 HBM 流量</strong>：
+<ul>
+<li>Permute 内核：读 $X$（16 MB）+ 写 $X_{\text{perm}}$（16 MB）= <strong>32 MB</strong></li>
+<li>Expert GEMM：读 $X_{\text{perm}}$（16 MB）+ 读 $W$（32 MB）+ 写 $Y_{\text{perm}}$（16 MB）= <strong>64 MB</strong></li>
+<li>Unpermute 内核：读 $Y_{\text{perm}}$（16 MB）+ 写 <code>out</code>（16 MB）= <strong>32 MB</strong></li>
+<li>总计：<strong>128 MB</strong>（外加两次核间排空与启动气泡）。</li>
+</ul>
+</li>
+<li><strong>融合 TMA Gather/Scatter 方案最低理论 HBM 流量</strong>：
+<ul>
+<li>读 $X$（16 MB）+ 读 $W$（32 MB）+ 写 <code>out</code>（16 MB）= <strong>64 MB</strong>。</li>
+</ul>
+</li>
+<li><strong>净收益</strong>：节省了整整 <strong>64 MB</strong> 的 HBM 读写流量，<strong>总显存流量直接腰斩（降低 50%）</strong>！在中小 Batch（如 Decode / Prefill 中度并发，算术强度偏低）的 MoE 专家层上，这几乎等价于接近 $2\times$ 的端到端带宽加速。</li>
+</ul>
+</li>
+<li>
+<p><strong>Padding <code>-1</code> 索引硬件异常分析与零开销修复</strong>：</p>
+<ul>
+<li><strong>故障现象</strong>：在 $K$ 维主循环中，<code>tma.async_gather</code> 收到 <code>x_offsets == -1</code> 时完全合法，硬件会将对应 17 行零填充进入 SMEM；然而进入 Epilogue 执行 <code>tma.async_scatter(out_desc, out_offs_m, epilogue_off_n, out_smem)</code> 时，由于 <code>out_offs_m</code> 包含负数 <code>-1</code>，违反了 Blackwell <code>scatter4</code> 禁止负偏移的硬件不变量，GPU 将立刻触发 <strong><code>CUDA_EXCEPTION_4: Warp Illegal Instruction</code></strong> 并摧毁 CUDA Context。</li>
+<li><strong>零开销修复方案</strong>：在生成路由表阶段，将所有 Padding 槽位的无效索引统一设为 <strong><code>M</code>（即 <code>2048</code>，或任意安全的 $\ge M$ 非负哨兵索引）</strong>而非 <code>-1</code>。由于 <code>M &gt;= X_MAX</code> 属于<strong>正向越界</strong>：
+<ul>
+<li><code>async_gather</code> 自动硬件零填充；</li>
+<li><code>async_scatter</code> 自动硬件静默丢弃写回；</li>
+<li>内核中无需增加任何软件 <code>if</code> 分支或 <code>gl.where</code> 指令！</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：<code>mbarrier.expect</code> 字节核算、Warp Specialization 分区配比与 <code>store_wait</code> 冒险追踪</summary><div class="details-body"><p><strong>题目</strong>：
+在持久化融合 Gather-GEMM-Scatter 内核中，设 <code>dtype = float8_e4m3fn</code>（1 字节）、<code>BLOCK_M = 128</code>、<code>BLOCK_N = 128</code>、<code>BLOCK_K = 128</code>、<code>num_buffers = 3</code>。</p>
+<ol>
+<li>计算每次调用 <code>issue_loads</code> 时，<code>mbarrier.expect(bar, ...)</code> 传入的精确字节数，并说明若误写成 <code>W_desc.block_type.nbytes + X_desc.block_type.nbytes</code> 会导致什么后果；</li>
+<li>如果将该内核改造为 <strong>Warp Specialization</strong> 架构（<code>gl.warp_specialize</code>），请计算单次 $K$ 步中 Load 分区需要发射的 TMA 指令构成，并分析给 Load 分区分配 <strong>1 个 Warp</strong> vs. <strong>4 个 Warp</strong> 对流水线平衡的影响；</li>
+<li>追踪 Epilogue 中的写回代码：<pre><code class="hljs language-python">tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[out_smem])
+out_smem.store(out)
+fence_async_shared()
+tma.async_scatter(out_desc, out_offs_m, epilogue_off_n, out_smem)
+</code></pre>
+若开发者误删了第一行 <code>tma.store_wait(pendings=0, deps=[out_smem])</code>（认为仅在循环外留最后一行 <code>store_wait</code> 就够了），会发生哪类硬件冒险？其表现为何？</li>
+</ol>
+<hr>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li>
+<p><strong><code>mbarrier.expect</code> 精确字节数与漏乘后果</strong>：</p>
+<ul>
+<li><code>W_desc</code> 的 <code>block_type</code> 形状为 <code>[128, 128]</code>（FP8）：
+\[\text{W\_desc.block\_type.nbytes} = 128 \times 128 \times 1 = 16384\text{ B} = 16\text{ KB}\]</li>
+<li><code>X_desc</code> 的 <code>block_type</code> 形状为 <code>[1, 128]</code>（FP8）：
+\[\text{X\_desc.block\_type.nbytes} = 1 \times 128 \times 1 = 128\text{ B}\]</li>
+<li>正确的期望字节总数：
+\[\text{expect\_bytes} = 16384 + 128 \times 128 = 32768\text{ B} = 32\text{ KB}\]</li>
+<li><strong>误写后果</strong>：若漏乘 <code>BLOCK_M</code>，<code>expect_bytes</code> 仅为 $16384 + 128 = 16512\text{ B}$。当 TMA 硬件把 32768 B 数据全部写入 SMEM 并向 <code>mbarrier</code> 报告完成字节数时，硬件 <code>tx_count</code> 会在仅完成约一半数据时就减到 0（甚至<strong>下溢为负值</strong>触发硬件异常/未定义行为）：轻则 <code>mbarrier.wait</code> <strong>过早放行</strong>，让 <code>tcgen05.mma</code> 读取到只搬运了一半的残缺 $X$ 矩阵（产生静默数值错误）；重则破坏 <code>mbarrier</code> 相位状态机导致后续迭代<strong>永久死锁</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>Warp Specialization Load 分区的指令构成与 Warp 数配比</strong>：</p>
+<ul>
+<li>单次 $K$ 步中，Load 分区需要发射：
+<ul>
+<li><strong>1 条</strong> 常规 2D <code>tma.async_load</code>（加载 16 KB 的 $W$ Tile）；</li>
+<li><strong>$128 / 4 = 32$ 条</strong> <code>tma.async_gather</code>（<code>gather4</code>，加载 16 KB 的 $X$ Tile），外加对应的 <code>X_gather_indx</code> 向量加载指令。</li>
+</ul>
+</li>
+<li><strong>时间预算对比</strong>：在 Blackwell B200 上，一个 <code>128x128x128</code> 的 FP8 <code>tcgen05.mma</code> 仅需极短时间（约几十个 Tensor Core 周期，受单 SM 峰值 FP8 吞吐决定）。
+<ul>
+<li>若 Load 分区仅分配 <strong>1 个 Warp</strong>：单个 Warp 必须串行发射 32 条 <code>gather4</code> 指令 + 索引加载与循环控制指令，指令发射槽（Warp Scheduler Issue Slot）本身就会消耗 &gt; 32–64 周期，叠加 TMA 命令队列延迟，极易滞后于 <code>tcgen05.mma</code> 的消耗速率，造成 Consumer 分区在 <code>mbarrier.wait</code> 上空等！</li>
+<li>若 Load 分区分配 <strong>4 个 Warp</strong>（搭配 <code>warps_per_cta=[1, 4]</code> 的 <code>SliceLayout</code>）：每个 Warp 仅需发射 $32 / 4 = 8$ 条 <code>gather4</code> 指令，4 个 Warp 在 SM 的 4 个 Warp Scheduler 上完全并行发射，指令发射开销骤降 <strong>$4\times$</strong>，充分喂饱 TMA 硬件引擎与 <code>tcgen05</code> 张量核！</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>删去循环内 <code>tma.store_wait</code> 导致的跨代理 WAR 冒险</strong>：</p>
+<ul>
+<li>这会触发典型的 <strong>写后读竞争（Write-After-Read, WAR Hazard）</strong>：
+<ul>
+<li>Tile $t$ 通过 <strong>Async Proxy</strong> 发射了 <code>tma.async_scatter(..., out_smem)</code>，TMA 硬件引擎正在后台异步从 <code>out_smem</code> 读取 Tile $t$ 的数据并写入 HBM；</li>
+<li>紧接着 Tile $t+1$ 算完，由于删去了 <code>tma.store_wait(pendings=0, deps=[out_smem])</code>，SM 线程通过 <strong>Generic Proxy</strong> 直接执行 <code>out_smem.store(out)</code>，在 TMA 引擎尚未把 Tile $t$ 的全部行读完之前，就把 Tile $t+1$ 的计算结果<strong>覆盖写入了同一块 <code>out_smem</code></strong>！</li>
+</ul>
+</li>
+<li><strong>故障表现</strong>：不会报错崩溃，而是出现<strong>随机且不可复现的静默数据污染（Silent Data Corruption）</strong>——Tile $t$ 写回 HBM 的部分行被混入了 Tile $t+1$ 的数值。只有保留 <code>out_smem.store(out)</code> 之前的 <code>tma.store_wait(0, deps=[out_smem])</code>，才能严格确立“上一轮异步读取完成后，本轮通用代理才允许覆写 <code>out_smem</code>”的硬件偏序关系。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-08-warp-specialization/"><span class="pager-dir">← 上一节 (G08)</span><span class="pager-title">G08 Warp Specialization 角色分离</span></a>
+        <a class="pager-card next" href="../gluon-10-tcgen05-copy/"><span class="pager-dir">下一节 (G10) →</span><span class="pager-title">G10 tcgen05.cp (SMEM→TMEM)</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-全栈定位gpu-数据搬运谱系与稀疏行访存断层">1. 全栈定位：GPU 数据搬运谱系与“稀疏行访存断层”</a></li><li class="toc-h2"><a href="#2-blackwell-硬件微架构解析tma-gather4-scatter4-数据通路">2. Blackwell 硬件微架构解析：TMA gather4 / scatter4 数据通路</a></li><li class="toc-h3"><a href="#21-底层-ptx-指令映射与硬件数据通路">2.1 底层 PTX 指令映射与硬件数据通路</a></li><li class="toc-h3"><a href="#22-深度对比软件逐线程间接加载-vs-硬件-tma-gather4面向-moe-与-embedding">2.2 深度对比：软件逐线程间接加载 vs. 硬件 TMA gather4（面向 MoE 与 Embedding）</a></li><li class="toc-h2"><a href="#3-深度数学推导xoffsets-的线性布局linear-layout约束与发射吞吐">3. 深度数学推导：x_offsets 的线性布局（Linear Layout）约束与发射吞吐</a></li><li class="toc-h3"><a href="#31-mathbbf2-线性布局映射公式">3.1 $\mathbb{F}_2$ 线性布局映射公式</a></li><li class="toc-h3"><a href="#32-两条硬件合法性铁律的推导">3.2 两条硬件合法性铁律的推导</a></li><li class="toc-h3"><a href="#33-三种典型布局的基向量解剖与-warp-发射吞吐对比">3.3 三种典型布局的基向量解剖与 Warp 发射吞吐对比</a></li><li class="toc-h3"><a href="#34-索引加载策略权衡coalesced1d-convertlayout-vs-直接按-gatherindxlayout-加载">3.4 索引加载策略权衡：coalesced_1d + convert_layout vs. 直接按 gather_indx_layout 加载</a></li><li class="toc-h2"><a href="#4-硬件约束全景对齐数学与-runtime-排错指南">4. 硬件约束全景、对齐数学与 Runtime 排错指南</a></li><li class="toc-h3"><a href="#41-排错利器iisan-插桩与-cuda-gdb-精确定位">4.1 排错利器：iisan 插桩与 cuda-gdb 精确定位</a></li><li class="toc-h2"><a href="#5-端到端系统实战解剖持久化融合-gather-gemm-scatter-流水线">5. 端到端系统实战解剖：持久化融合 Gather-GEMM-Scatter 流水线</a></li><li class="toc-h3"><a href="#51-多缓冲-跨-tile-epilogue-流水线时间轴numbuffers-3">5.1 多缓冲 + 跨 Tile Epilogue 流水线时间轴（num_buffers = 3）</a></li><li class="toc-h3"><a href="#52-五大核心工程细节逐行拆解">5.2 五大核心工程细节逐行拆解</a></li><li class="toc-h2"><a href="#6-深度推导与工程自测题">6. 深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

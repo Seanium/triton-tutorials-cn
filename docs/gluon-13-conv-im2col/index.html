@@ -1,0 +1,1188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 13：基于 TMA Im2col 硬件模式的高性能隐式卷积内核 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="零显存膨胀的硬件级 5D Im2col 描述符映射、卷积边界自动补零与 tcgen05 融合" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-13-conv-im2col/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link active" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G13 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 13：基于 TMA Im2col 硬件模式的高性能隐式卷积内核</h1>
+        <p class="chapter-subtitle">零显存膨胀的硬件级 5D Im2col 描述符映射、卷积边界自动补零与 tcgen05 融合</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-13-conv-im2col/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本教程系统介绍 NVIDIA TMA（Tensor Memory Accelerator）硬件引擎的 <strong>im2col 模式（TMA im2col mode）</strong>，并将其应用于构建端到端的 <strong>隐式 GEMM 二维卷积（Implicit GEMM Conv2D）</strong> 高性能内核。通过复用 <code>07-persistence.py</code> 中的统一 MMA 抽象，同一套内核代码无需修改即可同时运行于 Hopper（WGMMA）与 Blackwell（<code>tcgen05</code> MMA）架构之上。</p>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/gluon/13-conv-im2col.py</code>，完整保留全部可运行 Python/Gluon 代码、5 个渐进式 TMA im2col 示例、完整卷积内核与测试验证逻辑，并对所有文档字符串、参数说明、ASCII 示意图与终端输出进行逐段中文精译与结构化整理。</p>
+</blockquote>
+<hr>
+<h2 id="教程概览与-tma-im2col-模式参数规范">教程概览与 TMA im2col 模式参数规范</h2>
+<p>本教程依次涵盖以下六大核心主题：</p>
+<ol>
+<li><strong>4D NHWC 张量上的 TMA im2col 基础原理</strong>；</li>
+<li><strong><code>TensorDescriptorIm2Col</code> 各参数如何精确控制空间访问边界</strong>；</li>
+<li><strong>五种典型加载模式实践</strong>（基础无填充、填充区域读取、偏移量平移访问窗口、跨 Batch 连续加载、多 Batch 叠加填充边界）；</li>
+<li><strong>二维卷积（2D Convolution）的滑动窗口计算机制</strong>；</li>
+<li><strong>将卷积等价转化为矩阵乘法（GEMM）的 im2col 算法</strong>；</li>
+<li><strong>基于 TMA im2col + 统一 MMA 抽象的端到端卷积内核</strong>（同时兼容 Hopper 与 Blackwell）。</li>
+</ol>
+<p>通过复用 <code>07-persistence.py</code> 中的 MMA 抽象层，同一套内核实现能够在 Hopper（WGMMA）和 Blackwell（<code>tcgen05</code> MMA）上直接运行，避免重复代码。</p>
+<p><strong>先修教程与官方参考：</strong></p>
+<ul>
+<li><code>04-tma.py</code>：TMA 基础（张量描述符与异步拷贝）</li>
+<li><code>05-wgmma.py</code>：Hopper 线程束组矩阵乘累加（WGMMA）基础</li>
+<li><code>06-tcgen05.py</code>：Blackwell 架构上的 <code>tcgen05</code> 矩阵乘法</li>
+<li><code>07-persistence.py</code>：统一 MMA 抽象（<code>WGMMA</code> / <code>MMAv5</code>）与持久化内核</li>
+<li>PTX 官方规范参考：<code>https://docs.nvidia.com/cuda/parallel-thread-execution/#tensor-im2col-mode</code></li>
+</ul>
+<h3 id="tma-im2col-模式参数与边界规则">TMA im2col 模式参数与边界规则</h3>
+<p>以下描述符字段与访问边界规则专属于处于 im2col 模式下的 <code>TensorDescriptorIm2Col</code>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">参数类别</th>
+<th style="text-align:left">字段 / 接口</th>
+<th style="text-align:left">定义与硬件语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>分块形状（Block Shape）</strong></td>
+<td style="text-align:left"><code>block_shape = [pixelsPerColumn, channelsPerPixel]</code></td>
+<td style="text-align:left"><code>pixelsPerColumn</code>：从空间与批量维度 <code>[N, H, W]</code> 中一次收集的像素总数；<code>channelsPerPixel</code>：每个像素从通道维 <code>[C]</code> 读取的通道数</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>张量描述符参数</strong></td>
+<td style="text-align:left">输入张量 <code>[N, H, W, C]</code></td>
+<td style="text-align:left">采用 <strong>NHWC</strong> 内存布局（通道维 $C$ 连续）</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left"><code>pixel_box_lower_corner = [H_lo, W_lo]</code></td>
+<td style="text-align:left">像素边界盒下角点，相对于 <code>(0, 0)</code> 的偏移量</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left"><code>pixel_box_upper_corner = [H_hi, W_hi]</code></td>
+<td style="text-align:left">像素边界盒上角点，相对于 <code>[H - 1, W - 1]</code> 的偏移量</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left"><code>element_strides = [1, 1, 1, 1]</code></td>
+<td style="text-align:left">各维度的步进跨度（<code>[1, 1, 1, 1]</code> 表示逐元素连续访问；步长卷积中可设为 <code>[1, stride, stride, 1]</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left"><code>padding = &quot;zero&quot;</code> 或 <code>&quot;nan&quot;</code></td>
+<td style="text-align:left">越界访问时的硬件自动填充值</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>访问边界（Access Boundary）</strong></td>
+<td style="text-align:left">闭区间 $[\text{Lower}, \text{Upper}]$</td>
+<td style="text-align:left">$\text{Lower} = \text{pixel\_box\_lower\_corner} + \text{offsets}$；$\text{Upper} = [H - 1, W - 1] + \text{pixel\_box\_upper\_corner} + \text{offsets}$。全局显存中的原始输入张量<strong>无需预先填充</strong>；只要访问坐标超出 $[0, 0]$ 至 $[H - 1, W - 1]$ 的合法范围，TMA 硬件即自动填入 <code>padding</code> 指定值</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>异步加载原语</strong></td>
+<td style="text-align:left"><code>async_load_im2col(tensor_desc, coord, offsets, barrier, result)</code></td>
+<td style="text-align:left"><code>coord = [batch_idx, start_h, start_w, channel_start]</code> 为起始坐标；<code>offsets = [h_offset, w_offset]</code> 为 16 位有符号整数（<code>i16</code>）空间偏移量。实际加载的首个像素位置为 <code>(batch_idx, start_h + h_offset, start_w + w_offset, channel_start)</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="依赖导入与硬件架构检查">依赖导入与硬件架构检查</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> importlib
+<span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> ttgl
+
+<span class="hljs-keyword">from</span> triton.experimental.gluon.nvidia.hopper <span class="hljs-keyword">import</span> TensorDescriptor, TensorDescriptorIm2Col
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.hopper <span class="hljs-keyword">import</span> fence_async_shared, mbarrier, tma
+
+t7 = importlib.import_module(<span class="hljs-string">&quot;07-persistence&quot;</span>)
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> t7.is_hopper_or_newer():
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This tutorial requires Hopper or newer NVIDIA GPU&quot;</span>)
+</code></pre>
+<hr>
+<h2 id="教程动机二维卷积im2col-算法与-tma-im2col-的优势">教程动机：二维卷积、im2col 算法与 TMA im2col 的优势</h2>
+<p>在深入具体内核之前，我们先阐明 <strong>im2col 卷积</strong> 的核心思想——将每个滑动窗口局部块（Patch）展平为矩阵的一行，从而把卷积重写为标准 GEMM；随后说明为何 <strong>TMA im2col 模式</strong> 极其契合该计算模式：它在硬件中直接完成卷积风格的地址生成与越界填充，使内核索引大幅简化，并将更多片上寄存器与算力资源留给 MMA 矩阵计算。</p>
+<h3 id="什么是二维卷积2d-convolution">什么是二维卷积（2D Convolution）？</h3>
+<p>二维卷积将一个小型卷积核（Filter / Kernel）在输入特征图上滑动，并在每个输出位置计算加权求和。以单通道 $3 \times 3$ 输入、$2 \times 2$ 卷积核（步长 <code>stride=1</code>、无填充 <code>padding=0</code>）为例，输出大小为 $2 \times 2$：</p>
+<pre><code class="hljs language-text">Input (3x3):        Filter (2x2):       Output (2x2):
++---+---+---+       +----+----+          +----+----+
+| a | b | c |       | w0 | w1 |          | y0 | y1 |
++---+---+---+       +----+----+          +----+----+
+| d | e | f |       | w2 | w3 |          | y2 | y3 |
++---+---+---+       +----+----+          +----+----+
+| g | h | i |
++---+---+---+
+</code></pre>
+<p>每个输出元素都是卷积核与对应输入子区域的内积：</p>
+<pre><code class="hljs language-text">y0 = a*w0 + b*w1 + d*w2 + e*w3
+y1 = b*w0 + c*w1 + e*w2 + f*w3
+y2 = d*w0 + e*w1 + g*w2 + h*w3
+y3 = e*w0 + f*w1 + h*w2 + i*w3
+</code></pre>
+<p>推广到<strong>多输入通道（$C_i$）</strong>与<strong>多输出通道（$C_o$）</strong>的通用形式：</p>
+<p>\[
+y[n, o_h, o_w, c_o] = \sum_{r=0}^{R-1} \sum_{s=0}^{S-1} \sum_{c_i=0}^{C_i-1} \text{input}\big[n,\; o_h \cdot \text{stride} + r - \text{pad},\; o_w \cdot \text{stride} + s - \text{pad},\; c_i\big] \cdot \text{weight}[c_o, r, s, c_i]
+\]</p>
+<p>这种对 $(r, s, c_i)$ 三重维度的嵌套归约求和，正是将卷积转化为矩阵乘法（GEMM）的数学关键。</p>
+<h3 id="im2col-算法">im2col 算法</h3>
+<p><strong>im2col</strong>（Image to Column）通过重排输入数据，把卷积变换为标准的矩阵乘法（GEMM），核心步骤如下：</p>
+<ol>
+<li>对每一个输出空间位置 $(n, o_h, o_w)$，提取与卷积核重叠的 $R \times S \times C_i$ 输入局部块（Patch）；</li>
+<li>将该局部块展平为长度为 $K = R \cdot S \cdot C_i$ 的单行向量；</li>
+<li>将所有输出位置对应的行堆叠成矩阵 $\mathbf{A}$，形状为 $[M, K]$；</li>
+<li>将卷积核重塑为权重矩阵 $\mathbf{W}$，形状为 $[C_o, K]$；</li>
+<li>卷积输出即为标准矩阵乘法 $\mathbf{A} \mathbf{W}^\top$！</li>
+</ol>
+<p>其中 $M = N \cdot \text{out\_h} \cdot \text{out\_w}$，$K = R \cdot S \cdot C_i$。沿用上面的 $3 \times 3$ 输入与 $2 \times 2$ 卷积核（<code>stride=1</code>, <code>pad=0</code>, $C_i=1, C_o=1$）示例：</p>
+<pre><code class="hljs language-text">Example: 3x3 input, 2x2 filter, stride=1, no padding =&gt; 2x2 output
+
+Step 1: Extract patches for each output position
+-------------------------------------------------
+y0 at (0,0): patch = [a, b, d, e]
+y1 at (0,1): patch = [b, c, e, f]
+y2 at (1,0): patch = [d, e, g, h]
+y3 at (1,1): patch = [e, f, h, i]
+
+Step 2: Stack patches into im2col matrix A (M=4, K=4)
+-----------------------------------------------------
+         K = R*S*Ci = 4
+         &lt;-------------&gt;
+     A = | a  b  d  e |  &lt;- y0     ^
+         | b  c  e  f |  &lt;- y1     | M = 4
+         | d  e  g  h |  &lt;- y2     |
+         | e  f  h  i |  &lt;- y3     v
+
+Note: overlapping patches share input elements (e.g., &#x27;e&#x27; appears in all 4 rows).
+
+Step 3: Reshape filter into weight matrix W (Co=1, K=4)
+-------------------------------------------------------
+     W = | w0 w1 w2 w3 |
+
+Step 4: Output = A @ W^T
+------------------------
+                   | w0 |     | y0 |
+     A  @  W^T  =  | w1 |  =  | y1 |
+     (4x4)(4x1)    | w2 |     | y2 |
+                   | w3 |     | y3 |
+                              (4x1)
+
+With Co output channels, W is (Co x K) and Output is (M x Co).
+</code></pre>
+<h3 id="为什么-tma-im2col-模式对卷积如此有价值">为什么 TMA im2col 模式对卷积如此有价值？</h3>
+<ul>
+<li>在上述矩阵视角中，矩阵 $\mathbf{A}$ 的每一行都对应一个输出位置的输入局部块。</li>
+<li>内层循环中，每个卷积核采样点与通道块都需要反复求值地址索引表达式 <code>oh*stride + r - pad</code> 与 <code>ow*stride + s - pad</code>。</li>
+<li>纯软件地址生成与边界判定会在最需要榨干 MMA 吞吐量的内层循环里显著增加整数 ALU 运算量与寄存器压力。</li>
+<li><code>TensorDescriptorIm2Col</code> 只需在宿主机端<strong>一次性</strong>编码步长（stride）、填充（padding）和像素边界盒（pixel box），随后由 <strong>TMA 硬件引擎</strong>直接完成聚集地址计算与越界零填充。</li>
+<li>设备端内核只需发出简洁的 <code>coord</code> + <code>offsets</code> 异步加载指令，即可将全部精力集中在 MMA 流水调度上，代码既清晰又通常具备更高的执行性能。</li>
+</ul>
+<p>以下示例展示了多次 TMA im2col 加载如何逐块构建矩阵 $\mathbf{A}$（沿用 $3 \times 3$ 输入、$2 \times 2$ 卷积核、<code>stride=1</code>、<code>pad=0</code>）：</p>
+<pre><code class="hljs language-text">Use the same setup as above: 3x3 input, 2x2 filter, stride=1, pad=0.
+
+Input (same symbols as the matrix example):
+      W=0 W=1 W=2
+H=0    a   b   c
+H=1    d   e   f
+H=2    g   h   i
+
+For each output position (oh, ow), TMA im2col uses:
+  coord = [n, oh*stride - pad, ow*stride - pad, ci_blk]
+
+Then one load is issued per filter offset (r, s):
+  offsets=[0,0], [0,1], [1,0], [1,1]
+
+(oh=0, ow=0), coord=[n,0,0,ci_blk] -&gt; first column of A:
+  [ a,
+    b,
+    d,
+    e ]
+The width/channel dimension is Ci.
+(oh=0, ow=1), coord=[n,0,1,ci_blk] -&gt; [b, c, e, f] = second column of A
+(oh=1, ow=0), coord=[n,1,0,ci_blk] -&gt; [d, e, g, h] = third column of A
+(oh=1, ow=1), coord=[n,1,1,ci_blk] -&gt; [e, f, h, i] = fourth column of A
+This is exactly the &quot;image to column&quot; idea: each output-position patch
+from the image is flattened and stored as one column of A.
+
+Stacking these multiple loads across output positions forms A:
+  | a  b  d  e |
+  | b  c  e  f |
+  | d  e  g  h |
+  | e  f  h  i |
+
+In the real kernel, this is executed in the K-loop as one
+async_load_im2col per (r, s, ci_block).
+</code></pre>
+<hr>
+<h2 id="全部示例共享的基础内核与辅助启动函数">全部示例共享的基础内核与辅助启动函数</h2>
+<p>接下来的 5 个递进示例全部共用同一个极简 Gluon 设备端内核 <code>tma_im2col_kernel</code>——它们之间唯一的区别仅在于 <code>TensorDescriptorIm2Col</code> 描述符配置以及传入的加载坐标 <code>coord</code> 与偏移量 <code>offsets</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">tma_im2col_kernel</span>(<span class="hljs-params">in_desc, out_desc, coord_n: <span class="hljs-built_in">int</span>, coord_h: <span class="hljs-built_in">int</span>, coord_w: <span class="hljs-built_in">int</span>, coord_c: <span class="hljs-built_in">int</span>, offset_h: tl.constexpr,
+                      offset_w: tl.constexpr</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Generic im2col kernel with configurable coordinates and offsets.&quot;&quot;&quot;</span>
+    smem = ttgl.allocate_shared_memory(in_desc.dtype, in_desc.block_shape, in_desc.layout)
+
+    bar = mbarrier.allocate_mbarrier()
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+    mbarrier.expect(bar, in_desc.block_type.nbytes)
+
+    <span class="hljs-comment"># TMA im2col load with specified coordinates and offsets</span>
+    tma.async_load_im2col(
+        in_desc,
+        [coord_n, coord_h, coord_w, coord_c],
+        [offset_h, offset_w],
+        bar,
+        smem,
+    )
+
+    mbarrier.wait(bar, phase=<span class="hljs-number">0</span>)
+    mbarrier.invalidate(bar)
+
+    tma.async_store(out_desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], smem)
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">run_tma_im2col</span>(<span class="hljs-params">title, pixel_box_lower_corner, pixel_box_upper_corner, coord, offsets</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Shared function for all im2col examples.
+
+    Args:
+        title: Description to print
+        pixel_box_lower_corner: [H_lo, W_lo] lower boundary for TMA access
+        pixel_box_upper_corner: [H_hi, W_hi] upper boundary offset for TMA access
+        coord: [N, H, W, C] starting coordinates
+        offsets: [h_offset, w_offset] spatial offsets
+    &quot;&quot;&quot;</span>
+    <span class="hljs-comment"># Create input tensor with values 1-16 and output tensor</span>
+    inp = torch.arange(<span class="hljs-number">1</span>, <span class="hljs-number">17</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32).unsqueeze(<span class="hljs-number">1</span>).repeat(<span class="hljs-number">1</span>, <span class="hljs-number">32</span>).reshape(<span class="hljs-number">1</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>, <span class="hljs-number">32</span>)
+    out = torch.zeros(<span class="hljs-number">16</span>, <span class="hljs-number">32</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+
+    block_shape = [<span class="hljs-number">16</span>, <span class="hljs-number">32</span>]
+    layout = ttgl.NVMMASharedLayout(swizzle_byte_width=<span class="hljs-number">128</span>, element_bitwidth=<span class="hljs-number">32</span>, rank=<span class="hljs-number">2</span>)
+
+    in_desc = TensorDescriptorIm2Col.from_tensor(
+        inp,
+        block_shape,
+        layout,
+        padding=<span class="hljs-string">&quot;zero&quot;</span>,
+        element_strides=[<span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>],
+        pixel_box_lower_corner=pixel_box_lower_corner,
+        pixel_box_upper_corner=pixel_box_upper_corner,
+    )
+    out_desc = TensorDescriptor.from_tensor(out, block_shape, layout)
+
+    tma_im2col_kernel[(<span class="hljs-number">1</span>, )](in_desc, out_desc, *coord, *offsets, num_warps=<span class="hljs-number">1</span>)
+
+    <span class="hljs-built_in">print</span>(title)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nLoaded data (pixel_id, value):&quot;</span>)
+    <span class="hljs-keyword">for</span> pixel_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">16</span>):
+        value = <span class="hljs-built_in">int</span>(out[pixel_id, <span class="hljs-number">0</span>].item())
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;  pixel <span class="hljs-subst">{pixel_id:2d}</span>: <span class="hljs-subst">{value}</span>&quot;</span>)
+
+    <span class="hljs-keyword">return</span> inp, out
+</code></pre>
+<hr>
+<h2 id="示例-1基础加载无填充">示例 1：基础加载（无填充）</h2>
+<p>从形状为 <code>[1, 4, 4, 32]</code> 的张量中完整加载全部 16 个像素（$4 \times 4$ 网格）：</p>
+<ul>
+<li><code>coord = [0, 0, 0, 0]</code>，<code>offsets = [0, 0]</code></li>
+<li>访问边界：$H \in [0, 3]$，$W \in [0, 3]$（精确覆盖原始张量）</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">run_tma_im2col_simple</span>():
+    inp, out = run_tma_im2col(
+        title=<span class="hljs-string">&quot;Example 1: Basic loading (no padding)&quot;</span>,
+        pixel_box_lower_corner=[<span class="hljs-number">0</span>, <span class="hljs-number">0</span>],
+        pixel_box_upper_corner=[<span class="hljs-number">0</span>, <span class="hljs-number">0</span>],
+        coord=[<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>],
+        offsets=[<span class="hljs-number">0</span>, <span class="hljs-number">0</span>],
+    )
+    torch.testing.assert_close(out, inp.reshape(<span class="hljs-number">16</span>, <span class="hljs-number">32</span>), atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> t7.is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_tma_im2col_simple</span>():
+    run_tma_im2col_simple()
+</code></pre>
+<h3 id="示例-1-机制解析">示例 1 机制解析</h3>
+<ul>
+<li><strong>配置</strong>：<code>pixel_box_lower_corner = [0, 0]</code>、<code>pixel_box_upper_corner = [0, 0]</code>（无填充），<code>coord = [0, 0, 0, 0]</code>、<code>offsets = [0, 0]</code>。</li>
+<li><strong>访问边界</strong>：$H \in [0, 3]$、$W \in [0, 3]$。</li>
+<li><strong>预期输出</strong>：通道维在内存中连续排布，每个像素顺序存储 32 个通道；16 个像素按行优先依次读出数值 <code>1</code> 到 <code>16</code>：</li>
+</ul>
+<pre><code class="hljs language-text">Loaded data: pixel 0-&gt;1, pixel 1-&gt;2, ..., pixel 15-&gt;16
+
+Input [1, 4, 4, 32] spatial layout:     Output [16, 32] pixel order:
+Channel dimension is contiguous: each pixel stores 32 channels in order.
+
++----+----+----+----+                   pixel  0 = (H=0,W=0) -&gt; value 1
+|  1 |  2 |  3 |  4 |  H=0              pixel  1 = (H=0,W=1) -&gt; value 2
++----+----+----+----+                   ...
+|  5 |  6 |  7 |  8 |  H=1              pixel 15 = (H=3,W=3) -&gt; value 16
++----+----+----+----+
+|  9 | 10 | 11 | 12 |  H=2
++----+----+----+----+
+| 13 | 14 | 15 | 16 |  H=3
++----+----+----+----+
+  W=0  W=1  W=2  W=3
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    run_tma_im2col_simple()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n&quot;</span> + <span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">50</span> + <span class="hljs-string">&quot;\n&quot;</span>)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">Example 1: Basic loading (no padding)
+
+Loaded data (pixel_id, value):
+  pixel  0: 1
+  pixel  1: 2
+  pixel  2: 3
+  pixel  3: 4
+  pixel  4: 5
+  pixel  5: 6
+  pixel  6: 7
+  pixel  7: 8
+  pixel  8: 9
+  pixel  9: 10
+  pixel 10: 11
+  pixel 11: 12
+  pixel 12: 13
+  pixel 13: 14
+  pixel 14: 15
+  pixel 15: 16
+
+==================================================
+</code></pre>
+<hr>
+<h2 id="示例-2从填充区域加载padded-region">示例 2：从填充区域加载（Padded Region）</h2>
+<p>当设置 <code>pixel_box_lower_corner = [-1, -1]</code> 且 <code>pixel_box_upper_corner = [-1, -1]</code> 时，访问边界变为 $H \in [-1, 2]$、$W \in [-1, 2]$。所有负坐标均位于原始张量外部，TMA 硬件会自动将其填充为 <code>0</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">run_tma_im2col_padded</span>():
+    _, out = run_tma_im2col(
+        title=<span class="hljs-string">&quot;Example 2: Loading from padded region&quot;</span>,
+        pixel_box_lower_corner=[-<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>],
+        pixel_box_upper_corner=[-<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>],
+        coord=[<span class="hljs-number">0</span>, -<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>, <span class="hljs-number">0</span>],
+        offsets=[<span class="hljs-number">0</span>, <span class="hljs-number">0</span>],
+    )
+    <span class="hljs-comment"># Expected: row H=-1 all padded, then each row has W=-1 padded</span>
+    expected = torch.tensor([<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">0</span>, <span class="hljs-number">5</span>, <span class="hljs-number">6</span>, <span class="hljs-number">7</span>, <span class="hljs-number">0</span>, <span class="hljs-number">9</span>, <span class="hljs-number">10</span>, <span class="hljs-number">11</span>], device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+    torch.testing.assert_close(out[:, <span class="hljs-number">0</span>], expected, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> t7.is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_tma_im2col_padded</span>():
+    run_tma_im2col_padded()
+</code></pre>
+<h3 id="示例-2-机制解析">示例 2 机制解析</h3>
+<ul>
+<li><strong>配置</strong>：<code>pixel_box_lower_corner = [-1, -1]</code>、<code>pixel_box_upper_corner = [-1, -1]</code>，<code>coord = [0, -1, -1, 0]</code>、<code>offsets = [0, 0]</code>。</li>
+<li><strong>访问边界计算</strong>（当 <code>offsets = [0, 0]</code>）：
+<ul>
+<li>$\text{Lower} = \text{pixel\_box\_lower\_corner} + \text{offsets} = [-1, -1] + [0, 0] = [-1, -1]$</li>
+<li>$\text{Upper} = [H - 1, W - 1] + \text{pixel\_box\_upper\_corner} + \text{offsets} = [3, 3] + [-1, -1] + [0, 0] = [2, 2]$</li>
+<li>最终窗口：$H \in [-1, 2]$、$W \in [-1, 2]$，负坐标区域超出原始张量边界，由 TMA 硬件在加载时即时补零（无需在全局显存中存储填充值）。</li>
+</ul>
+</li>
+</ul>
+<pre><code class="hljs language-text">pixel  0: 0  (H=-1, W=-1) padded     pixel  8: 0  (H=1, W=-1) padded
+pixel  1: 0  (H=-1, W=0)  padded     pixel  9: 5  (H=1, W=0)  actual
+pixel  2: 0  (H=-1, W=1)  padded     pixel 10: 6  (H=1, W=1)  actual
+pixel  3: 0  (H=-1, W=2)  padded     pixel 11: 7  (H=1, W=2)  actual
+pixel  4: 0  (H=0, W=-1)  padded     pixel 12: 0  (H=2, W=-1) padded
+pixel  5: 1  (H=0, W=0)   actual     pixel 13: 9  (H=2, W=0)  actual
+pixel  6: 2  (H=0, W=1)   actual     pixel 14: 10 (H=2, W=1)  actual
+pixel  7: 3  (H=0, W=2)   actual     pixel 15: 11 (H=2, W=2)  actual
+</code></pre>
+<p>空间窗口可视化：</p>
+<pre><code class="hljs language-text">Original 4x4 tensor:              Access boundary H in [-1,2], W in [-1,2]:
+Note: padded cells are not stored in global memory; TMA fills them on load.
+
+     W=0  W=1  W=2  W=3                 W=-1  W=0  W=1  W=2
+    +----+----+----+----+              +----+----+----+----+
+H=0 |  1 |  2 |  3 |  4 |          H=-1|  0 |  0 |  0 |  0 | &lt;- padded
+    +----+----+----+----+              +----+----+----+----+
+H=1 |  5 |  6 |  7 |  8 |          H=0 |  0 |  1 |  2 |  3 |
+    +----+----+----+----+              +----+----+----+----+
+H=2 |  9 | 10 | 11 | 12 |          H=1 |  0 |  5 |  6 |  7 |
+    +----+----+----+----+              +----+----+----+----+
+H=3 | 13 | 14 | 15 | 16 |          H=2 |  0 |  9 | 10 | 11 |
+    +----+----+----+----+              +----+----+----+----+
+                                        ^
+                                     padded (W&lt;0)
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    run_tma_im2col_padded()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n&quot;</span> + <span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">50</span> + <span class="hljs-string">&quot;\n&quot;</span>)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">Example 2: Loading from padded region
+
+Loaded data (pixel_id, value):
+  pixel  0: 0
+  pixel  1: 0
+  pixel  2: 0
+  pixel  3: 0
+  pixel  4: 0
+  pixel  5: 1
+  pixel  6: 2
+  pixel  7: 3
+  pixel  8: 0
+  pixel  9: 5
+  pixel 10: 6
+  pixel 11: 7
+  pixel 12: 0
+  pixel 13: 9
+  pixel 14: 10
+  pixel 15: 11
+
+==================================================
+</code></pre>
+<hr>
+<h2 id="示例-3通过-offsets-平移访问边界">示例 3：通过 <code>offsets</code> 平移访问边界</h2>
+<p>复用与示例 2 <strong>完全相同</strong>的 <code>TensorDescriptorIm2Col</code> 与起始坐标 <code>coord = [0, -1, -1, 0]</code>，仅将 <code>offsets</code> 修改为 <code>[1, 1]</code>。这会把整个 $4 \times 4$ 访问边界从 $[-1, 2]$ 平移至 $[0, 3]$，恰好完全覆盖原始张量数据。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">run_tma_im2col_offset</span>():
+    inp, out = run_tma_im2col(
+        title=<span class="hljs-string">&quot;Example 3: Offset shifts access to original tensor&quot;</span>,
+        pixel_box_lower_corner=[-<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>],
+        pixel_box_upper_corner=[-<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>],
+        coord=[<span class="hljs-number">0</span>, -<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>, <span class="hljs-number">0</span>],
+        offsets=[<span class="hljs-number">1</span>, <span class="hljs-number">1</span>],
+    )
+    <span class="hljs-comment"># Offset shifts access to exactly the original tensor [0,3] x [0,3]</span>
+    torch.testing.assert_close(out, inp.reshape(<span class="hljs-number">16</span>, <span class="hljs-number">32</span>), atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> t7.is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_tma_im2col_offset</span>():
+    run_tma_im2col_offset()
+</code></pre>
+<h3 id="示例-3-机制解析">示例 3 机制解析</h3>
+<ul>
+<li><strong>配置</strong>：<code>pixel_box_lower_corner = [-1, -1]</code>、<code>pixel_box_upper_corner = [-1, -1]</code>，<code>coord = [0, -1, -1, 0]</code>，<code>offsets = [1, 1]</code>。</li>
+<li><strong>访问边界计算</strong>：
+<ul>
+<li>$\text{Lower} = [-1, -1] + [1, 1] = [0, 0]$</li>
+<li>$\text{Upper} = [3, 3] + [-1, -1] + [1, 1] = [3, 3]$</li>
+<li>结果：$H \in [0, 3]$、$W \in [0, 3]$，精确覆盖原始张量。</li>
+</ul>
+</li>
+</ul>
+<p>示例 2 与示例 3 对比：</p>
+<pre><code class="hljs language-text">Example 2 (offsets=[0,0]):           Example 3 (offsets=[1,1]):
+Access H in [-1, 2], W in [-1, 2]    Access H in [0, 3], W in [0, 3]
+
+     W=-1  W=0  W=1  W=2                  W=0  W=1  W=2  W=3
+    +----+----+----+----+              +----+----+----+----+
+H=-1|  0 |  0 |  0 |  0 |          H=0 |  1 |  2 |  3 |  4 |
+    +----+----+----+----+              +----+----+----+----+
+H=0 |  0 |  1 |  2 |  3 |          H=1 |  5 |  6 |  7 |  8 |
+    +----+----+----+----+              +----+----+----+----+
+H=1 |  0 |  5 |  6 |  7 |          H=2 |  9 | 10 | 11 | 12 |
+    +----+----+----+----+              +----+----+----+----+
+H=2 |  0 |  9 | 10 | 11 |          H=3 | 13 | 14 | 15 | 16 |
+    +----+----+----+----+              +----+----+----+----+
+
+Key insight: offsets=[1,1] shifts the 4x4 access window from
+the padded region to exactly cover the original tensor data.
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    run_tma_im2col_offset()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n&quot;</span> + <span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">50</span> + <span class="hljs-string">&quot;\n&quot;</span>)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">Example 3: Offset shifts access to original tensor
+
+Loaded data (pixel_id, value):
+  pixel  0: 1
+  pixel  1: 2
+  pixel  2: 3
+  pixel  3: 4
+  pixel  4: 5
+  pixel  5: 6
+  pixel  6: 7
+  pixel  7: 8
+  pixel  8: 9
+  pixel  9: 10
+  pixel 10: 11
+  pixel 11: 12
+  pixel 12: 13
+  pixel 13: 14
+  pixel 14: 15
+  pixel 15: 16
+
+==================================================
+</code></pre>
+<hr>
+<h2 id="示例-4跨多批次multi-batch连续加载">示例 4：跨多批次（Multi-Batch）连续加载</h2>
+<p>本示例展示如何单次加载跨越多个样本图像（Batch）的像素序列：输入形状为 <code>[2, 4, 4, 32]</code>（共 2 张 $4 \times 4$ 图像、每像素 32 通道），从 <code>coord = [0, 1, 3, 0]</code>（Batch 0 的 $H=1, W=3$）出发连续加载 16 个像素，TMA 硬件会自动从 Batch 0 末尾无缝回绕进入 Batch 1。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">run_tma_im2col_multi_batch</span>():
+    <span class="hljs-comment"># Input: [2, 4, 4, 32] - 2 batches of 4x4 images (32 pixels total)</span>
+    <span class="hljs-comment"># Values 1-32 for easy tracking</span>
+    inp = torch.arange(<span class="hljs-number">1</span>, <span class="hljs-number">33</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32).unsqueeze(<span class="hljs-number">1</span>).repeat(<span class="hljs-number">1</span>, <span class="hljs-number">32</span>).reshape(<span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>, <span class="hljs-number">32</span>)
+    out = torch.zeros(<span class="hljs-number">16</span>, <span class="hljs-number">32</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+
+    block_shape = [<span class="hljs-number">16</span>, <span class="hljs-number">32</span>]  <span class="hljs-comment"># load 16 pixels</span>
+    layout = ttgl.NVMMASharedLayout(swizzle_byte_width=<span class="hljs-number">128</span>, element_bitwidth=<span class="hljs-number">32</span>, rank=<span class="hljs-number">2</span>)
+
+    in_desc = TensorDescriptorIm2Col.from_tensor(
+        inp,
+        block_shape,
+        layout,
+        padding=<span class="hljs-string">&quot;zero&quot;</span>,
+        element_strides=[<span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>],
+        pixel_box_lower_corner=[<span class="hljs-number">0</span>, <span class="hljs-number">0</span>],
+        pixel_box_upper_corner=[<span class="hljs-number">0</span>, <span class="hljs-number">0</span>],
+    )
+    out_desc = TensorDescriptor.from_tensor(out, block_shape, layout)
+
+    <span class="hljs-comment"># coord=[0, 1, 3, 0] - start from batch 0, H=1, W=3, C=0</span>
+    <span class="hljs-comment"># This is pixel index 1*4 + 3 = 7 in batch 0</span>
+    tma_im2col_kernel[(<span class="hljs-number">1</span>, )](in_desc, out_desc, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, num_warps=<span class="hljs-number">1</span>)
+
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Example 4: Loading across multiple batches&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Input shape: [2, 4, 4, 32] (2 batches of 4x4 images)&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Starting at: batch=0, H=1, W=3 (pixel 8 in input)&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nLoaded data (pixel_id, value):&quot;</span>)
+    <span class="hljs-keyword">for</span> pixel_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">16</span>):
+        value = <span class="hljs-built_in">int</span>(out[pixel_id, <span class="hljs-number">0</span>].item())
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;  pixel <span class="hljs-subst">{pixel_id:2d}</span>: value <span class="hljs-subst">{value:2d}</span>&quot;</span>)
+
+    <span class="hljs-comment"># Expected: values 8-16 from batch 0, then 17-23 from batch 1</span>
+    expected = torch.tensor([<span class="hljs-number">8</span>, <span class="hljs-number">9</span>, <span class="hljs-number">10</span>, <span class="hljs-number">11</span>, <span class="hljs-number">12</span>, <span class="hljs-number">13</span>, <span class="hljs-number">14</span>, <span class="hljs-number">15</span>, <span class="hljs-number">16</span>, <span class="hljs-number">17</span>, <span class="hljs-number">18</span>, <span class="hljs-number">19</span>, <span class="hljs-number">20</span>, <span class="hljs-number">21</span>, <span class="hljs-number">22</span>, <span class="hljs-number">23</span>], device=<span class="hljs-string">&quot;cuda&quot;</span>,
+                            dtype=torch.float32)
+    torch.testing.assert_close(out[:, <span class="hljs-number">0</span>], expected, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> t7.is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_tma_im2col_multi_batch</span>():
+    run_tma_im2col_multi_batch()
+</code></pre>
+<h3 id="示例-4-机制解析">示例 4 机制解析</h3>
+<ul>
+<li><strong>配置</strong>：输入 <code>[2, 4, 4, 32]</code>（2 组 $4 \times 4$ 图像），<code>block_shape = [16, 32]</code>，起始坐标 <code>coord = [0, 1, 3, 0]</code>。</li>
+<li><strong>输入布局与被访问像素标注（数值 <code>1</code>–<code>32</code>）</strong>：</li>
+</ul>
+<pre><code class="hljs language-text">Batch 0 (4x4):                      Batch 1 (4x4):
+[x] = accessed pixel                 [x] = accessed pixel
+
+     W=0  W=1  W=2  W=3                  W=0  W=1  W=2  W=3
+    +----+----+----+----+              +----+----+----+----+
+H=0 |  1 |  2 |  3 |  4 |          H=0 |[17]|[18]|[19]|[20]|
+    +----+----+----+----+              +----+----+----+----+
+H=1 |  5 |  6 |  7 | [8]| &lt;-start  H=1 |[21]|[22]|[23]| 24 |
+    +----+----+----+----+              +----+----+----+----+
+H=2 |[ 9]|[10]|[11]|[12]|          H=2 | 25 | 26 | 27 | 28 |
+    +----+----+----+----+              +----+----+----+----+
+H=3 |[13]|[14]|[15]|[16]|          H=3 | 29 | 30 | 31 | 32 |
+    +----+----+----+----+              +----+----+----+----+
+</code></pre>
+<p>从 <code>(N=0, H=1, W=3)</code> 起按行优先顺序加载 16 个像素的逐元素轨迹：</p>
+<pre><code class="hljs language-text">pixel  0: (N=0, H=1, W=3) -&gt; value 8   (start position)
+pixel  1: (N=0, H=2, W=0) -&gt; value 9
+pixel  2: (N=0, H=2, W=1) -&gt; value 10
+pixel  3: (N=0, H=2, W=2) -&gt; value 11
+pixel  4: (N=0, H=2, W=3) -&gt; value 12
+pixel  5: (N=0, H=3, W=0) -&gt; value 13
+pixel  6: (N=0, H=3, W=1) -&gt; value 14
+pixel  7: (N=0, H=3, W=2) -&gt; value 15
+pixel  8: (N=0, H=3, W=3) -&gt; value 16  (last pixel in batch 0)
+pixel  9: (N=1, H=0, W=0) -&gt; value 17  (wraps to batch 1)
+pixel 10: (N=1, H=0, W=1) -&gt; value 18
+pixel 11: (N=1, H=0, W=2) -&gt; value 19
+pixel 12: (N=1, H=0, W=3) -&gt; value 20
+pixel 13: (N=1, H=1, W=0) -&gt; value 21
+pixel 14: (N=1, H=1, W=1) -&gt; value 22
+pixel 15: (N=1, H=1, W=2) -&gt; value 23
+</code></pre>
+<p><strong>关键洞察</strong>：TMA im2col 从 Batch 0 无缝回绕至 Batch 1，这使得卷积内核可以将多个样本的输出像素打包到同一个 <code>BLOCK_M</code> 分块中高效处理。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    run_tma_im2col_multi_batch()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n&quot;</span> + <span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">50</span> + <span class="hljs-string">&quot;\n&quot;</span>)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">Example 4: Loading across multiple batches
+Input shape: [2, 4, 4, 32] (2 batches of 4x4 images)
+Starting at: batch=0, H=1, W=3 (pixel 8 in input)
+
+Loaded data (pixel_id, value):
+  pixel  0: value  8
+  pixel  1: value  9
+  pixel  2: value 10
+  pixel  3: value 11
+  pixel  4: value 12
+  pixel  5: value 13
+  pixel  6: value 14
+  pixel  7: value 15
+  pixel  8: value 16
+  pixel  9: value 17
+  pixel 10: value 18
+  pixel 11: value 19
+  pixel 12: value 20
+  pixel 13: value 21
+  pixel 14: value 22
+  pixel 15: value 23
+
+==================================================
+</code></pre>
+<hr>
+<h2 id="示例-5多批次叠加填充访问边界multi-batch-padded-boundary">示例 5：多批次叠加填充访问边界（Multi-Batch + Padded Boundary）</h2>
+<p>本示例将多批次加载与空间填充边界结合在一起：配置 <code>pixel_box_lower_corner = [-1, -1]</code> 与 <code>pixel_box_upper_corner = [-1, -1]</code> 后，<strong>每个 Batch 内部</strong>的访问边界均为 $H \in [-1, 2]$、$W \in [-1, 2]$。从 Batch 0 的 $H=1, W=2$ 开始加载 16 个像素，硬件会在到达 Batch 0 的受限边界终点 <code>(H=2, W=2)</code> 后立刻回绕至 Batch 1 的边界起点 <code>(H=-1, W=-1)</code> 并自动补零。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">run_tma_im2col_multi_batch_padded</span>():
+    <span class="hljs-comment"># Input: [2, 4, 4, 32] - 2 batches of 4x4 images (32 pixels total)</span>
+    inp = torch.arange(<span class="hljs-number">1</span>, <span class="hljs-number">33</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32).unsqueeze(<span class="hljs-number">1</span>).repeat(<span class="hljs-number">1</span>, <span class="hljs-number">32</span>).reshape(<span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>, <span class="hljs-number">32</span>)
+    out = torch.zeros(<span class="hljs-number">16</span>, <span class="hljs-number">32</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+
+    block_shape = [<span class="hljs-number">16</span>, <span class="hljs-number">32</span>]
+    layout = ttgl.NVMMASharedLayout(swizzle_byte_width=<span class="hljs-number">128</span>, element_bitwidth=<span class="hljs-number">32</span>, rank=<span class="hljs-number">2</span>)
+
+    in_desc = TensorDescriptorIm2Col.from_tensor(
+        inp,
+        block_shape,
+        layout,
+        padding=<span class="hljs-string">&quot;zero&quot;</span>,
+        element_strides=[<span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>],
+        pixel_box_lower_corner=[-<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>],
+        pixel_box_upper_corner=[-<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>],
+    )
+    out_desc = TensorDescriptor.from_tensor(out, block_shape, layout)
+
+    <span class="hljs-comment"># coord=[0, 1, 2, 0] - start from batch 0, H=1, W=2, C=0</span>
+    tma_im2col_kernel[(<span class="hljs-number">1</span>, )](in_desc, out_desc, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, num_warps=<span class="hljs-number">1</span>)
+
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Example 5: Multi-batch with padded access boundary&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Input shape: [2, 4, 4, 32], pixel_box_lower_corner=[-1,-1], &quot;</span>
+          <span class="hljs-string">&quot;pixel_box_upper_corner=[-1,-1]&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Access boundary per batch: H in [-1, 2], W in [-1, 2]&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Starting at: batch=0, H=1, W=2&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nLoaded data (pixel_id, value):&quot;</span>)
+    <span class="hljs-keyword">for</span> pixel_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">16</span>):
+        value = <span class="hljs-built_in">int</span>(out[pixel_id, <span class="hljs-number">0</span>].item())
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;  pixel <span class="hljs-subst">{pixel_id:2d}</span>: <span class="hljs-subst">{value}</span>&quot;</span>)
+
+    <span class="hljs-comment"># Expected: 7, then padding + data pattern as described in documentation</span>
+    expected = torch.tensor([<span class="hljs-number">7</span>, <span class="hljs-number">0</span>, <span class="hljs-number">9</span>, <span class="hljs-number">10</span>, <span class="hljs-number">11</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">17</span>, <span class="hljs-number">18</span>, <span class="hljs-number">19</span>, <span class="hljs-number">0</span>, <span class="hljs-number">21</span>, <span class="hljs-number">22</span>], device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+    torch.testing.assert_close(out[:, <span class="hljs-number">0</span>], expected, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> t7.is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_tma_im2col_multi_batch_padded</span>():
+    run_tma_im2col_multi_batch_padded()
+</code></pre>
+<h3 id="示例-5-机制解析">示例 5 机制解析</h3>
+<ul>
+<li><strong>配置</strong>：输入 <code>[2, 4, 4, 32]</code>，<code>pixel_box_lower_corner = [-1, -1]</code>，<code>pixel_box_upper_corner = [-1, -1]</code>，<code>coord = [0, 1, 2, 0]</code>，<code>offsets = [0, 0]</code>。</li>
+<li><strong>每批次访问边界</strong>：$\text{Lower} = [-1, -1] + [0, 0] = [-1, -1]$，$\text{Upper} = [3, 3] + [-1, -1] + [0, 0] = [2, 2]$，即每张图内部均遍历 $H \in [-1, 2], W \in [-1, 2]$ 的平移 $4 \times 4$ 区域。</li>
+</ul>
+<p>各批次原始数据与访问窗口对照：</p>
+<pre><code class="hljs language-text">Batch 0 - Original 4x4 tensor:     Batch 0 - Access boundary H in [-1,2], W in [-1,2]:
+[x] = accessed pixel                [x] = accessed pixel, [0] = accessed padding
+
+     W=0  W=1  W=2  W=3                 W=-1  W=0  W=1  W=2
+    +----+----+----+----+              +----+----+----+----+
+H=0 |  1 |  2 |  3 |  4 |          H=-1|  0 |  0 |  0 |  0 |
+    +----+----+----+----+              +----+----+----+----+
+H=1 |  5 |  6 | [7]|  8 |          H=0 |  0 |  1 |  2 |  3 |
+    +----+----+----+----+              +----+----+----+----+
+H=2 | [9]|[10]|[11]| 12 |          H=1 |  0 |  5 |  6 | [7]| &lt;-start
+    +----+----+----+----+              +----+----+----+----+
+H=3 | 13 | 14 | 15 | 16 |          H=2 | [0]| [9]|[10]|[11]|
+    +----+----+----+----+              +----+----+----+----+
+
+Batch 1 - Original 4x4 tensor:     Batch 1 - Access boundary H in [-1,2], W in [-1,2]:
+[x] = accessed pixel                [x] = accessed pixel, [0] = accessed padding
+
+     W=0  W=1  W=2  W=3                 W=-1  W=0  W=1  W=2
+    +----+----+----+----+              +----+----+----+----+
+H=0 |[17]|[18]|[19]| 20 |          H=-1| [0]| [0]| [0]| [0]| &lt;- accessed padding
+    +----+----+----+----+              +----+----+----+----+
+H=1 |[21]|[22]| 23 | 24 |          H=0 | [0]|[17]|[18]|[19]|
+    +----+----+----+----+              +----+----+----+----+
+H=2 | 25 | 26 | 27 | 28 |          H=1 | [0]|[21]|[22]| 23 |
+    +----+----+----+----+              +----+----+----+----+
+H=3 | 29 | 30 | 31 | 32 |          H=2 |  0 | 25 | 26 | 27 |
+    +----+----+----+----+              +----+----+----+----+
+</code></pre>
+<p>从 <code>(N=0, H=1, W=2)</code>（值 <code>7</code>）开始的 16 个像素加载顺序：</p>
+<pre><code class="hljs language-text">pixel  0: (N=0, H=1, W=2) -&gt; value 7   (start position)
+pixel  1: (N=0, H=2, W=-1) -&gt; value 0  (padded, W=-1)
+pixel  2: (N=0, H=2, W=0) -&gt; value 9
+pixel  3: (N=0, H=2, W=1) -&gt; value 10
+pixel  4: (N=0, H=2, W=2) -&gt; value 11
+pixel  5: (N=1, H=-1, W=-1) -&gt; value 0 (wraps to batch 1, padded)
+pixel  6: (N=1, H=-1, W=0) -&gt; value 0  (padded)
+pixel  7: (N=1, H=-1, W=1) -&gt; value 0  (padded)
+pixel  8: (N=1, H=-1, W=2) -&gt; value 0  (padded)
+pixel  9: (N=1, H=0, W=-1) -&gt; value 0  (padded)
+pixel 10: (N=1, H=0, W=0) -&gt; value 17
+pixel 11: (N=1, H=0, W=1) -&gt; value 18
+pixel 12: (N=1, H=0, W=2) -&gt; value 19
+pixel 13: (N=1, H=1, W=-1) -&gt; value 0  (padded)
+pixel 14: (N=1, H=1, W=0) -&gt; value 21
+pixel 15: (N=1, H=1, W=1) -&gt; value 22
+</code></pre>
+<p><strong>关键洞察</strong>：访问边界针对<strong>每个 Batch 独立生效</strong>。当遍历回绕到下一个 Batch 时，硬件会自动重置回该 Batch 的边界盒起点，并将 <code>H=-1</code> 或 <code>W=-1</code> 的越界区域自动补零。这一特性对卷积极其关键——它让单个计算分块能够无缝跨越图像边界连续读取合法像素与对应的零填充。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    run_tma_im2col_multi_batch_padded()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n&quot;</span> + <span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">50</span> + <span class="hljs-string">&quot;\n&quot;</span>)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">Example 5: Multi-batch with padded access boundary
+Input shape: [2, 4, 4, 32], pixel_box_lower_corner=[-1,-1], pixel_box_upper_corner=[-1,-1]
+Access boundary per batch: H in [-1, 2], W in [-1, 2]
+Starting at: batch=0, H=1, W=2
+
+Loaded data (pixel_id, value):
+  pixel  0: 7
+  pixel  1: 0
+  pixel  2: 9
+  pixel  3: 10
+  pixel  4: 11
+  pixel  5: 0
+  pixel  6: 0
+  pixel  7: 0
+  pixel  8: 0
+  pixel  9: 0
+  pixel 10: 17
+  pixel 11: 18
+  pixel 12: 19
+  pixel 13: 0
+  pixel 14: 21
+  pixel 15: 22
+
+==================================================
+</code></pre>
+<hr>
+<h2 id="基于-tma-im2col-的隐式-gemmimplicit-gemm">基于 TMA im2col 的隐式 GEMM（Implicit GEMM）</h2>
+<p><strong>显式 im2col（Explicit im2col）</strong>会在显存中物理构造出展开后的矩阵 $\mathbf{A}$。该方法逻辑简单，但会造成严重的显存容量与带宽浪费：由于相邻滑动窗口存在大量重叠，输入元素被反复拷贝——对于 $R \times S$ 卷积核，每个输入元素最多会被复制 $R \times S$ 份！</p>
+<p><strong>隐式 GEMM（Implicit GEMM）</strong>完全避免在全局显存中物化矩阵 $\mathbf{A}$，而是在 GEMM 的 $K$ 维归约循环中，针对每个卷积核位置 $(r, s)$ 和通道分块实时计算输入地址。在 Hopper 及更新一代 GPU 上，TMA 提供的专用 <strong>im2col 模式</strong> 将这一地址生成过程彻底硬件化：我们只需在宿主机端配置一个 <code>TensorDescriptorIm2Col</code>（详见下方启动器），内核中每次 TMA 加载只需传入卷积核偏移量 <code>[r, s]</code> 以指定收集哪个采样点，TMA 硬件便自动完成输出位置步长跨步、越界零填充以及跨批次边界回绕，<strong>完全消除了寄存器级的索引算术开销</strong>。</p>
+<h3 id="算法伪代码">算法伪代码</h3>
+<pre><code class="hljs language-text"># GEMM dimensions
+M = N * out_h * out_w        # output spatial positions
+N_gemm = Co                  # output channels
+K = R * S * Ci               # reduction dimension
+
+for each M-tile (output positions):
+    for each N-tile (output channels):
+        acc = zeros(BLOCK_M, BLOCK_N)
+
+        for r in range(R):                  # filter height
+            for s in range(S):              # filter width
+                for ci_block in range(Ci // BLOCK_K):
+                    # Input tile via TMA im2col:
+                    # input[batch, out_y*stride+r-pad, out_x*stride+s-pad, ci_block*BLOCK_K:...]
+                    tma.async_load_im2col(...)
+                    A_tile = a_smem         # [BLOCK_M, BLOCK_K]
+
+                    # Weight tile via standard TMA:
+                    # weight[co_start:..., r, s, ci_block*BLOCK_K:...]
+                    tma.async_load(...)
+                    B_tile = b_smem         # [BLOCK_N, BLOCK_K]
+
+                    # Matrix multiply-accumulate (details omitted here)
+                    acc += A_tile @ B_tile^T
+
+        # Store output tile via TMA
+        tma.async_store(...)
+</code></pre>
+<p><strong>核心要点</strong>：我们从不在显存中物化完整的 im2col 矩阵；输入分块的地址生成与收集完全在 $K$ 维循环内部通过硬件 <code>tma.async_load_im2col</code> 动态完成。</p>
+<hr>
+<h2 id="gluon-隐式-gemm-卷积内核实现">Gluon 隐式 GEMM 卷积内核实现</h2>
+<p>下面的 Gluon 代码实现了一个单缓冲（Single-Buffered）的隐式 GEMM 二维卷积内核。除了将尾声写回逻辑提取为辅助函数 <code>store_output_tile</code> 以及将坐标分解与初始化模块化外，主循环保持清晰直白，便于自顶向下完整追踪 im2col 算法执行流。</p>
+<p>通过复用 <code>07-persistence.py</code> 中的 <code>MMAImpl</code> 抽象类，同一份内核无需任何代码改动即可在 <strong>Hopper</strong>（WGMMA，累加器驻留寄存器堆）与 <strong>Blackwell</strong>（<code>tcgen05</code>，累加器驻留张量内存 TMEM）上无缝运行。</p>
+<p>本节卷积张量布局约定如下：</p>
+<ul>
+<li><strong>输入（Input）</strong>：NHWC 布局 <code>[N, H, W, Ci]</code></li>
+<li><strong>权重（Weight）</strong>：<code>[Co, R, S, Ci]</code>（输出通道在最外维，输入通道在最内维）</li>
+<li><strong>输出（Output）</strong>：NHWC 布局 <code>[N, out_h, out_w, Co]</code></li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">decompose_m_offset</span>(<span class="hljs-params">pid_m, BLOCK_M: ttgl.constexpr, out_h, out_w</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Map M-tile index to (offs_m, batch, out_y, out_x) for TMA im2col coordinates.&quot;&quot;&quot;</span>
+    offs_m = pid_m * BLOCK_M
+    batch_id = offs_m // (out_h * out_w)
+    m_residual = offs_m % (out_h * out_w)
+    out_y = m_residual // out_w
+    out_x = m_residual % out_w
+    <span class="hljs-keyword">return</span> offs_m, batch_id, out_y, out_x
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">init_accumulator</span>(<span class="hljs-params">in_desc, weight_desc, MMAImpl, dtype, BLOCK_M: ttgl.constexpr, BLOCK_N: ttgl.constexpr,
+                     num_warps: ttgl.constexpr</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Allocate shared-memory tiles, MMA accumulator, and TMA barrier.&quot;&quot;&quot;</span>
+    a_smem = ttgl.allocate_shared_memory(dtype, in_desc.block_shape, in_desc.layout)
+    b_smem = ttgl.allocate_shared_memory(dtype, weight_desc.block_shape, weight_desc.layout)
+    mma = MMAImpl.initialize(dtype, BLOCK_M, BLOCK_N, num_warps)
+    tma_bar = ttgl.allocate_shared_memory(ttgl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mbarrier.init(tma_bar, count=<span class="hljs-number">1</span>)
+    <span class="hljs-keyword">return</span> a_smem, b_smem, mma, tma_bar
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">store_output_tile</span>(<span class="hljs-params">mma, dtype, out_desc, offs_m, offs_n</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Wait for the final MMA, downcast, and write the output tile via TMA.&quot;&quot;&quot;</span>
+    mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+    acc, mma = mma.take_result()
+    c_smem = ttgl.allocate_shared_memory(dtype, out_desc.block_shape, out_desc.layout)
+    c_smem.store(acc.to(dtype))
+    fence_async_shared()
+    tma.async_store(out_desc, [offs_m, offs_n], c_smem)
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">conv2d_im2col_kernel</span>(<span class="hljs-params">
+    in_desc,
+    weight_desc,
+    out_desc,
+    R,
+    S,
+    Ci,
+    out_h,
+    out_w,
+    pad_h,
+    pad_w,
+    stride_h: ttgl.constexpr,
+    stride_w: ttgl.constexpr,
+    MMAImpl: ttgl.constexpr,
+    BLOCK_M: ttgl.constexpr,
+    BLOCK_N: ttgl.constexpr,
+    BLOCK_K: ttgl.constexpr,
+    num_warps: ttgl.constexpr,
+</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Implicit GEMM convolution kernel using TMA im2col + MMA.
+    Works on both Hopper (WGMMA) and Blackwell (tcgen05) via MMAImpl.
+    &quot;&quot;&quot;</span>
+    dtype: ttgl.constexpr = in_desc.dtype
+
+    <span class="hljs-comment"># for each M-tile / N-tile:</span>
+    pid_m, pid_n = ttgl.program_id(<span class="hljs-number">0</span>), ttgl.program_id(<span class="hljs-number">1</span>)
+    offs_m, batch_id, out_y, out_x = decompose_m_offset(pid_m, BLOCK_M, out_h, out_w)
+
+    <span class="hljs-comment"># acc = zeros(BLOCK_M, BLOCK_N)</span>
+    a_smem, b_smem, mma, tma_bar = init_accumulator(in_desc, weight_desc, MMAImpl, dtype, BLOCK_M, BLOCK_N, num_warps)
+    phase = <span class="hljs-number">0</span>
+
+    <span class="hljs-comment"># for r in range(R): for s in range(S): for ci_blk in range(ceil(Ci/BLOCK_K))</span>
+    <span class="hljs-comment"># When Ci is not a multiple of BLOCK_K, last channel block is partial; TMA zero-fills OOB.</span>
+    ci_num_blocks = ttgl.cdiv(Ci, BLOCK_K)
+    total_k_iters = R * S * ci_num_blocks
+    <span class="hljs-keyword">for</span> k_iter <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(total_k_iters):
+        ci_block, rs_idx = k_iter % ci_num_blocks, k_iter // ci_num_blocks
+        r, s = rs_idx // S, rs_idx % S
+
+        <span class="hljs-comment"># A = load_input[batch, oh*stride+r-pad, ow*stride+s-pad, ci_blk*BLOCK_K:…]</span>
+        <span class="hljs-comment"># Equivalent TMA-im2col mapping:</span>
+        <span class="hljs-comment">#   coord   = [batch_id, out_y*stride_h-pad_h, out_x*stride_w-pad_w, ci_block*BLOCK_K]</span>
+        <span class="hljs-comment">#   offsets = [r, s]</span>
+        <span class="hljs-comment"># TMA applies offsets to the spatial coords, so start is:</span>
+        <span class="hljs-comment">#   [batch_id, out_y*stride_h-pad_h+r, out_x*stride_w-pad_w+s, ci_block*BLOCK_K]</span>
+        <span class="hljs-comment"># The input tiles are single-buffered. Wait for the previous MMA to</span>
+        <span class="hljs-comment"># finish reading them before overwriting them with the next TMA loads.</span>
+        mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+        mbarrier.expect(tma_bar, in_desc.block_type.nbytes + weight_desc.block_type.nbytes)
+        tma.async_load_im2col(
+            in_desc,
+            [batch_id, out_y * stride_h - pad_h, out_x * stride_w - pad_w, ci_block * BLOCK_K],
+            [r.to(tl.int16), s.to(tl.int16)],
+            tma_bar,
+            a_smem,
+        )
+        <span class="hljs-comment"># B = load_weight[co_start:…, k_offset:k_offset+BLOCK_K].  Uses Ci (not</span>
+        <span class="hljs-comment"># ci_num_blocks*BLOCK_K) as the per-(r,s) stride so offsets stay aligned with the</span>
+        <span class="hljs-comment"># flat (Co, R*S*Ci) layout.  When the last ci block bleeds into the next (r,s)</span>
+        <span class="hljs-comment"># group, those weight elements are multiplied by zero-filled input channels (TMA</span>
+        <span class="hljs-comment"># zero-fills input channels past Ci), so the result is still correct.</span>
+        k_offset = r * S * Ci + s * Ci + ci_block * BLOCK_K
+        tma.async_load(weight_desc, [pid_n * BLOCK_N, k_offset], tma_bar, b_smem)
+        mbarrier.wait(tma_bar, phase=phase)
+
+        <span class="hljs-comment"># acc += A @ B^T</span>
+        mma = mma.issue_async_mma(a_smem, b_smem.permute((<span class="hljs-number">1</span>, <span class="hljs-number">0</span>)))
+
+        phase ^= <span class="hljs-number">1</span>
+
+    mbarrier.invalidate(tma_bar)
+
+    <span class="hljs-comment"># store output[...] = acc</span>
+    store_output_tile(mma, dtype, out_desc, offs_m, pid_n * BLOCK_N)
+</code></pre>
+<h3 id="内核关键实现细节注解">内核关键实现细节注解</h3>
+<ul>
+<li><strong>非对齐通道数 <code>Ci</code> 的边界正确性</strong>：当 <code>Ci</code> 不是 <code>BLOCK_K</code> 的整数倍时，最后一个通道块是不完整的。此时 <code>in_desc</code> 会由 TMA 硬件对超出 <code>Ci</code> 的通道自动补零；权重索引 <code>k_offset = r * S * Ci + s * Ci + ci_block * BLOCK_K</code> 仍然以真实 <code>Ci</code> 作为每个 <code>(r, s)</code> 组的步幅，以对齐展平的 <code>[Co, R * S * Ci]</code> 内存排布。即便末尾块的部分权重元素跨入了下一个 <code>(r, s)</code> 分组，它们在乘加中对应的输入通道已被 TMA 填零，因此最终乘累加结果依然严格正确。</li>
+<li><strong>单缓冲同步约束</strong>：由于 <code>a_smem</code> 与 <code>b_smem</code> 为单缓冲，每次发射新的 TMA 加载前都必须先调用 <code>mma = mma.wait_num_outstanding(0)</code>，确保上一轮异步 MMA 已经读完共享内存操作数后再覆写。</li>
+</ul>
+<hr>
+<h2 id="宿主机端启动器host-side-launcher">宿主机端启动器（Host-Side Launcher）</h2>
+<p>宿主机启动器负责配置三个 TMA 描述符（输入的 <code>TensorDescriptorIm2Col</code>、权重的标准 2D <code>TensorDescriptor</code> 以及输出的标准 2D <code>TensorDescriptor</code>）并启动卷积内核。最核心的环节是根据卷积几何参数精确计算 <code>pixel_box_lower_corner</code>、<code>pixel_box_upper_corner</code> 与 <code>element_strides</code>：</p>
+<ul>
+<li><code>block_shape = [BLOCK_M, BLOCK_K]</code>：每次异步拷贝收集 <code>BLOCK_M</code> 个输出空间位置 × <code>BLOCK_K</code> 个输入通道。</li>
+<li><code>element_strides = [1, stride, stride, 1]</code>：TMA 在 $H/W$ 维度上以卷积步长 <code>stride</code> 跨步遍历连续的输出位置。</li>
+<li><code>pixel_box_lower_corner = [-padding, -padding]</code> 与 <code>pixel_box_upper_corner = [upper_h, upper_w]</code>：定义每个 Batch 内 TMA 遍历的空间窗口，确保每个 Batch 恰好覆盖 <code>out_h * out_w</code> 个输出像素，其中：
+\[\text{window\_h} = (\text{out\_h} - 1) \cdot \text{stride} + 1, \qquad \text{upper\_h} = \text{window\_h} - H - \text{padding}\]</li>
+<li><code>padding = &quot;zero&quot;</code>：越界读取（来自卷积填充）自动返回 <code>0</code>。</li>
+<li><code>t7.select_mma_impl()</code> 自动根据当前 GPU 架构选择对应的 MMA 后端：Hopper（SM 9.x）选择 <code>WGMMA</code>，Blackwell（SM 10.x）选择 <code>MMAv5</code>。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">conv2d_tma_im2col</span>(<span class="hljs-params">input_nhwc, weight, stride=<span class="hljs-number">1</span>, padding=<span class="hljs-number">0</span>, BLOCK_M=<span class="hljs-number">64</span>, BLOCK_N=<span class="hljs-number">64</span>, BLOCK_K=<span class="hljs-number">64</span>, num_warps=<span class="hljs-number">4</span></span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    2D convolution using TMA im2col + MMA (Hopper / Blackwell).
+
+    Args:
+        input_nhwc: [N, H, W, Ci] in NHWC format, float16
+        weight:     [Co, R, S, Ci] filter tensor, float16
+        stride:     convolution stride (default: 1)
+        padding:    convolution padding (default: 0)
+    &quot;&quot;&quot;</span>
+    MMAImpl = t7.select_mma_impl()
+    <span class="hljs-keyword">assert</span> MMAImpl <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>, <span class="hljs-string">&quot;conv2d_tma_im2col requires a Hopper or Blackwell GPU&quot;</span>
+
+    N, H, W, Ci = input_nhwc.shape
+    Co, R, S, Ci_w = weight.shape
+    <span class="hljs-keyword">assert</span> Ci == Ci_w, <span class="hljs-string">&quot;Channel mismatch&quot;</span>
+    <span class="hljs-keyword">assert</span> stride &gt; <span class="hljs-number">0</span>, <span class="hljs-string">f&quot;stride must be positive, got <span class="hljs-subst">{stride}</span>&quot;</span>
+    <span class="hljs-keyword">assert</span> padding &gt;= <span class="hljs-number">0</span>, <span class="hljs-string">f&quot;padding must be non-negative, got <span class="hljs-subst">{padding}</span>&quot;</span>
+    <span class="hljs-comment"># Ci may be any positive value; when not divisible by BLOCK_K, last tile is partial (TMA zero-fills OOB).</span>
+
+    out_h = (H + <span class="hljs-number">2</span> * padding - R) // stride + <span class="hljs-number">1</span>
+    out_w = (W + <span class="hljs-number">2</span> * padding - S) // stride + <span class="hljs-number">1</span>
+    <span class="hljs-keyword">assert</span> out_h &gt; <span class="hljs-number">0</span> <span class="hljs-keyword">and</span> out_w &gt; <span class="hljs-number">0</span>, (<span class="hljs-string">f&quot;Invalid convolution geometry: out_h=<span class="hljs-subst">{out_h}</span>, out_w=<span class="hljs-subst">{out_w}</span>, &quot;</span>
+                                     <span class="hljs-string">f&quot;H=<span class="hljs-subst">{H}</span>, W=<span class="hljs-subst">{W}</span>, R=<span class="hljs-subst">{R}</span>, S=<span class="hljs-subst">{S}</span>, stride=<span class="hljs-subst">{stride}</span>, padding=<span class="hljs-subst">{padding}</span>&quot;</span>)
+    M_GEMM = N * out_h * out_w
+    N_GEMM = Co
+
+    output = torch.empty(M_GEMM, Co, device=input_nhwc.device, dtype=input_nhwc.dtype)
+
+    <span class="hljs-comment"># ── TMA im2col descriptor for input ──────────────────────────────────</span>
+    <span class="hljs-comment"># This configures TMA&#x27;s hardware im2col mode on the [N, H, W, Ci]</span>
+    <span class="hljs-comment"># input tensor. Key parameters:</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment">#   block_shape  = [BLOCK_M, BLOCK_K]</span>
+    <span class="hljs-comment">#       BLOCK_M output positions x BLOCK_K channels per async copy.</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment">#   element_strides = [1, stride, stride, 1]</span>
+    <span class="hljs-comment">#       TMA steps by `stride` in H/W between consecutive output</span>
+    <span class="hljs-comment">#       positions, matching the convolution stride.</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment">#   pixel_box_{lower,upper}_corner</span>
+    <span class="hljs-comment">#       Defines the spatial window that TMA traverses per batch.</span>
+    <span class="hljs-comment">#       The window must cover exactly out_h * out_w pixels:</span>
+    <span class="hljs-comment">#         window_h = (out_h - 1) * stride + 1</span>
+    <span class="hljs-comment">#         upper_h  = window_h - H - padding</span>
+    <span class="hljs-comment">#       Lower corner is [-padding, -padding].</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment">#   padding = &quot;zero&quot;</span>
+    <span class="hljs-comment">#       Out-of-bounds reads (from conv padding) return 0 automatically.</span>
+    <span class="hljs-comment">#</span>
+    upper_h = (out_h - <span class="hljs-number">1</span>) * stride + <span class="hljs-number">1</span> - H - padding
+    upper_w = (out_w - <span class="hljs-number">1</span>) * stride + <span class="hljs-number">1</span> - W - padding
+
+    input_block_shape = [BLOCK_M, BLOCK_K]
+    input_layout = ttgl.NVMMASharedLayout.get_default_for(input_block_shape, ttgl.float16)
+    in_desc = TensorDescriptorIm2Col.from_tensor(
+        input_nhwc,
+        input_block_shape,
+        input_layout,
+        padding=<span class="hljs-string">&quot;zero&quot;</span>,
+        element_strides=[<span class="hljs-number">1</span>, stride, stride, <span class="hljs-number">1</span>],
+        pixel_box_lower_corner=[-padding, -padding],
+        pixel_box_upper_corner=[upper_h, upper_w],
+    )
+
+    <span class="hljs-comment"># ── TMA descriptor for weight ────────────────────────────────────────</span>
+    <span class="hljs-comment"># Reshape weight [Co, R, S, Ci] -&gt; [Co, R*S*Ci] for standard 2D TMA</span>
+    weight_2d = weight.reshape(Co, R * S * Ci)
+    weight_block_shape = [BLOCK_N, BLOCK_K]
+    weight_layout = ttgl.NVMMASharedLayout.get_default_for(weight_block_shape, ttgl.float16)
+    weight_desc = TensorDescriptor.from_tensor(weight_2d, weight_block_shape, weight_layout)
+
+    <span class="hljs-comment"># ── TMA descriptor for output ────────────────────────────────────────</span>
+    <span class="hljs-comment"># Output is [M_GEMM, Co] (flattened spatial dims).</span>
+    out_block_shape = [BLOCK_M, BLOCK_N]
+    out_layout = ttgl.NVMMASharedLayout.get_default_for(out_block_shape, ttgl.float16)
+    out_desc = TensorDescriptor.from_tensor(output, out_block_shape, out_layout)
+
+    <span class="hljs-comment"># ── Launch kernel ────────────────────────────────────────────────────</span>
+    grid = (triton.cdiv(M_GEMM, BLOCK_M), triton.cdiv(N_GEMM, BLOCK_N))
+    conv2d_im2col_kernel[grid](
+        in_desc,
+        weight_desc,
+        out_desc,
+        R,
+        S,
+        Ci,
+        out_h,
+        out_w,
+        padding,
+        padding,
+        stride,
+        stride,
+        MMAImpl=MMAImpl,
+        BLOCK_M=BLOCK_M,
+        BLOCK_N=BLOCK_N,
+        BLOCK_K=BLOCK_K,
+        num_warps=num_warps,
+    )
+    <span class="hljs-keyword">return</span> output.reshape(N, out_h, out_w, Co)
+</code></pre>
+<hr>
+<h2 id="参数化单元测试与端到端演示">参数化单元测试与端到端演示</h2>
+<p>下方测试覆盖了不同批次大小（<code>N=1, 4</code>）、通道数（含 <code>BLOCK_K=64</code> 的整倍数 <code>64</code> 与非整倍数 <code>96</code>）、卷积核尺寸（$3 \times 3$ 与 $1 \times 1$）、步长（<code>1, 2</code>）以及填充（<code>0, 1</code>），并与 PyTorch 官方 <code>torch.nn.functional.conv2d</code>（先转换为 NCHW/OIHW 布局再对比 NHWC 输出）进行精度核验：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;N&quot;</span>, [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;H,W&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">16</span>, <span class="hljs-number">16</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;Ci,Co&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">64</span>, <span class="hljs-number">64</span></span>), (<span class="hljs-params"><span class="hljs-number">96</span>, <span class="hljs-number">96</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;R,S&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">3</span>, <span class="hljs-number">3</span></span>), (<span class="hljs-params"><span class="hljs-number">1</span>, <span class="hljs-number">1</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;stride&quot;</span>, [<span class="hljs-number">1</span>, <span class="hljs-number">2</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;padding&quot;</span>, [<span class="hljs-number">0</span>, <span class="hljs-number">1</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> t7.is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper or newer GPU (SM 9.x+)&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_conv2d_tma_im2col</span>(<span class="hljs-params">N, H, W, Ci, Co, R, S, stride, padding</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    x_nhwc = torch.randn(N, H, W, Ci, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    w_co_r_s_ci = torch.randn(Co, R, S, Ci, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+
+    <span class="hljs-comment"># Our kernel</span>
+    triton_out = conv2d_tma_im2col(x_nhwc, w_co_r_s_ci, stride=stride, padding=padding)
+
+    <span class="hljs-comment"># PyTorch reference (input NCHW, weight OIHW)</span>
+    x_nchw = x_nhwc.permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>).contiguous()
+    w_oihw = w_co_r_s_ci.permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>).contiguous()
+    torch_out = torch.nn.functional.conv2d(x_nchw, w_oihw, stride=stride, padding=padding)
+    torch_out_nhwc = torch_out.permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>)
+    torch.testing.assert_close(triton_out, torch_out_nhwc, atol=<span class="hljs-number">1e-2</span>, rtol=<span class="hljs-number">1e-2</span>)
+</code></pre>
+<p>端到端脚本运行入口与验证输出：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    <span class="hljs-comment"># Conv2d demo</span>
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    N, H, W, Ci, Co, R, S = <span class="hljs-number">4</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">64</span>, <span class="hljs-number">64</span>, <span class="hljs-number">3</span>, <span class="hljs-number">3</span>
+    stride, padding = <span class="hljs-number">1</span>, <span class="hljs-number">1</span>
+
+    x_nhwc = torch.randn(N, H, W, Ci, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    w_co_r_s_ci = torch.randn(Co, R, S, Ci, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+
+    triton_out = conv2d_tma_im2col(x_nhwc, w_co_r_s_ci, stride=stride, padding=padding)
+
+    <span class="hljs-comment"># Compare with PyTorch (input NCHW, weight OIHW)</span>
+    x_nchw = x_nhwc.permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>).contiguous()
+    w_oihw = w_co_r_s_ci.permute(<span class="hljs-number">0</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>).contiguous()
+    torch_out = torch.nn.functional.conv2d(x_nchw, w_oihw, stride=stride, padding=padding)
+    torch_out_nhwc = torch_out.permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>)
+
+    max_err = (triton_out - torch_out_nhwc).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>().item()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Conv2d: N=<span class="hljs-subst">{N}</span>, H=<span class="hljs-subst">{H}</span>, W=<span class="hljs-subst">{W}</span>, Ci=<span class="hljs-subst">{Ci}</span>, Co=<span class="hljs-subst">{Co}</span>, R=<span class="hljs-subst">{R}</span>, S=<span class="hljs-subst">{S}</span>, &quot;</span>
+          <span class="hljs-string">f&quot;stride=<span class="hljs-subst">{stride}</span>, pad=<span class="hljs-subst">{padding}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Output shape: <span class="hljs-subst">{<span class="hljs-built_in">list</span>(triton_out.shape)}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Max absolute error vs PyTorch: <span class="hljs-subst">{max_err:<span class="hljs-number">.6</span>f}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;PASSED!&quot;</span> <span class="hljs-keyword">if</span> max_err &lt; <span class="hljs-number">0.02</span> <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;FAILED!&quot;</span>)
+</code></pre>
+<p>实测输出：</p>
+<pre><code class="hljs language-text">Conv2d: N=4, H=16, W=16, Ci=64, Co=64, R=3, S=3, stride=1, pad=1
+Output shape: [4, 16, 16, 64]
+Max absolute error vs PyTorch: 0.000000
+PASSED!
+</code></pre>
+<hr>
+<h2 id="本节总结">本节总结</h2>
+<p>本教程系统梳理了以下五大工程要点：</p>
+<ol>
+<li><strong>TMA im2col 基础机制</strong>：掌握了 <code>TensorDescriptorIm2Col</code> 的关键参数（<code>pixel_box_lower_corner</code>、<code>pixel_box_upper_corner</code>、<code>element_strides</code>、<code>padding</code>）如何在 4D NHWC 张量上控制空间访问边界，并处理填充区域、偏移平移与多批次连续回绕。</li>
+<li><strong>卷积转 GEMM</strong>：通过 im2col 变换将每个滑动窗口局部块重排为矩阵的行，把二维卷积归约为标准矩阵乘法。</li>
+<li><strong>隐式 GEMM</strong>：不在显存中物化展开后的 im2col 矩阵，而是在 GEMM 的 $K$ 维归约循环中实时生成输入地址，大幅节省显存容量与带宽。</li>
+<li><strong>硬件 TMA im2col 加速</strong>：Hopper 与 Blackwell 架构的 TMA 硬件原生支持 im2col 地址计算，消除了软件索引算术带来的寄存器压力；开发者只需在描述符中配置步长、填充和像素边界盒，其余搬运、边界判断与零填充全部由 TMA 硬件自动接管。</li>
+<li><strong>基于统一 MMA 抽象的跨代单一内核</strong>：借助 <code>07-persistence.py</code> 中的 <code>WGMMA</code> / <code>MMAv5</code> 统一接口，单一卷积内核即可同时覆盖 Hopper 与 Blackwell 架构。该抽象层自动接管：
+<ul>
+<li>累加器分配（Hopper 驻留寄存器，Blackwell 驻留张量内存 TMEM）；</li>
+<li>MMA 屏障管理；</li>
+<li>异步 MMA 发射与完成等待。
+内核主体仅需关注 TMA 加载与四个统一 MMA 接口：<code>initialize</code>、<code>issue_async_mma</code>、<code>wait_num_outstanding</code> 与 <code>take_result</code>。</li>
+</ul>
+</li>
+</ol>
+<blockquote>
+<p>若需进一步研究包含 <strong>Warp Specialization（线程束特化）</strong> 与 <strong>多级异步流水线（Pipelining）</strong> 的生产级高性能卷积实现，请参阅 Triton 官方仓库中的 <code>examples/gluon/02-convolution.py</code>。</p>
+</blockquote>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-12-cluster-launch-control/"><span class="pager-dir">← 上一节 (G12)</span><span class="pager-title">G12 Blackwell CLC 动态调度</span></a>
+        <a class="pager-card next" href="../gluon-14-multicta/"><span class="pager-dir">下一节 (G14) →</span><span class="pager-title">G14 Blackwell 2-CTA 协同 GEMM</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#教程概览与-tma-im2col-模式参数规范">教程概览与 TMA im2col 模式参数规范</a></li><li class="toc-h3"><a href="#tma-im2col-模式参数与边界规则">TMA im2col 模式参数与边界规则</a></li><li class="toc-h3"><a href="#依赖导入与硬件架构检查">依赖导入与硬件架构检查</a></li><li class="toc-h2"><a href="#教程动机二维卷积im2col-算法与-tma-im2col-的优势">教程动机：二维卷积、im2col 算法与 TMA im2col 的优势</a></li><li class="toc-h3"><a href="#什么是二维卷积2d-convolution">什么是二维卷积（2D Convolution）？</a></li><li class="toc-h3"><a href="#im2col-算法">im2col 算法</a></li><li class="toc-h3"><a href="#为什么-tma-im2col-模式对卷积如此有价值">为什么 TMA im2col 模式对卷积如此有价值？</a></li><li class="toc-h2"><a href="#全部示例共享的基础内核与辅助启动函数">全部示例共享的基础内核与辅助启动函数</a></li><li class="toc-h2"><a href="#示例-1基础加载无填充">示例 1：基础加载（无填充）</a></li><li class="toc-h3"><a href="#示例-1-机制解析">示例 1 机制解析</a></li><li class="toc-h2"><a href="#示例-2从填充区域加载padded-region">示例 2：从填充区域加载（Padded Region）</a></li><li class="toc-h3"><a href="#示例-2-机制解析">示例 2 机制解析</a></li><li class="toc-h2"><a href="#示例-3通过-offsets-平移访问边界">示例 3：通过 offsets 平移访问边界</a></li><li class="toc-h3"><a href="#示例-3-机制解析">示例 3 机制解析</a></li><li class="toc-h2"><a href="#示例-4跨多批次multi-batch连续加载">示例 4：跨多批次（Multi-Batch）连续加载</a></li><li class="toc-h3"><a href="#示例-4-机制解析">示例 4 机制解析</a></li><li class="toc-h2"><a href="#示例-5多批次叠加填充访问边界multi-batch-padded-boundary">示例 5：多批次叠加填充访问边界（Multi-Batch + Padded Boundary）</a></li><li class="toc-h3"><a href="#示例-5-机制解析">示例 5 机制解析</a></li><li class="toc-h2"><a href="#基于-tma-im2col-的隐式-gemmimplicit-gemm">基于 TMA im2col 的隐式 GEMM（Implicit GEMM）</a></li><li class="toc-h3"><a href="#算法伪代码">算法伪代码</a></li><li class="toc-h2"><a href="#gluon-隐式-gemm-卷积内核实现">Gluon 隐式 GEMM 卷积内核实现</a></li><li class="toc-h3"><a href="#内核关键实现细节注解">内核关键实现细节注解</a></li><li class="toc-h2"><a href="#宿主机端启动器host-side-launcher">宿主机端启动器（Host-Side Launcher）</a></li><li class="toc-h2"><a href="#参数化单元测试与端到端演示">参数化单元测试与端到端演示</a></li><li class="toc-h2"><a href="#本节总结">本节总结</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

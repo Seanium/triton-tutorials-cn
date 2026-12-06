@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 07：持久内核（Persistent Kernels）与跨 Tile 流水线无缝衔接 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="在 Gluon 中构建持久主循环、Prologue/Epilogue 重叠与全芯片 SM 负载均衡" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-07-persistence/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link active" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G07 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 07：持久内核（Persistent Kernels）与跨 Tile 流水线无缝衔接</h1>
+        <p class="chapter-subtitle">在 Gluon 中构建持久主循环、Prologue/Epilogue 重叠与全芯片 SM 负载均衡</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-07-persistence/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>截至目前，我们编写的所有内核都遵循“一个程序实例（Program）处理一个工作分块（Block of Work）”的模式，并通过启动网格（Grid）维度覆盖全部计算任务。这种模式会生成大量程序实例，并依赖 GPU 硬件调度器将其分发到各个流多处理器（SM）上，其主要优势在于 GPU 能够在不同 SM 之间实现动态负载均衡（Dynamic Load Balancing）。</p>
+<p>然而，这种传统模式存在显著缺陷：硬件调度器本身会引入调度开销；GPU 对内核的全局内存访存模式一无所知；更重要的是，它<strong>阻碍了不同工作分块之间的指令与访存重叠（Overlap）</strong>——在占用率（Occupancy）为 1 时，GPU 必须等待当前内核实例完全退出后，才会向同一 SM 派发下一个工作分块。</p>
+<p><strong>持久化内核（Persistent Kernels）</strong>是一种将多个工作分块分配给单个程序实例的技术：每个程序实例会“常驻（Persist）”在 GPU 上，循环处理其被分配的所有分块，直到全部任务完成。工作分配通常采用静态调度策略，不过借助更高级的技术或硬件特性（例如 Blackwell 上的 Cluster Launch Control），同样可以实现动态调度。</p>
+<p>在本教程中，我们将通过实现一个持久化矩阵乘法（Persistent Matmul）来系统探索持久化内核技术，并进一步展示如何跨越持久化外层循环实施<strong>跨分块软件流水线（Cross-Tile Software Pipelining）</strong>，以实现更高程度的重叠执行与计算吞吐量。</p>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/gluon/07-persistence.py</code>，完整保留全部 850 行官方 Python/Gluon 可运行代码，并对所有文档字符串、正文讲解、基准测试结果与源码注释进行逐段中文精译与结构化整理。</p>
+</blockquote>
+<hr>
+<h2 id="环境导入与基础工具imports-amp-utilities">环境导入与基础工具（Imports &amp; Utilities）</h2>
+<p>我们首先导入 PyTorch、Triton 与 Gluon 核心模块，分别引入 Hopper（SM90）的 TMA / <code>mbarrier</code> / WGMMA 原语以及 Blackwell（SM100）的 Tensor Memory（TMEM）与 <code>tcgen05</code> 原语；同时初始化 cuBLASLt 句柄用于性能基线对比，复用第 05 讲（<code>05-wgmma</code>）中的布局选择辅助函数，并定义硬件架构校验与吞吐量（TFLOPS/s）换算函数。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> itertools
+<span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> importlib
+<span class="hljs-keyword">import</span> sys
+<span class="hljs-keyword">from</span> functools <span class="hljs-keyword">import</span> partial
+<span class="hljs-keyword">from</span> typing <span class="hljs-keyword">import</span> <span class="hljs-type">Union</span>
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> gl
+
+<span class="hljs-keyword">from</span> triton.experimental.gluon.nvidia.hopper <span class="hljs-keyword">import</span> TensorDescriptor
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.hopper <span class="hljs-keyword">import</span> (
+    tma,
+    mbarrier,
+    fence_async_shared,
+    warpgroup_mma,
+    warpgroup_mma_wait,
+    warpgroup_mma_accumulator,
+)
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.blackwell <span class="hljs-keyword">import</span> (
+    TensorMemoryLayout,
+    tensor_memory_descriptor,
+    allocate_tensor_memory,
+    tcgen05_mma,
+    tcgen05_commit,
+)
+
+<span class="hljs-keyword">if</span> torch.cuda.is_available():
+    <span class="hljs-keyword">from</span> triton._C.libtriton <span class="hljs-keyword">import</span> nvidia
+    cublas_workspace = torch.empty(<span class="hljs-number">32</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.uint8)
+    cublas = nvidia.cublas.CublasLt(cublas_workspace)
+<span class="hljs-keyword">else</span>:
+    cublas = <span class="hljs-literal">None</span>
+
+t5 = importlib.import_module(<span class="hljs-string">&quot;05-wgmma&quot;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hopper_or_newer</span>():
+    target = triton.runtime.driver.active.get_current_target()
+    <span class="hljs-keyword">return</span> target.backend == <span class="hljs-string">&quot;cuda&quot;</span> <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">9</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> is_hopper_or_newer():
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This tutorial requires Hopper or newer NVIDIA GPU&quot;</span>)
+
+profiling_with_ncu = <span class="hljs-built_in">len</span>(sys.argv) &gt; <span class="hljs-number">1</span> <span class="hljs-keyword">and</span> sys.argv[<span class="hljs-number">1</span>] == <span class="hljs-string">&quot;profile&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_flops</span>(<span class="hljs-params">ms, M, N, K</span>):
+    flops = <span class="hljs-number">2</span> * M * N * K
+    <span class="hljs-keyword">return</span> flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+</code></pre>
+<hr>
+<h2 id="跨代-tensor-core-统一抽象wgmma-与-mmav5">跨代 Tensor Core 统一抽象：<code>WGMMA</code> 与 <code>MMAv5</code></h2>
+<p>在前两讲教程中，我们分别介绍了 NVIDIA Hopper 与 Blackwell 架构的 Tensor Core 矩阵乘加操作。为了提升本教程的通用性，并展示 Gluon 的高级元编程特性，我们将在这两套 Tensor Core 原语之上构建一层统一的面向对象抽象，使同一个持久化矩阵乘法内核能够同时运行在 Hopper 与 Blackwell 上。</p>
+<p>我们可以利用 <code>@gluon.aggregate</code> 定义包含矩阵乘法状态（Accumulator、屏障、计数器等）的聚合类。我们将统一 MMA 封装器的接口设计为贴近 Hopper WGMMA 的风格，因为两者之中 WGMMA 的约束更为严格。</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># MMA wrapper for WGMMA, which maps directly to the WGMMA functions.</span>
+<span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">WGMMA</span>:
+    acc: <span class="hljs-type">Union</span>[warpgroup_mma_accumulator, gl.tensor]
+    use_acc: gl.tensor
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize</span>(<span class="hljs-params">dtype: gl.constexpr, BLOCK_M: gl.constexpr, BLOCK_N: gl.constexpr, num_warps: gl.constexpr</span>):
+        mma_layout: gl.constexpr = t5.pick_wgmma_layout(dtype, BLOCK_M, BLOCK_N, num_warps)
+        acc = gl.zeros((BLOCK_M, BLOCK_N), dtype=gl.float32, layout=mma_layout)
+        <span class="hljs-keyword">return</span> WGMMA(acc, gl.to_tensor(<span class="hljs-literal">False</span>))
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_async_mma</span>(<span class="hljs-params">self, a, b</span>):
+        acc = warpgroup_mma(a, b, <span class="hljs-variable language_">self</span>.acc, is_async=<span class="hljs-literal">True</span>, use_acc=<span class="hljs-variable language_">self</span>.use_acc)
+        <span class="hljs-comment"># Note that aggregates don&#x27;t support in-place mutation, so we need to</span>
+        <span class="hljs-comment"># return a new instance and re-assign it at the callsite.</span>
+        <span class="hljs-keyword">return</span> WGMMA(acc, gl.to_tensor(<span class="hljs-literal">True</span>))
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">wait_num_outstanding</span>(<span class="hljs-params">self, num_outstanding: gl.constexpr</span>):
+        acc = warpgroup_mma_wait(num_outstanding, (<span class="hljs-variable language_">self</span>.acc, ))
+        <span class="hljs-keyword">return</span> WGMMA(acc, <span class="hljs-variable language_">self</span>.use_acc)
+
+    <span class="hljs-comment"># Take the result and reset the accumulator.</span>
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">take_result</span>(<span class="hljs-params">self, splitn: gl.constexpr = <span class="hljs-literal">False</span></span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.acc, WGMMA(<span class="hljs-variable language_">self</span>.acc, gl.to_tensor(<span class="hljs-literal">False</span>))
+
+
+<span class="hljs-comment"># MMA wrapper for tcgen05. In order to implement `wait_num_outstanding`, we</span>
+<span class="hljs-comment"># need to allocate barriers and keep track of how many MMAs have been issued.</span>
+<span class="hljs-comment"># State will be tracked with an accumulator.</span>
+<span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">MMAv5</span>:
+    use_acc: gl.tensor
+    acc_tmem: tensor_memory_descriptor
+    bar: gl.shared_memory_descriptor
+    counter: gl.tensor
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize</span>(<span class="hljs-params">dtype: gl.constexpr, BLOCK_M: gl.constexpr, BLOCK_N: gl.constexpr, num_warps: gl.constexpr</span>):
+        layout: gl.constexpr = TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=<span class="hljs-number">1</span>)
+        acc_tmem = allocate_tensor_memory(gl.float32, [BLOCK_M, BLOCK_N], layout)
+        bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+        mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+        <span class="hljs-keyword">return</span> MMAv5(gl.to_tensor(<span class="hljs-literal">False</span>), acc_tmem, bar, gl.to_tensor(<span class="hljs-number">0</span>))
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_async_mma</span>(<span class="hljs-params">self, a, b</span>):
+        tcgen05_mma(a, b, <span class="hljs-variable language_">self</span>.acc_tmem, use_acc=<span class="hljs-variable language_">self</span>.use_acc)
+        tcgen05_commit(<span class="hljs-variable language_">self</span>.bar)
+        <span class="hljs-keyword">return</span> MMAv5(gl.to_tensor(<span class="hljs-literal">True</span>), <span class="hljs-variable language_">self</span>.acc_tmem, <span class="hljs-variable language_">self</span>.bar, <span class="hljs-variable language_">self</span>.counter + <span class="hljs-number">1</span>)
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">wait_num_outstanding</span>(<span class="hljs-params">self, num_outstanding: gl.constexpr</span>):
+        mbarrier.wait(<span class="hljs-variable language_">self</span>.bar, (<span class="hljs-variable language_">self</span>.counter - <span class="hljs-number">1</span> - num_outstanding) &amp; <span class="hljs-number">1</span>)
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">take_result</span>(<span class="hljs-params">self, splitn: gl.constexpr = <span class="hljs-literal">False</span></span>):
+        <span class="hljs-built_in">next</span> = MMAv5(gl.to_tensor(<span class="hljs-literal">False</span>), <span class="hljs-variable language_">self</span>.acc_tmem, <span class="hljs-variable language_">self</span>.bar, <span class="hljs-variable language_">self</span>.counter)
+        <span class="hljs-keyword">if</span> splitn:
+            layout: gl.constexpr = <span class="hljs-variable language_">self</span>.acc_tmem.get_reg_layout(instr_variant=<span class="hljs-string">&quot;32x32b_splitn&quot;</span>)
+            <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.acc_tmem.load(layout), <span class="hljs-built_in">next</span>
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.acc_tmem.load(), <span class="hljs-built_in">next</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">select_mma_impl</span>():
+    <span class="hljs-keyword">if</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">9</span>:
+        <span class="hljs-keyword">return</span> WGMMA
+    <span class="hljs-keyword">elif</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">10</span>:
+        <span class="hljs-keyword">return</span> MMAv5
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">None</span>
+</code></pre>
+<h3 id="抽象层关键实现注释精译">抽象层关键实现注释精译</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">类 / 方法</th>
+<th style="text-align:left">架构映射与语义说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>WGMMA</code></td>
+<td style="text-align:left">面向 Hopper 的 WGMMA 封装器，直接映射到 <code>warpgroup_mma</code> 与 <code>warpgroup_mma_wait</code>。通过 <code>use_acc</code> 布尔标志控制首轮迭代覆盖清零（<code>False</code>）与后续迭代累加（<code>True</code>）。<strong>注意</strong>：<code>@gluon.aggregate</code> 不支持原地修改（In-place Mutation），因此每次状态变更必须构造并返回新实例，在调用处重新赋值。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>WGMMA.take_result</code></td>
+<td style="text-align:left">提取寄存器中的累加结果 <code>self.acc</code>，并将 <code>use_acc</code> 重置为 <code>False</code>，为持久化内核处理下一个输出分块（Tile）做好准备（无需重新分配或显式清零寄存器）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>MMAv5</code></td>
+<td style="text-align:left">面向 Blackwell <code>tcgen05</code> 的封装器。为实现 <code>wait_num_outstanding</code> 语义，必须在共享内存中分配一个 <code>mbarrier</code>（<code>bar</code>），并维护单调递增计数器 <code>counter</code> 记录已发射的 MMA 次数。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>MMAv5.initialize</code></td>
+<td style="text-align:left">按 <code>TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=1)</code> 在 Blackwell Tensor Memory（TMEM）中分配 FP32 累加器描述符 <code>acc_tmem</code>，初始化到达计数为 1 的 <code>mbarrier</code>，并将 <code>counter</code> 置 <code>0</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>MMAv5.issue_async_mma</code></td>
+<td style="text-align:left">发射异步 <code>tcgen05_mma</code>，紧接着调用 <code>tcgen05_commit(self.bar)</code> 将完成通知绑定到 <code>bar</code>，并返回 <code>use_acc=True</code>、<code>counter + 1</code> 的新状态。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>MMAv5.wait_num_outstanding</code></td>
+<td style="text-align:left">等待相位为 <code>(self.counter - 1 - num_outstanding) &amp; 1</code> 的 <code>mbarrier</code>，确保未完成的 MMA 数量不超过 <code>num_outstanding</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>MMAv5.take_result</code></td>
+<td style="text-align:left">重置 <code>use_acc=False</code> 并从 TMEM 将累加结果加载到寄存器；若开启 <code>splitn=True</code>，则使用 <code>32x32b_splitn</code> 指令变体的寄存器布局加载，以便后续沿 $N$ 维切分写回共享内存。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="基线实现非持久化流水线矩阵乘法non-persistent-pipelined-matmul">基线实现：非持久化流水线矩阵乘法（Non-Persistent Pipelined Matmul）</h2>
+<p>下面我们通过实现一个同时对 <strong>TMA 加载</strong>与 <strong>MMA 计算</strong>进行流水线化的矩阵乘法来验证上述抽象层。通过至少分配两个操作数缓冲区（<code>num_buffers &gt;= 2</code>），我们能够实现 TMA 异步加载与异步 MMA 的并发重叠；这也会为后续持久化内核带来更多可重叠的流水阶段。</p>
+<p>我们将内核拆分为可在不同实现之间复用的模块化组件：<code>issue_loads</code> 与 <code>issue_mma</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_loads</span>(<span class="hljs-params">producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers: gl.constexpr, pred=<span class="hljs-literal">True</span></span>):
+    index = producer % num_buffers
+    producer += <span class="hljs-number">1</span>
+    bar = bars.index(index)
+    mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes, pred=pred)
+    tma.async_load(a_desc, [off_m, k], bar, a_bufs.index(index), pred)
+    tma.async_load(b_desc, [k, off_n], bar, b_bufs.index(index), pred)
+    <span class="hljs-keyword">return</span> producer
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_mma</span>(<span class="hljs-params">consumer, mma, bars, a_bufs, b_bufs, num_buffers: gl.constexpr</span>):
+    index = consumer % num_buffers
+    phase = consumer // num_buffers &amp; <span class="hljs-number">1</span>
+    consumer += <span class="hljs-number">1</span>
+    mbarrier.wait(bars.index(index), phase)
+    mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+    mma = mma.issue_async_mma(a_bufs.index(index), b_bufs.index(index))
+    <span class="hljs-keyword">return</span> consumer, mma
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_pipelined_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, MMAImpl: gl.constexpr, num_buffers: gl.constexpr,
+                            num_warps: gl.constexpr</span>):
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>]
+    dtype: gl.constexpr = a_desc.dtype
+    K = a_desc.shape[<span class="hljs-number">1</span>]
+
+    gl.static_assert(num_buffers &gt;= <span class="hljs-number">2</span>, <span class="hljs-string">&quot;expected at least 2 buffers&quot;</span>)
+    a_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + a_desc.block_type.shape, a_desc.layout)
+    b_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + b_desc.block_type.shape, b_desc.layout)
+    bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.init(bars.index(i), count=<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># Separate producer and consumer indices, to support more than 2 buffers.</span>
+    producer = <span class="hljs-number">0</span>
+    consumer = <span class="hljs-number">0</span>
+
+    pid_m = gl.program_id(axis=<span class="hljs-number">0</span>)
+    pid_n = gl.program_id(axis=<span class="hljs-number">1</span>)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+
+    <span class="hljs-comment"># Use our MMA abstraction!</span>
+    mma = MMAImpl.initialize(dtype, BLOCK_M, BLOCK_N, num_warps)
+
+    <span class="hljs-comment"># Prefetch at most num_buffers-2 loads to allow the MMA to overlap.</span>
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> gl.static_range(<span class="hljs-number">0</span>, BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), BLOCK_K):
+        producer = issue_loads(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers)
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), K, BLOCK_K):
+        producer = issue_loads(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers)
+        consumer, mma = issue_mma(consumer, mma, bars, a_bufs, b_bufs, num_buffers)
+
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> gl.static_range(num_buffers - <span class="hljs-number">2</span>):
+        consumer, mma = issue_mma(consumer, mma, bars, a_bufs, b_bufs, num_buffers)
+
+    mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+    c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+    c, mma = mma.take_result()
+    c_smem.store(c.to(dtype))
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], c_smem)
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_pipelined</span>(<span class="hljs-params">A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps</span>):
+    MMAImpl = select_mma_impl()
+    M, N = C.shape
+
+    a_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_K], gl.float16)
+    b_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_K, BLOCK_N], gl.float16)
+    c_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N], gl.float16)
+    a_desc = TensorDescriptor.from_tensor(A, [BLOCK_M, BLOCK_K], a_layout)
+    b_desc = TensorDescriptor.from_tensor(B, [BLOCK_K, BLOCK_N], b_layout)
+    c_desc = TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N], c_layout)
+
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    matmul_pipelined_kernel[grid](a_desc, b_desc, c_desc, MMAImpl, num_buffers, num_warps=num_warps)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">2000</span>, <span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_M, BLOCK_N, BLOCK_K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">64</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_buffers&quot;</span>, [<span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_warps&quot;</span>, [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_pipelined_matmul</span>(<span class="hljs-params">M, N, K, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    matmul_pipelined(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps)
+    torch.testing.assert_close(A @ B, C, rtol=<span class="hljs-number">1e-3</span>, atol=<span class="hljs-number">1e-1</span>)
+</code></pre>
+<h3 id="基线内核性能测试">基线内核性能测试</h3>
+<p>对于本内核而言，最优的分块尺寸为 <code>BLOCK_M=128</code> 与 <code>BLOCK_N=256</code>，这在 Blackwell 与 Hopper 上均对应最大单指令形状。不过在 Hopper 上，为了在寄存器堆中容纳完整的 FP32 累加器，我们需要配置 <code>num_warps=8</code>（而在 Blackwell 上累加器位于专用的 Tensor Memory，因此 4 个 warp 即可满足需求）。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">16</span> * <span class="hljs-number">1024</span>
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> profiling_with_ncu:
+    BLOCK_M = <span class="hljs-number">128</span>
+    BLOCK_N = <span class="hljs-number">256</span>
+    is_hopper = torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">9</span>
+    warps = [<span class="hljs-number">8</span>] <span class="hljs-keyword">if</span> is_hopper <span class="hljs-keyword">else</span> [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking pipelined matmul&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;BLOCK_M=<span class="hljs-subst">{BLOCK_M}</span>, BLOCK_N=<span class="hljs-subst">{BLOCK_N}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;BLOCK_K num_buffers num_warps tflops/s&quot;</span>)
+    <span class="hljs-keyword">for</span> (BLOCK_K, num_buffers), num_warps <span class="hljs-keyword">in</span> itertools.product([(<span class="hljs-number">128</span>, <span class="hljs-number">2</span>), (<span class="hljs-number">64</span>, <span class="hljs-number">3</span>), (<span class="hljs-number">64</span>, <span class="hljs-number">4</span>)], warps):
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{BLOCK_K:&gt;<span class="hljs-number">7</span>}</span> <span class="hljs-subst">{num_buffers:&gt;<span class="hljs-number">11</span>}</span> <span class="hljs-subst">{num_warps:&gt;<span class="hljs-number">9</span>}</span>&quot;</span>, end=<span class="hljs-string">&quot; &quot;</span>)
+        fn = <span class="hljs-keyword">lambda</span>: matmul_pipelined(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps)
+        ms = triton.testing.do_bench_cudagraph(fn)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{get_flops(ms, M, N, K):<span class="hljs-number">8.2</span>f}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>官方实测性能结果如下（单位：TFLOPS/s，$M=8192, N=8192, K=16384$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right"><code>BLOCK_K</code></th>
+<th style="text-align:right"><code>num_buffers</code></th>
+<th style="text-align:right"><code>num_warps</code></th>
+<th style="text-align:right">Blackwell (TFLOPS/s)</th>
+<th style="text-align:right">Hopper (TFLOPS/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">128</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">735.96</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td style="text-align:right">128</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">697.97</td>
+<td style="text-align:right">489.26</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">1054.00</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">973.94</td>
+<td style="text-align:right"><strong>673.67</strong></td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right"><strong>1175.70</strong></td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">1072.83</td>
+<td style="text-align:right">669.16</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>结果解读</strong>：Blackwell 上的性能与前几讲教程的表现一致，而在 Hopper 上则获得了显著提升。在 Hopper 上，性能在 <code>num_buffers=3</code> 时即趋于平台期；而在 Blackwell 上，<code>num_buffers=4</code> 依然带来明显收益。这表明从 Hopper 到 Blackwell，MMA 计算吞吐量相对于内存/TMA 吞吐量的比值进一步提高，需要更深的流水线缓冲区来隐藏访存延迟。值得注意的是，上述内核的占用率（Occupancy）均为 1（即每个 SM 同时仅驻留 1 个 CTA）。</p>
+<hr>
+<h2 id="基础持久化矩阵乘法与-persistenttilescheduler">基础持久化矩阵乘法与 <code>PersistentTileScheduler</code></h2>
+<p>要将上述内核改造为持久化内核，我们只需在内核外围包裹一层外层循环，迭代处理分配给当前程序实例的各个输出分块（Output Tiles）。</p>
+<p>我们先定义一个分块调度器（Tile Scheduler）抽象，以便后续灵活切换调度策略；这里从最基础的静态连续分块调度器 <code>PersistentTileScheduler</code> 开始（原文说明中称其为基础行主序分块调度器，具体实现 <code>get_tile</code> 按 $M$ 维优先反线性化分块索引）。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">PersistentTileScheduler</span>:
+    pid_start: gl.tensor
+    pid_end: gl.tensor
+    num_pid_m: gl.tensor
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize</span>(<span class="hljs-params">M, N, BLOCK_M: gl.constexpr, BLOCK_N: gl.constexpr</span>):
+        kernel_id = gl.program_id(axis=<span class="hljs-number">0</span>)
+        num_kernels = gl.num_programs(axis=<span class="hljs-number">0</span>)
+        num_pid_m = gl.cdiv(M, BLOCK_M)
+        num_pid_n = gl.cdiv(N, BLOCK_N)
+        num_pid = num_pid_m * num_pid_n
+        pid_per_kernel = gl.cdiv(num_pid, num_kernels)
+        pid_start = kernel_id * pid_per_kernel
+        pid_end = <span class="hljs-built_in">min</span>(pid_start + pid_per_kernel, num_pid)
+        <span class="hljs-keyword">return</span> PersistentTileScheduler(pid_start, pid_end, num_pid_m)
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">get_num_tiles</span>(<span class="hljs-params">self</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.pid_end - <span class="hljs-variable language_">self</span>.pid_start
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">get_tile</span>(<span class="hljs-params">self, idx</span>):
+        <span class="hljs-comment"># Delinearize the tile ID along M.</span>
+        pid = <span class="hljs-variable language_">self</span>.pid_start + idx
+        pid_m = pid % <span class="hljs-variable language_">self</span>.num_pid_m
+        pid_n = pid // <span class="hljs-variable language_">self</span>.num_pid_m
+        <span class="hljs-keyword">return</span> pid_m, pid_n
+</code></pre>
+<p>我们可以直接在外层套上循环将整个内核变为持久化内核，同时<strong>跨分块复用 TMA 屏障（<code>bars</code>）、生产者/消费者指针（<code>producer</code>/<code>consumer</code>）以及 MMA 抽象状态（<code>mma</code>）</strong>。需要特别注意的是，我们必须将操作数缓冲区 <code>a_bufs</code> 与 <code>b_bufs</code> 的作用域限定在内层循环体内，使共享内存分配器能够识别出它们的活跃周期（Live Ranges）与收尾阶段 TMA 写回缓冲区 <code>c_smem</code> 互不相交，从而允许编译器安全复用同一块共享内存空间。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_matmul_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, MMAImpl: gl.constexpr, SchedulerImpl: gl.constexpr,
+                             num_buffers: gl.constexpr, num_warps: gl.constexpr</span>):
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>]
+    dtype: gl.constexpr = a_desc.dtype
+    K = a_desc.shape[<span class="hljs-number">1</span>]
+
+    bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.init(bars.index(i), count=<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># Producer and consumer indices.</span>
+    producer = <span class="hljs-number">0</span>
+    consumer = <span class="hljs-number">0</span>
+
+    mma = MMAImpl.initialize(dtype, BLOCK_M, BLOCK_N, num_warps)
+    scheduler = SchedulerImpl.initialize(c_desc.shape[<span class="hljs-number">0</span>], c_desc.shape[<span class="hljs-number">1</span>], BLOCK_M, BLOCK_N)
+    <span class="hljs-keyword">for</span> idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(scheduler.get_num_tiles()):
+        pid_m, pid_n = scheduler.get_tile(idx)
+        off_m = pid_m * BLOCK_M
+        off_n = pid_n * BLOCK_N
+
+        a_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + a_desc.block_type.shape, a_desc.layout)
+        b_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + b_desc.block_type.shape, b_desc.layout)
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> gl.static_range(<span class="hljs-number">0</span>, BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), BLOCK_K):
+            producer = issue_loads(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers)
+
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), K, BLOCK_K):
+            producer = issue_loads(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers)
+            consumer, mma = issue_mma(consumer, mma, bars, a_bufs, b_bufs, num_buffers)
+
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> gl.static_range(num_buffers - <span class="hljs-number">2</span>):
+            consumer, mma = issue_mma(consumer, mma, bars, a_bufs, b_bufs, num_buffers)
+
+        mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+        c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+        c, mma = mma.take_result()
+        c_smem.store(c.to(dtype))
+        fence_async_shared()
+        tma.async_store(c_desc, [off_m, off_n], c_smem)
+        tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_matmul</span>(<span class="hljs-params">A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps, SchedulerImpl</span>):
+    M, N = C.shape
+    MMAImpl = select_mma_impl()
+
+    a_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_K], gl.float16)
+    b_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_K, BLOCK_N], gl.float16)
+    c_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N], gl.float16)
+    a_desc = TensorDescriptor.from_tensor(A, [BLOCK_M, BLOCK_K], a_layout)
+    b_desc = TensorDescriptor.from_tensor(B, [BLOCK_K, BLOCK_N], b_layout)
+    c_desc = TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N], c_layout)
+
+    num_sms = torch.cuda.get_device_properties(<span class="hljs-string">&quot;cuda&quot;</span>).multi_processor_count
+    num_pid = triton.cdiv(M, BLOCK_M) * triton.cdiv(N, BLOCK_N)
+    grid = (<span class="hljs-built_in">min</span>(num_sms, num_pid), )
+    persistent_matmul_kernel[grid](a_desc, b_desc, c_desc, MMAImpl, SchedulerImpl, num_buffers, num_warps=num_warps)
+
+
+schedulers = [PersistentTileScheduler]
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">2000</span>, <span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_M, BLOCK_N, BLOCK_K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">64</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_buffers&quot;</span>, [<span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_warps&quot;</span>, [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;SchedulerImpl&quot;</span>, schedulers</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_persistent_matmul</span>(<span class="hljs-params">M, N, K, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps, SchedulerImpl</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    persistent_matmul(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps, SchedulerImpl)
+    torch.testing.assert_close(A @ B, C, rtol=<span class="hljs-number">1e-3</span>, atol=<span class="hljs-number">1e-1</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> profiling_with_ncu:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking persistent matmul&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;==============================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;BLOCK_M=<span class="hljs-subst">{BLOCK_M}</span> BLOCK_N=<span class="hljs-subst">{BLOCK_N}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;BLOCK_K num_buffers num_warps tflops/s&quot;</span>)
+    <span class="hljs-keyword">for</span> (BLOCK_K, num_buffers), num_warps <span class="hljs-keyword">in</span> itertools.product([(<span class="hljs-number">128</span>, <span class="hljs-number">2</span>), (<span class="hljs-number">64</span>, <span class="hljs-number">3</span>), (<span class="hljs-number">64</span>, <span class="hljs-number">4</span>)], warps):
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{BLOCK_K:&gt;<span class="hljs-number">7</span>}</span> <span class="hljs-subst">{num_buffers:&gt;<span class="hljs-number">11</span>}</span> <span class="hljs-subst">{num_warps:&gt;<span class="hljs-number">9</span>}</span>&quot;</span>, end=<span class="hljs-string">&quot; &quot;</span>)
+        fn = <span class="hljs-keyword">lambda</span>: persistent_matmul(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps,
+                                       PersistentTileScheduler)
+        ms = triton.testing.do_bench_cudagraph(fn)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{get_flops(ms, M, N, K):<span class="hljs-number">8.2</span>f}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<h3 id="持久化基线性能与-nsight-computencu剖析">持久化基线性能与 Nsight Compute（<code>ncu</code>）剖析</h3>
+<p>官方实测性能结果如下（单位：TFLOPS/s）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right"><code>BLOCK_K</code></th>
+<th style="text-align:right"><code>num_buffers</code></th>
+<th style="text-align:right"><code>num_warps</code></th>
+<th style="text-align:right">Blackwell (TFLOPS/s)</th>
+<th style="text-align:right">Hopper (TFLOPS/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">128</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">712.25</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td style="text-align:right">128</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">686.64</td>
+<td style="text-align:right">502.84</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">1032.16</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">938.81</td>
+<td style="text-align:right">661.11</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">1142.26</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">1071.46</td>
+<td style="text-align:right">658.84</td>
+</tr>
+</tbody>
+</table></div>
+<p>可以看到，Hopper 内核在 <code>BLOCK_K=128, num_buffers=2</code> 下有小幅提升，但 Blackwell 内核整体吞吐量反而略有下降。为了定位瓶颈，我们在命令行传入 <code>profile</code> 参数，使用 Nsight Compute（<code>ncu</code>）在 Blackwell 上分别采集两个内核单次执行的详细性能画像：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> profiling_with_ncu:
+    matmul_pipelined(A, B, C, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">64</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+    persistent_matmul(A, B, C, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">64</span>, <span class="hljs-number">4</span>, <span class="hljs-number">4</span>, PersistentTileScheduler)
+</code></pre>
+<p>持久化内核变慢的原因通常有多个方面。首先是<strong>负载不均衡（Load Imbalance）</strong>：这既可能源于静态分配本身未能将任务均匀拆分，也可能源于运行时漂移（Runtime Drift）——例如某些 SM 上的 TMA 访存延迟略高，而静态分块调度器无法像硬件动态调度器那样在运行时自动补偿。</p>
+<p>另一个我们重点怀疑的因素是<strong>全局内存访存模式（Global Memory Access Pattern）</strong>。通过 <code>ncu</code> 采集 L2 缓存命中率，我们得到如下对比数据：</p>
+<pre><code class="hljs language-bash">ncu --<span class="hljs-built_in">set</span> full -o pipelined  --kernel-name matmul_pipelined_kernel  python 07-persistence.py profile
+ncu --<span class="hljs-built_in">set</span> full -o persistent --kernel-name persistent_matmul_kernel python 07-persistence.py profile
+ncu --import  pipelined.ncu-rep | grep <span class="hljs-string">&quot;L2 Hit Rate&quot;</span>
+    L2 Hit Rate                            %        61.11
+ncu --import persistent.ncu-rep | grep <span class="hljs-string">&quot;L2 Hit Rate&quot;</span>
+    L2 Hit Rate                            %        52.93
+</code></pre>
+<p>结果显示，基础持久化内核的 L2 命中率低了接近 10 个百分点（52.93% 对比 61.11%）！我们可以通过沿列方向对输出分块执行“<strong>超分组（Super-Grouping / L2 Swizzle）</strong>”来提升 L2 缓存局部性（详细原理参见第 03 讲 <code>03-matrix-multiplication.py</code>）。下面我们将这一策略封装为新的分块调度器。</p>
+<hr>
+<h2 id="l2-缓存感知的分组调度器groupedpersistenttilescheduler">L2 缓存感知的分组调度器：<code>GroupedPersistentTileScheduler</code></h2>
+<p>我们利用 Python 闭包与 <code>gl.constexpr</code> 捕获机制构造参数化的调度器工厂（类似 C++ 模板）。与 <code>PersistentTileScheduler</code> 将连续区间切给单个 SM 不同，<code>GroupedPersistentTileScheduler</code> 同时采用<strong>跨 SM 轮询步进（<code>tile_id = start_pid + idx * num_programs</code>）</strong>与<strong>宽度为 <code>GROUP_SIZE_M</code> 的行组重排（Swizzle）</strong>，使同一时刻并行活跃的所有 SM 尽可能共享相同的 $A$ 矩阵行带与 $B$ 矩阵列带。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">GroupedPersistentTileScheduler</span>(<span class="hljs-params">GROUP_SIZE_M</span>):
+    <span class="hljs-comment"># Bind this as a constexpr so it can be captured.</span>
+    GROUP_SIZE_M = gl.constexpr(GROUP_SIZE_M)
+
+    <span class="hljs-comment"># Like C++ templates!</span>
+<span class="hljs-meta">    @gluon.aggregate</span>
+    <span class="hljs-keyword">class</span> <span class="hljs-title class_">GroupedPersistentTileSchedulerImpl</span>:
+        start_pid: gl.tensor
+        num_pid_m: gl.tensor
+        num_pid_in_group: gl.tensor
+        num_pid: gl.tensor
+
+<span class="hljs-meta">        @gluon.jit</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize</span>(<span class="hljs-params">M, N, BLOCK_M: gl.constexpr, BLOCK_N: gl.constexpr</span>):
+            start_pid = gl.program_id(axis=<span class="hljs-number">0</span>)
+            num_pid_m = gl.cdiv(M, BLOCK_M)
+            num_pid_n = gl.cdiv(N, BLOCK_N)
+            num_pid_in_group = GROUP_SIZE_M * num_pid_n
+            num_pid = num_pid_m * num_pid_n
+            <span class="hljs-keyword">return</span> GroupedPersistentTileSchedulerImpl(start_pid, num_pid_m, num_pid_in_group, num_pid)
+
+<span class="hljs-meta">        @gluon.jit</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">get_num_tiles</span>(<span class="hljs-params">self</span>):
+            <span class="hljs-keyword">return</span> gl.cdiv(<span class="hljs-variable language_">self</span>.num_pid - <span class="hljs-variable language_">self</span>.start_pid, gl.num_programs(axis=<span class="hljs-number">0</span>))
+
+<span class="hljs-meta">        @gluon.jit</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">get_tile</span>(<span class="hljs-params">self, idx</span>):
+            tile_id = <span class="hljs-variable language_">self</span>.start_pid + idx * gl.num_programs(axis=<span class="hljs-number">0</span>)
+            group_id = tile_id // <span class="hljs-variable language_">self</span>.num_pid_in_group
+            first_pid_m = group_id * GROUP_SIZE_M
+            group_size_m = <span class="hljs-built_in">min</span>(<span class="hljs-variable language_">self</span>.num_pid_m - first_pid_m, GROUP_SIZE_M)
+            pid_m = first_pid_m + (tile_id % group_size_m)
+            pid_n = (tile_id % <span class="hljs-variable language_">self</span>.num_pid_in_group) // group_size_m
+            <span class="hljs-keyword">return</span> pid_m, pid_n
+
+    GroupedPersistentTileSchedulerImpl.__name__ = <span class="hljs-string">f&quot;GroupedPersistentTileScheduler(<span class="hljs-subst">{GROUP_SIZE_M.value}</span>)&quot;</span>
+    <span class="hljs-keyword">return</span> GroupedPersistentTileSchedulerImpl
+
+
+<span class="hljs-comment"># Add this to the testsuite.</span>
+schedulers += [GroupedPersistentTileScheduler(<span class="hljs-number">1</span>), GroupedPersistentTileScheduler(<span class="hljs-number">8</span>)]
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> profiling_with_ncu:
+    num_warps = <span class="hljs-number">8</span> <span class="hljs-keyword">if</span> is_hopper <span class="hljs-keyword">else</span> <span class="hljs-number">4</span>
+    num_buffers = <span class="hljs-number">3</span> <span class="hljs-keyword">if</span> is_hopper <span class="hljs-keyword">else</span> <span class="hljs-number">4</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking grouped scheduler&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;BLOCK_M=<span class="hljs-subst">{BLOCK_M}</span> BLOCK_N=<span class="hljs-subst">{BLOCK_N}</span> BLOCK_K=<span class="hljs-subst">{BLOCK_K}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;num_buffers=<span class="hljs-subst">{num_buffers}</span> num_warps=<span class="hljs-subst">{num_warps}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;GROUP_SIZE_M tflops/s&quot;</span>)
+    <span class="hljs-keyword">for</span> GROUP_SIZE_M <span class="hljs-keyword">in</span> [<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">6</span>, <span class="hljs-number">8</span>]:
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{GROUP_SIZE_M:&gt;<span class="hljs-number">12</span>}</span>&quot;</span>, end=<span class="hljs-string">&quot; &quot;</span>)
+        fn = <span class="hljs-keyword">lambda</span>: persistent_matmul(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps,
+                                       GroupedPersistentTileScheduler(GROUP_SIZE_M))
+        ms = triton.testing.do_bench_cudagraph(fn)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{get_flops(ms, M, N, K):<span class="hljs-number">8.2</span>f}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<h3 id="分组调度器性能对比">分组调度器性能对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right"><code>GROUP_SIZE_M</code></th>
+<th style="text-align:right">Blackwell (TFLOPS/s)</th>
+<th style="text-align:right">Hopper (TFLOPS/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1025.11</td>
+<td style="text-align:right">649.09</td>
+</tr>
+<tr>
+<td style="text-align:right">2</td>
+<td style="text-align:right">1050.43</td>
+<td style="text-align:right">651.32</td>
+</tr>
+<tr>
+<td style="text-align:right">4</td>
+<td style="text-align:right">1032.71</td>
+<td style="text-align:right">655.51</td>
+</tr>
+<tr>
+<td style="text-align:right">6</td>
+<td style="text-align:right">1057.27</td>
+<td style="text-align:right">652.39</td>
+</tr>
+<tr>
+<td style="text-align:right">8</td>
+<td style="text-align:right"><strong>1179.94</strong></td>
+<td style="text-align:right">648.42</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>结果解读</strong>：</p>
+<ul>
+<li>在 <strong>Blackwell</strong> 上，当 <code>GROUP_SIZE_M=8</code> 时，我们成功恢复并略微超越了非持久化基线的性能（1179.94 TFLOPS/s）。事实上，使用 <code>ncu</code> 观测可见此时 L2 缓存命中率已跃升至 <strong>70%</strong>，这也说明在调度策略上仍有进一步优化的空间。</li>
+<li>在 <strong>Hopper</strong> 上，采用该分组调度器后性能反而有所下降。原因在于 Hopper 上基础持久化内核的 L2 命中率本身就已高达 <strong>86%</strong>（非持久化内核为 <strong>89%</strong>），分组调度器未能进一步提升 L2 命中率，反而加大了负载不均衡的影响。</li>
+</ul>
+<hr>
+<h2 id="跨外层循环软件流水线与-stealb-共享内存借用技术">跨外层循环软件流水线与 <code>STEALB</code> 共享内存借用技术</h2>
+<p>跨外层持久化循环进行软件流水线化（Outer-Loop Pipelining），对较小 $K$ 维度规模的收益更为显著——因为 $K$ 越小时，收尾阶段（Epilogue）在总执行时间中所占的比例越大。我们可以通过<strong>旋转（Rotate）<code>tma.store_wait</code> 的等待时机</strong>，将当前输出分块的 TMA 写回操作与下一个输出分块的 TMA 加载和 MMA 计算完全重叠。</p>
+<p>然而，这样做会导致 TMA 写回缓冲区 <code>c_smem</code> 的活跃生命周期与操作数缓冲区 <code>a_bufs</code>/<code>b_bufs</code> 发生重叠，从而把最大可用的 <code>num_buffers</code> 从 4 压低到 3。对于 Hopper 而言，3 个缓冲区完全足够；但对于 Blackwell，缓冲区降至 3 会直接损害吞吐量。对此有三种解决思路：</p>
+<ol>
+<li><strong>改用 <code>gl.store</code> 直接写回全局内存</strong>：虽然写回指令本身不占共享内存，但它无法像 TMA 那样异步流水线化；更关键的是，从累加器布局转换到写回布局本身仍然需要共享内存。</li>
+<li><strong>将 TMA 写回拆分为多个小步</strong>：虽然可以使用更小的中间缓冲区，但只有最后一步能够与下一分块重叠，降低了整体重叠度。</li>
+<li><strong>借用（Steal）操作数 $B$ 的缓冲区（<code>STEALB</code>）</strong>：当 <code>(BLOCK_M, BLOCK_N, BLOCK_K) = (128, 256, 64)</code> 时，单个 $B$ 缓冲区（<code>64 × 256</code> FP16 = 32 KB）恰好是输出累加器（<code>128 × 256</code> FP16 = 64 KB）的一半大小。此时 SMEM 仍有足够余量将 $B$ 缓冲区数量扩展到 <strong>5 个</strong>（<code>num_buffers + STEALB</code>），即便内层主循环每次只活跃使用其中 4 个，我们也能在收尾阶段安全地“借用”紧邻的 2 个 $B$ 缓冲区来承载分块后的 TMA 写回！</li>
+</ol>
+<p>为此，我们先派生支持 <code>stealb</code> 双模取余索引的 <code>issue_loads_stealb</code> 与 <code>issue_mma_stealb</code>，随后构建完整的跨分块流水线持久化内核 <code>persistent_matmul_pipelined_kernel</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Forked versions of issue_loads and issue_mma that support `stealb`.</span>
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_loads_stealb</span>(<span class="hljs-params">producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, stealb: gl.constexpr,
+                       num_buffers: gl.constexpr, pred=<span class="hljs-literal">True</span></span>):
+    index = producer % num_buffers
+    b_index = producer % (num_buffers + stealb)
+    producer += <span class="hljs-number">1</span>
+    bar = bars.index(index)
+    mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes, pred=pred)
+    tma.async_load(a_desc, [off_m, k], bar, a_bufs.index(index), pred)
+    tma.async_load(b_desc, [k, off_n], bar, b_bufs.index(b_index), pred)
+    <span class="hljs-keyword">return</span> producer
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_mma_stealb</span>(<span class="hljs-params">consumer, mma, bars, a_bufs, b_bufs, stealb: gl.constexpr, num_buffers: gl.constexpr</span>):
+    index = consumer % num_buffers
+    b_index = consumer % (num_buffers + stealb)
+    phase = consumer // num_buffers &amp; <span class="hljs-number">1</span>
+    consumer += <span class="hljs-number">1</span>
+    mbarrier.wait(bars.index(index), phase)
+    mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+    mma = mma.issue_async_mma(a_bufs.index(index), b_bufs.index(b_index))
+    <span class="hljs-keyword">return</span> consumer, mma
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_matmul_pipelined_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, c_half_desc, MMAImpl: gl.constexpr,
+                                       SchedulerImpl: gl.constexpr, num_buffers: gl.constexpr, STEALB: gl.constexpr,
+                                       num_warps: gl.constexpr</span>):
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>]
+    dtype: gl.constexpr = a_desc.dtype
+    K = a_desc.shape[<span class="hljs-number">1</span>]
+
+    <span class="hljs-comment"># All buffers share the same liverange.</span>
+    gl.static_assert(num_buffers &gt;= <span class="hljs-number">3</span>, <span class="hljs-string">&quot;expected at least 3 buffers&quot;</span>)
+    a_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + a_desc.block_type.shape, a_desc.layout)
+    <span class="hljs-comment"># Add an extra B buffer when stealing.</span>
+    b_bufs = gl.allocate_shared_memory(dtype, [num_buffers + STEALB] + b_desc.block_type.shape, b_desc.layout)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> STEALB:
+        c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+    <span class="hljs-keyword">else</span>:
+        gl.static_assert(BLOCK_M == BLOCK_K <span class="hljs-keyword">or</span> BLOCK_M == <span class="hljs-number">2</span> * BLOCK_K,
+                         <span class="hljs-string">&quot;expected one or two B tiles to cover the epilogue tile&quot;</span>)
+    bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.init(bars.index(i), count=<span class="hljs-number">1</span>)
+    producer = <span class="hljs-number">0</span>
+    consumer = <span class="hljs-number">0</span>
+
+    mma = MMAImpl.initialize(dtype, BLOCK_M, BLOCK_N, num_warps)
+    scheduler = SchedulerImpl.initialize(c_desc.shape[<span class="hljs-number">0</span>], c_desc.shape[<span class="hljs-number">1</span>], BLOCK_M, BLOCK_N)
+    num_tiles = scheduler.get_num_tiles()
+
+    <span class="hljs-comment"># Peeled inner loop prologue.</span>
+    idx = <span class="hljs-number">0</span>
+    pid_m, pid_n = scheduler.get_tile(idx)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+    <span class="hljs-keyword">for</span> ki <span class="hljs-keyword">in</span> gl.static_range(<span class="hljs-number">0</span>, BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), BLOCK_K):
+        producer = issue_loads_stealb(producer, a_desc, b_desc, off_m, off_n, ki, bars, a_bufs, b_bufs, STEALB,
+                                      num_buffers)
+    k = BLOCK_K * (num_buffers - <span class="hljs-number">2</span>)
+    producer = issue_loads_stealb(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, STEALB, num_buffers)
+
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_tiles):
+        consumer, mma = issue_mma_stealb(consumer, mma, bars, a_bufs, b_bufs, STEALB, num_buffers)
+        <span class="hljs-keyword">if</span> STEALB:
+            <span class="hljs-comment"># Wait for the epilogue before the first TMA load.</span>
+            tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[b_bufs])
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(BLOCK_K * (num_buffers - <span class="hljs-number">1</span>), K, BLOCK_K):
+            producer = issue_loads_stealb(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, STEALB,
+                                          num_buffers)
+            consumer, mma = issue_mma_stealb(consumer, mma, bars, a_bufs, b_bufs, STEALB, num_buffers)
+
+        epilogue_off_m = off_m
+        epilogue_off_n = off_n
+
+        <span class="hljs-comment"># Peel the next prologue and fuse it with the pipeline drain loop.</span>
+        idx += <span class="hljs-number">1</span>
+        pid_m, pid_n = scheduler.get_tile(idx)
+        off_m = pid_m * BLOCK_M
+        off_n = pid_n * BLOCK_N
+        <span class="hljs-comment"># Predicate the peeled prologue instead of using a conditional.</span>
+        pred = idx &lt; num_tiles
+        <span class="hljs-keyword">for</span> ki <span class="hljs-keyword">in</span> gl.static_range(<span class="hljs-number">0</span>, BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), BLOCK_K):
+            producer = issue_loads_stealb(producer, a_desc, b_desc, off_m, off_n, ki, bars, a_bufs, b_bufs, STEALB,
+                                          num_buffers, pred)
+            consumer, mma = issue_mma_stealb(consumer, mma, bars, a_bufs, b_bufs, STEALB, num_buffers)
+        k = BLOCK_K * (num_buffers - <span class="hljs-number">2</span>)
+        producer = issue_loads_stealb(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, STEALB,
+                                      num_buffers)
+
+        mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+        use_split_n_load: gl.constexpr = STEALB <span class="hljs-keyword">and</span> BLOCK_M != BLOCK_K
+        c, mma = mma.take_result(splitn=use_split_n_load)
+        c = c.to(dtype)
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> STEALB:
+            c_buf = c_smem
+            tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_buf])
+            c_buf.store(c)
+            fence_async_shared()
+            tma.async_store(c_desc, [epilogue_off_m, epilogue_off_n], c_buf)
+        <span class="hljs-keyword">elif</span> BLOCK_M == BLOCK_K:
+            c_buf = b_bufs.index(producer % (num_buffers + STEALB))
+            c_buf.store(c)
+            fence_async_shared()
+            tma.async_store(c_desc, [epilogue_off_m, epilogue_off_n], c_buf)
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-comment"># Steal the next 2 B buffers for the epilogue.</span>
+            c0, c1 = c.reshape((BLOCK_M, <span class="hljs-number">2</span>, BLOCK_N // <span class="hljs-number">2</span>)).permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>).split()
+            c0_buf = b_bufs.index(producer % (num_buffers + STEALB)).reinterpret(shape=c_half_desc.block_type.shape,
+                                                                                 layout=c_half_desc.layout)
+            c1_buf = b_bufs.index(
+                (producer + <span class="hljs-number">1</span>) % (num_buffers + STEALB)).reinterpret(shape=c_half_desc.block_type.shape,
+                                                                     layout=c_half_desc.layout)
+            c0_buf.store(c0)
+            c1_buf.store(c1)
+            fence_async_shared()
+            tma.async_store(c_half_desc, [epilogue_off_m, epilogue_off_n], c0_buf)
+            tma.async_store(c_half_desc, [epilogue_off_m, epilogue_off_n + BLOCK_N // <span class="hljs-number">2</span>], c1_buf)
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[b_bufs <span class="hljs-keyword">if</span> STEALB <span class="hljs-keyword">else</span> c_smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_matmul_pipelined</span>(<span class="hljs-params">A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps, SchedulerImpl</span>):
+    M, N = C.shape
+    MMAImpl = select_mma_impl()
+
+    a_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_K], gl.float16)
+    b_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_K, BLOCK_N], gl.float16)
+    c_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N], gl.float16)
+    c_half_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N // <span class="hljs-number">2</span>], gl.float16)
+
+    a_desc = TensorDescriptor.from_tensor(A, [BLOCK_M, BLOCK_K], a_layout)
+    b_desc = TensorDescriptor.from_tensor(B, [BLOCK_K, BLOCK_N], b_layout)
+    c_desc = TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N], c_layout)
+    c_half_desc = TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N // <span class="hljs-number">2</span>], c_half_layout)
+
+    num_sms = torch.cuda.get_device_properties(<span class="hljs-string">&quot;cuda&quot;</span>).multi_processor_count
+    num_pid = triton.cdiv(M, BLOCK_M) * triton.cdiv(N, BLOCK_N)
+    grid = (<span class="hljs-built_in">min</span>(num_sms, num_pid), )
+    stealb = num_buffers == <span class="hljs-number">4</span>
+    persistent_matmul_pipelined_kernel[grid](a_desc, b_desc, c_desc, c_half_desc, MMAImpl, SchedulerImpl, num_buffers,
+                                             STEALB=stealb, num_warps=num_warps)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">208</span>, <span class="hljs-number">416</span>, <span class="hljs-number">304</span></span>), (<span class="hljs-params"><span class="hljs-number">2000</span>, <span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_M, BLOCK_N, BLOCK_K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">64</span>, <span class="hljs-number">64</span>, <span class="hljs-number">64</span></span>), (<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">64</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_buffers&quot;</span>, [<span class="hljs-number">3</span>, <span class="hljs-number">4</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_warps&quot;</span>, [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;SchedulerImpl&quot;</span>, schedulers</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_persistent_matmul_pipelined</span>(<span class="hljs-params">M, N, K, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps, SchedulerImpl</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    persistent_matmul_pipelined(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_buffers, num_warps, SchedulerImpl)
+    torch.testing.assert_close(A @ B, C, rtol=<span class="hljs-number">1e-3</span>, atol=<span class="hljs-number">1e-1</span>)
+</code></pre>
+<h3 id="跨分块流水线内核关键注释精译">跨分块流水线内核关键注释精译</h3>
+<ol>
+<li><strong>统一生命周期与 <code>STEALB</code> 扩展</strong>：所有共享内存缓冲区都在外层循环前分配，共享整个内核的生命周期；当 <code>STEALB=True</code>（即 <code>num_buffers == 4</code>）时，<code>b_bufs</code> 额外多分配 1 个槽位（共 <code>num_buffers + 1 = 5</code> 个），不再单独分配 <code>c_smem</code>，并静态断言 <code>BLOCK_M == BLOCK_K</code>（借 1 块 $B$）或 <code>BLOCK_M == 2 * BLOCK_K</code>（借 2 块 $B$）。</li>
+<li><strong>剥离首块序言（Peeled Inner Loop Prologue）</strong>：进入持久化外层循环前，先为 <code>idx = 0</code> 的分块预发射 <code>num_buffers - 1</code> 次 TMA 加载（<code>ki = 0 .. BLOCK_K * (num_buffers - 3)</code> 再加 <code>k = BLOCK_K * (num_buffers - 2)</code>）。</li>
+<li><strong>首拍 MMA 与延迟等待 TMA 写回</strong>：在每次外层循环开头，先发射新分块的第 1 拍 <code>issue_mma_stealb</code>，若启用 <code>STEALB</code>，随即在首次覆写 <code>b_bufs</code> 的 TMA 加载之前执行 <code>tma.store_wait(pendings=0, deps=[b_bufs])</code>，从而将上一分块的 TMA 写回与下一分块的首拍 MMA 重叠执行。</li>
+<li><strong>排空循环与下一分块序言融合（Fused Drain + Next Prologue）</strong>：在主循环结束后，递增 <code>idx</code> 并计算下一个分块的坐标 <code>(off_m, off_n)</code>，通过谓词 <code>pred = idx &lt; num_tiles</code> 保护下一分块的预取加载（避免条件分支控制流开销），将其直接融合进当前分块最后 <code>num_buffers - 2</code> 次 MMA 排空循环中，随后再发射第 <code>num_buffers - 1</code> 次预取加载。</li>
+<li><strong>三种收尾写回路径</strong>：
+<ul>
+<li><code>not STEALB</code>：等待专用 <code>c_smem</code> 上一轮写回完成，存入新结果，<code>fence_async_shared()</code> 后发射异步 TMA 存储；</li>
+<li><code>STEALB and BLOCK_M == BLOCK_K</code>：直接借用 <code>b_bufs[producer % (num_buffers + STEALB)]</code> 执行单次 TMA 存储；</li>
+<li><code>STEALB and BLOCK_M == 2 * BLOCK_K</code>：在 <code>take_result(splitn=True)</code> 下按 <code>32x32b_splitn</code> 加载结果，将 <code>c</code> 沿 $N$ 维切分为左右两半 <code>c0, c1</code>，分别借用 <code>b_bufs[producer % 5]</code> 与 <code>b_bufs[(producer + 1) % 5]</code> 并通过 <code>.reinterpret(...)</code> 重新解释为 <code>[BLOCK_M, BLOCK_N // 2]</code> 的 <code>c_half_desc</code> 布局，最后连续发射两次异步 TMA 存储。</li>
+</ul>
+</li>
+<li><strong>全局收尾排空</strong>：外层循环结束后执行最终的 <code>tma.store_wait(pendings=0, deps=[b_bufs if STEALB else c_smem])</code>，确保最后一个分块的 TMA 存储全部落盘后内核才退出。</li>
+</ol>
+<hr>
+<h2 id="全维度-k-扫频基准测试与-cublas-对比">全维度 $K$ 扫频基准测试与 cuBLAS 对比</h2>
+<p>最后，我们在固定 $M = N = 8192$、扫频 $K \in \{512, 1024, 2048, 4096, 8192, 16384\}$ 的矩阵规模下，对比四种实现的端到端吞吐量：非持久化流水线内核（<code>nonpersistent</code>）、基础持久化内核（<code>persistent</code>）、跨分块流水线持久化内核（<code>pipelined</code>）以及官方 <code>cuBLASLt</code>（<code>cublas</code>）。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    args = {
+        <span class="hljs-string">&quot;BLOCK_M&quot;</span>: <span class="hljs-number">128</span>,
+        <span class="hljs-string">&quot;BLOCK_N&quot;</span>: <span class="hljs-number">256</span>,
+        <span class="hljs-string">&quot;BLOCK_K&quot;</span>: <span class="hljs-number">64</span>,
+        <span class="hljs-string">&quot;num_buffers&quot;</span>: <span class="hljs-number">3</span> <span class="hljs-keyword">if</span> is_hopper <span class="hljs-keyword">else</span> <span class="hljs-number">4</span>,
+        <span class="hljs-string">&quot;num_warps&quot;</span>: <span class="hljs-number">8</span> <span class="hljs-keyword">if</span> is_hopper <span class="hljs-keyword">else</span> <span class="hljs-number">4</span>,
+    }
+    scheduler = PersistentTileScheduler <span class="hljs-keyword">if</span> is_hopper <span class="hljs-keyword">else</span> GroupedPersistentTileScheduler(<span class="hljs-number">8</span>)
+    nonpersistent = partial(matmul_pipelined, **args)
+    persistent = partial(persistent_matmul, **args, SchedulerImpl=scheduler)
+    persistent_pipelined = partial(persistent_matmul_pipelined, **args, SchedulerImpl=scheduler)
+
+    M, N = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking pipelined persistent&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=================================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;    K     nonpersistent    persistent   pipelined    cublas&quot;</span>)
+    <span class="hljs-keyword">for</span> K <span class="hljs-keyword">in</span> [<span class="hljs-number">2</span>**i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">9</span>, <span class="hljs-number">15</span>)]:
+        as_flops = partial(get_flops, M=M, N=N, K=K)
+        A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+        B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+        BT = B.T.contiguous()
+        r0 = as_flops(triton.testing.do_bench_cudagraph(<span class="hljs-keyword">lambda</span>: nonpersistent(A, B, C)))
+        r1 = as_flops(triton.testing.do_bench_cudagraph(<span class="hljs-keyword">lambda</span>: persistent(A, B, C)))
+        r2 = as_flops(triton.testing.do_bench_cudagraph(<span class="hljs-keyword">lambda</span>: persistent_pipelined(A, B, C)))
+        r3 = as_flops(triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: cublas.matmul(A, BT, C)))
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{K:&gt;<span class="hljs-number">5</span>}</span> <span class="hljs-subst">{r0:&gt;<span class="hljs-number">17.2</span>f}</span> <span class="hljs-subst">{r1:&gt;<span class="hljs-number">13.2</span>f}</span> <span class="hljs-subst">{r2:&gt;<span class="hljs-number">11.2</span>f}</span> <span class="hljs-subst">{r3:&gt;<span class="hljs-number">9.2</span>f}</span>&quot;</span>)
+</code></pre>
+<h3 id="blackwell-实测吞吐量对比tflopss">Blackwell 实测吞吐量对比（TFLOPS/s）</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right">$K$</th>
+<th style="text-align:right"><code>nonpersistent</code></th>
+<th style="text-align:right"><code>persistent</code></th>
+<th style="text-align:right"><code>pipelined</code></th>
+<th style="text-align:right"><code>cublas</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">512</td>
+<td style="text-align:right">615.86</td>
+<td style="text-align:right">828.70</td>
+<td style="text-align:right"><strong>993.50</strong></td>
+<td style="text-align:right">1108.11</td>
+</tr>
+<tr>
+<td style="text-align:right">1024</td>
+<td style="text-align:right">997.16</td>
+<td style="text-align:right">1077.28</td>
+<td style="text-align:right"><strong>1173.31</strong></td>
+<td style="text-align:right">1347.44</td>
+</tr>
+<tr>
+<td style="text-align:right">2048</td>
+<td style="text-align:right">1152.74</td>
+<td style="text-align:right"><strong>1190.55</strong></td>
+<td style="text-align:right">1133.37</td>
+<td style="text-align:right">1435.01</td>
+</tr>
+<tr>
+<td style="text-align:right">4096</td>
+<td style="text-align:right">1164.05</td>
+<td style="text-align:right">1120.92</td>
+<td style="text-align:right">1143.47</td>
+<td style="text-align:right">1563.98</td>
+</tr>
+<tr>
+<td style="text-align:right">8192</td>
+<td style="text-align:right">1160.93</td>
+<td style="text-align:right">1074.97</td>
+<td style="text-align:right"><strong>1185.40</strong></td>
+<td style="text-align:right">1491.84</td>
+</tr>
+<tr>
+<td style="text-align:right">16384</td>
+<td style="text-align:right">1185.62</td>
+<td style="text-align:right">1096.34</td>
+<td style="text-align:right"><strong>1296.93</strong></td>
+<td style="text-align:right">1548.42</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="hopper-实测吞吐量对比tflopss">Hopper 实测吞吐量对比（TFLOPS/s）</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right">$K$</th>
+<th style="text-align:right"><code>nonpersistent</code></th>
+<th style="text-align:right"><code>persistent</code></th>
+<th style="text-align:right"><code>pipelined</code></th>
+<th style="text-align:right"><code>cublas</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">512</td>
+<td style="text-align:right">491.74</td>
+<td style="text-align:right">485.01</td>
+<td style="text-align:right"><strong>539.88</strong></td>
+<td style="text-align:right">588.15</td>
+</tr>
+<tr>
+<td style="text-align:right">1024</td>
+<td style="text-align:right">554.24</td>
+<td style="text-align:right">575.02</td>
+<td style="text-align:right"><strong>602.52</strong></td>
+<td style="text-align:right">588.32</td>
+</tr>
+<tr>
+<td style="text-align:right">2048</td>
+<td style="text-align:right">573.87</td>
+<td style="text-align:right">594.72</td>
+<td style="text-align:right"><strong>625.91</strong></td>
+<td style="text-align:right">615.58</td>
+</tr>
+<tr>
+<td style="text-align:right">4096</td>
+<td style="text-align:right">609.36</td>
+<td style="text-align:right">630.10</td>
+<td style="text-align:right"><strong>640.48</strong></td>
+<td style="text-align:right">646.30</td>
+</tr>
+<tr>
+<td style="text-align:right">8192</td>
+<td style="text-align:right">629.44</td>
+<td style="text-align:right">646.22</td>
+<td style="text-align:right"><strong>661.57</strong></td>
+<td style="text-align:right">661.11</td>
+</tr>
+<tr>
+<td style="text-align:right">16384</td>
+<td style="text-align:right">653.79</td>
+<td style="text-align:right">660.29</td>
+<td style="text-align:right"><strong>670.00</strong></td>
+<td style="text-align:right">665.49</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="架构性能洞察与核心总结">架构性能洞察与核心总结</h2>
+<p>正如预期，经过跨分块流水线化后的持久化矩阵乘法在较小 $K$ 维度下相对非持久化版本获得了更大幅度的性能加速。当 SM 总数不能整除输出分块总数时，负载均衡尤为棘手：在 $8192 \times 8192$ 矩阵规模下，Hopper 与 Blackwell 的每 SM 平均分块数分别落在约 <strong>13.5 块</strong>与 <strong>15.5 块</strong>的中间位置（处于严重的尾波不均区间）。</p>
+<p>在 <strong>Hopper</strong> 上，我们的流水线持久化内核已足以与 cuBLAS 抗衡，甚至在中等及大 $K$ 维度下实现了反超；不过在极小 $K$（如 $K=512$）时，cuBLAS 仍具有明确优势。而在 <strong>Blackwell</strong> 上，两者差距依然明显，cuBLAS 显著更快。</p>
+<h3 id="关于矩阵乘法性能的关键洞察">关于矩阵乘法性能的关键洞察</h3>
+<ul>
+<li><strong>Hopper 上的软件流水线充分性</strong>：在 Hopper 架构上，对中等和大 $K$ 维度而言，单纯依靠软件流水线就足以逼近硬件峰值性能。</li>
+<li><strong>cuBLAS 的 2-CTA 矩阵乘法（Distributed Shared Memory）</strong>：cuBLAS 采用了 2-CTA 协作矩阵乘法，利用分布式共享内存（DSMEM）解锁 $256 \times 256$ 的超大指令形状。目前 Gluon 对 2-CTA 的支持尚不完善，但这一特性让 cuBLAS 能够更高效地向 MMA 单元喂入数据——在 Blackwell 上由于 MMA 吞吐量相对 TMA 吞吐量大幅跃升，该优势显得尤为关键。</li>
+<li><strong>Warp 专业化（Warp Specialization）</strong>：cuBLAS 矩阵乘法采用了 Warp 专业化设计，在 Hopper 上这是小 $K$ 场景下实现收尾阶段（Epilogue）完全重叠的必要条件。</li>
+<li><strong>Blackwell 上的 TMEM 累加器未双缓冲</strong>：本教程的 Blackwell 实现受限于为同时兼容 Hopper 与 Blackwell 而设计的统一 MMA API——我们<strong>没有对累加器进行双缓冲（Double-Buffering）</strong>，导致 Tensor Memory（TMEM）中多达 <strong>256 列处于闲置状态</strong>。</li>
+<li><strong>Blackwell 动态持久化调度（<code>clusterlaunchcontrol</code>）</strong>：在 Blackwell 架构上，可以借助 <code>clusterlaunchcontrol</code>（CLC）硬件特性，让持久化内核与 GPU 硬件调度器协同执行动态任务分发，兼得持久化重叠与动态负载均衡之长（将在第 12 讲教程中深入探讨）。</li>
+</ul>
+<h3 id="核心要点回顾main-takeaways">核心要点回顾（Main Takeaways）</h3>
+<ul>
+<li><strong>持久化内核以静态调度替代 GPU 硬件分块调度</strong>：它允许在相邻工作分块之间实施更深度的片上资源复用与计算/访存重叠，代价是牺牲了硬件级的动态负载均衡能力。</li>
+<li><strong>跨规模收益特征</strong>：持久化内核往往在较小问题规模（尤其是较小的 $K$ 维度）下收益最显著，但在大问题规模下同样能够提供可观的性能增益。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-06-tcgen05/"><span class="pager-dir">← 上一节 (G06)</span><span class="pager-title">G06 Blackwell tcgen05 与 TMEM</span></a>
+        <a class="pager-card next" href="../gluon-08-warp-specialization/"><span class="pager-dir">下一节 (G08) →</span><span class="pager-title">G08 Warp Specialization 角色分离</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#环境导入与基础工具imports-amp-utilities">环境导入与基础工具（Imports &amp;amp; Utilities）</a></li><li class="toc-h2"><a href="#跨代-tensor-core-统一抽象wgmma-与-mmav5">跨代 Tensor Core 统一抽象：WGMMA 与 MMAv5</a></li><li class="toc-h3"><a href="#抽象层关键实现注释精译">抽象层关键实现注释精译</a></li><li class="toc-h2"><a href="#基线实现非持久化流水线矩阵乘法non-persistent-pipelined-matmul">基线实现：非持久化流水线矩阵乘法（Non-Persistent Pipelined Matmul）</a></li><li class="toc-h3"><a href="#基线内核性能测试">基线内核性能测试</a></li><li class="toc-h2"><a href="#基础持久化矩阵乘法与-persistenttilescheduler">基础持久化矩阵乘法与 PersistentTileScheduler</a></li><li class="toc-h3"><a href="#持久化基线性能与-nsight-computencu剖析">持久化基线性能与 Nsight Compute（ncu）剖析</a></li><li class="toc-h2"><a href="#l2-缓存感知的分组调度器groupedpersistenttilescheduler">L2 缓存感知的分组调度器：GroupedPersistentTileScheduler</a></li><li class="toc-h3"><a href="#分组调度器性能对比">分组调度器性能对比</a></li><li class="toc-h2"><a href="#跨外层循环软件流水线与-stealb-共享内存借用技术">跨外层循环软件流水线与 STEALB 共享内存借用技术</a></li><li class="toc-h3"><a href="#跨分块流水线内核关键注释精译">跨分块流水线内核关键注释精译</a></li><li class="toc-h2"><a href="#全维度-k-扫频基准测试与-cublas-对比">全维度 $K$ 扫频基准测试与 cuBLAS 对比</a></li><li class="toc-h3"><a href="#blackwell-实测吞吐量对比tflopss">Blackwell 实测吞吐量对比（TFLOPS/s）</a></li><li class="toc-h3"><a href="#hopper-实测吞吐量对比tflopss">Hopper 实测吞吐量对比（TFLOPS/s）</a></li><li class="toc-h2"><a href="#架构性能洞察与核心总结">架构性能洞察与核心总结</a></li><li class="toc-h3"><a href="#关于矩阵乘法性能的关键洞察">关于矩阵乘法性能的关键洞察</a></li><li class="toc-h3"><a href="#核心要点回顾main-takeaways">核心要点回顾（Main Takeaways）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

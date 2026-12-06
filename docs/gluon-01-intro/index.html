@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 01：Gluon 导论——面向显式硬件控制的 Triton 底层方言 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="超越自动推理：显式 Layout、显式 SMEM/TMEM 管理与手写异步指令的编译边界" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-01-intro/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link active" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G01 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 01：Gluon 导论——面向显式硬件控制的 Triton 底层方言</h1>
+        <p class="chapter-subtitle">超越自动推理：显式 Layout、显式 SMEM/TMEM 管理与手写异步指令的编译边界</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-01-intro/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本教程介绍 <strong>Gluon</strong>——一种与 Triton 共享同一套编译基础设施、但面向更低抽象层级的 GPU 编程语言。通过本节，你将理解 Gluon 与 Triton 在设计哲学与抽象边界上的本质差异，并掌握如何编写、启动、测试、自动调优（Autotune）以及性能基准测试（Benchmark）一个完整的 Gluon GPU 内核。</p>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/gluon/01-intro.py</code>，完整保留全部 178 行可运行 Python/Gluon 代码，并对所有文档字符串、正文说明、内联注释与实测基准数据进行逐段中文精译与结构化整理。</p>
+</blockquote>
+<hr>
+<h2 id="gluon-简介与设计哲学triton-vs-gluon">Gluon 简介与设计哲学（Triton vs. Gluon）</h2>
+<p>Gluon 是一种基于与 Triton 相同编译器栈（Compiler Stack）构建的 GPU 编程语言。但与 Triton 不同的是，Gluon 是一种更低层级的语言，在实现 GPU 内核时赋予开发者更多的<strong>控制权（Control）</strong>与相应的<strong>工程责任（Responsibility）</strong>。</p>
+<p>本系列教程将系统覆盖使用 Gluon 开发 GPU 内核的完整路径——从最基础的语法与执行模型出发，逐步深入高级优化技术与现代 GPU 硬件特性，最终构建出一个高性能的通用矩阵乘法（GEMM）内核。阅读本系列前，假设你已具备基本的 Triton 使用经验。</p>
+<h3 id="高层共性">高层共性</h3>
+<p>在高层架构上，Gluon 与 Triton 具有诸多共同点：</p>
+<ol>
+<li><strong>基于分块的 SPMD 编程模型（Tile-based SPMD）</strong>：二者均实现以分块（Tile）为核心的单程序多数据（SPMD）编程范式。在该模型下，Tile 表示分布于单个“程序实例（Program）”之上的 $N$ 维数组。</li>
+<li><strong>共享前端与 JIT 基础设施</strong>：二者均为嵌入在 Python 中的领域特定语言（Python DSL），共享同一套前端解析与即时编译（JIT）基础设施。</li>
+</ol>
+<h3 id="核心差异隐式抽象-vs-显式控制">核心差异：隐式抽象 vs. 显式控制</h3>
+<p>Triton 对用户屏蔽了内核实现与 GPU 硬件的大量底层细节，将这些关键决策交由编译器自动管理：</p>
+<ul>
+<li><strong>张量分块布局（Tile Layouts）</strong></li>
+<li><strong>片上内存分配（Memory Allocation）</strong></li>
+<li><strong>数据搬运路径（Data Movement）</strong></li>
+<li><strong>异步执行与同步编排（Asynchrony）</strong></li>
+</ul>
+<p>把上述每一个底层细节都做到极致，对于榨干 GPU 内核性能至关重要。尽管 Triton 编译器能够在极为广泛的内核类型上自动生成高效代码，但在极端性能场景下，它仍然可能落后于手工精调的底层代码。一旦出现性能落差，由于所有底层细节都被隐藏在编译器黑盒之后，Triton 用户几乎无从下手去显著提升性能。</p>
+<p>在 <strong>Gluon</strong> 中，这些底层细节被直接暴露给开发者。这意味着编写 Gluon 内核需要更深入地理解 GPU 硬件架构以及 GPU 并行编程的各个维度；但作为回报，开发者能够通过对底层布局、存储与异步指令的精细控制，编写出远超编译器自动推理上限的高性能内核。</p>
+<hr>
+<h2 id="定义第一个-gluon-内核与宿主机启动器">定义第一个 Gluon 内核与宿主机启动器</h2>
+<p>我们使用 <code>@gluon.jit</code> 装饰器来声明一个 Gluon 设备端内核，它从 Python 宿主机侧的调用接口与 Triton 内核完全一致。首先导入所需的依赖模块与 Gluon 语言命名空间 <code>gl</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> gl
+</code></pre>
+<h3 id="标量拷贝内核copyscalarkernel">标量拷贝内核（<code>copy_scalar_kernel</code>）</h3>
+<p>我们通过一个最简单的“拷贝单个标量”内核来演示 Gluon 内核的定义与调用方式：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">copy_scalar_kernel</span>(<span class="hljs-params">in_ptr, out_ptr</span>):
+    value = gl.load(in_ptr)
+    gl.store(out_ptr, value)
+</code></pre>
+<p>宿主机侧（Host-side）的启动器（Launcher）负责调用该设备端内核。与 Triton 一样，当把 PyTorch 张量传递给 Gluon 内核时，它们会被隐式转换为指向全局显存首地址的指针；启动网格（Grid）的指定方式也与 Triton 完全相同：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">copy_scalar</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output</span>):
+    <span class="hljs-comment"># Launch a single program.</span>
+    grid = (<span class="hljs-number">1</span>, )
+    copy_scalar_kernel[grid](<span class="hljs-built_in">input</span>, output, num_warps=<span class="hljs-number">1</span>)
+</code></pre>
+<ul>
+<li><code>grid = (1, )</code>：启动单个程序实例（Program / Thread Block）。</li>
+<li><code>num_warps=1</code>：指定每个程序实例仅使用 1 个 Warp（在 NVIDIA GPU 上为 32 个线程）。</li>
+<li><code>gl.load(in_ptr)</code> / <code>gl.store(out_ptr, value)</code>：从全局内存指针读取标量值并将其写回目标全局内存地址。</li>
+</ul>
+<h3 id="单元测试验证testcopyscalar">单元测试验证（<code>test_copy_scalar</code>）</h3>
+<p>下面为该标量拷贝内核编写单元测试。你可以在终端中执行 <code>pytest 01-intro.py</code> 来运行本文件中的所有测试：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">test_copy_scalar</span>():
+    <span class="hljs-built_in">input</span> = torch.tensor([<span class="hljs-number">42.0</span>], device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+    copy_scalar(<span class="hljs-built_in">input</span>, output)
+    torch.testing.assert_close(<span class="hljs-built_in">input</span>, output, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<hr>
+<h2 id="带编译期超参数的-1d-分块拷贝内核memcpykernel">带编译期超参数的 1D 分块拷贝内核（<code>memcpy_kernel</code>）</h2>
+<p>与 Triton 几乎完全相同，我们也可以通过 <code>gl.constexpr</code> 将超参数作为编译期常量传递给 Gluon 内核。下面实现一个朴素的内存拷贝（<code>memcpy</code>）内核：它将一维张量切分为若干 1D 子分块（Subtiles），每个程序实例负责处理其中一个分块。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_kernel</span>(<span class="hljs-params">in_ptr, out_ptr, xnumel, XBLOCK: gl.constexpr</span>):
+    <span class="hljs-comment"># Each program processes the addresses [pid, pid + BLOCK_X), clamped into</span>
+    <span class="hljs-comment"># the range [0, xnumel).</span>
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+    start = pid * XBLOCK
+    end = <span class="hljs-built_in">min</span>(start + XBLOCK, xnumel)
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(start, end):
+        value = gl.load(in_ptr + i)
+        gl.store(out_ptr + i, value)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output, XBLOCK</span>):
+    xnumel = <span class="hljs-built_in">input</span>.numel()
+    grid = (triton.cdiv(xnumel, XBLOCK), )
+    memcpy_kernel[grid](<span class="hljs-built_in">input</span>, output, xnumel, XBLOCK, num_warps=<span class="hljs-number">1</span>)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;XBLOCK&quot;</span>, [<span class="hljs-number">64</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel&quot;</span>, [<span class="hljs-number">40</span>, <span class="hljs-number">500</span>]</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_memcpy</span>(<span class="hljs-params">XBLOCK, xnumel</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    <span class="hljs-built_in">input</span> = torch.randn(xnumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+    memcpy(<span class="hljs-built_in">input</span>, output, XBLOCK)
+    torch.testing.assert_close(<span class="hljs-built_in">input</span>, output, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<h3 id="源码注释与逻辑精译">源码注释与逻辑精译</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">代码片段</th>
+<th style="text-align:left">中文精译与语义解析</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>XBLOCK: gl.constexpr</code></td>
+<td style="text-align:left">编译期常量超参数，表示单个程序实例（Program）负责处理的一维元素块长度。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>pid = gl.program_id(0)</code></td>
+<td style="text-align:left">获取当前程序实例在一维启动网格第 <code>0</code> 维上的编号。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>start = pid * XBLOCK</code><br><code>end = min(start + XBLOCK, xnumel)</code></td>
+<td style="text-align:left">每个程序实例处理地址区间 $[\text{pid} \cdot \text{XBLOCK},\; \text{pid} \cdot \text{XBLOCK} + \text{XBLOCK})$，并将其截断（Clamp）到合法范围 $[0, \text{xnumel})$ 内（注：上游源码注释笔误写作 <code>[pid, pid + BLOCK_X)</code>，实际代码按 <code>pid * XBLOCK</code> 偏移计算）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>for i in range(start, end):</code><br><code>    value = gl.load(in_ptr + i)</code><br><code>    gl.store(out_ptr + i, value)</code></td>
+<td style="text-align:left">在当前程序实例内部使用标量 <code>for</code> 循环逐元素加载与写回。每次迭代仅搬运 1 个标量元素。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>grid = (triton.cdiv(xnumel, XBLOCK), )</code></td>
+<td style="text-align:left">按向上取整除法 $\lceil \text{xnumel} / \text{XBLOCK} \rceil$ 确定一维网格规模，并设置 <code>num_warps=1</code> 启动内核。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>@pytest.mark.parametrize(...)</code></td>
+<td style="text-align:left">使用 <code>XBLOCK=64</code>，分别在不能整除分块长度的边界规模 <code>xnumel=40</code>（小于单块）与 <code>xnumel=500</code>（跨多块且含尾部余数）下验证与原始输入逐比特精确相等（<code>atol=0, rtol=0</code>）。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="超参数自动调优autotune与带宽基准测试">超参数自动调优（Autotune）与带宽基准测试</h2>
+<p>Gluon 的内核超参数同样可以像 Triton 一样使用 <code>@triton.autotune</code> 进行自动调优。下面以自动搜索最优 <code>XBLOCK</code> 为例，在 $2^8 = 256$ 至 $2^{13} = 8192$ 之间遍历候选分块大小：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.autotune(<span class="hljs-params">
+    configs=[triton.Config(<span class="hljs-params">{<span class="hljs-string">&quot;XBLOCK&quot;</span>: <span class="hljs-number">2</span>**i}, num_warps=<span class="hljs-number">1</span></span>) <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">8</span>, <span class="hljs-number">14</span></span>)],
+    key=[<span class="hljs-string">&quot;xnumel&quot;</span>],
+</span>)</span>
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_kernel_autotune</span>(<span class="hljs-params">in_ptr, out_ptr, xnumel, XBLOCK: gl.constexpr</span>):
+    memcpy_kernel(in_ptr, out_ptr, xnumel, XBLOCK)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_autotune</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output</span>):
+    xnumel = <span class="hljs-built_in">input</span>.numel()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">grid</span>(<span class="hljs-params">META</span>):
+        <span class="hljs-keyword">return</span> (triton.cdiv(xnumel, META[<span class="hljs-string">&quot;XBLOCK&quot;</span>]), )
+
+    memcpy_kernel_autotune[grid](<span class="hljs-built_in">input</span>, output, xnumel)
+</code></pre>
+<p>注意上述写法的两个工程细节：</p>
+<ol>
+<li><strong>装饰器复用与内核调用</strong>：<code>@gluon.jit</code> 标记的 <code>memcpy_kernel_autotune</code> 可以直接内联调用另一个 <code>@gluon.jit</code> 设备函数 <code>memcpy_kernel</code>，并在外层叠加 <code>@triton.autotune</code>。</li>
+<li><strong>动态网格回调函数</strong>：由于 <code>XBLOCK</code> 直到自动调优选择配置时才确定，因此 <code>grid(META)</code> 接收包含调优元参数的字典 <code>META</code>，动态返回 <code>(triton.cdiv(xnumel, META[&quot;XBLOCK&quot;]), )</code>。</li>
+</ol>
+<h3 id="运行基准测试与-gb200-实测数据">运行基准测试与 GB200 实测数据</h3>
+<p>你可以通过环境变量 <code>TRITON_PRINT_AUTOTUNING=1 python 01-intro.py</code> 运行基准测试脚本，以查看自动调优最终选中了哪一个 <code>XBLOCK</code>。</p>
+<p>在 <strong>NVIDIA GB200</strong> 上，自动调优选出的最优配置为 <code>XBLOCK = 2048</code>。在该配置下拷贝 8 GB 张量（读 8 GiB + 写 8 GiB，共 16 GiB 显存读写流量）的实测性能仅约为 <strong>666 GB/s</strong>，远远低于 GB200 GPU 高达 <strong>8 TB/s</strong> 的峰值显存带宽：</p>
+<pre><code class="hljs language-text">Time:        24.00 ms
+Throughput: 666.24 GB/s
+</code></pre>
+<p>对应的基准测试主程序代码如下（完整保留官方原文）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    xnumel = <span class="hljs-number">2</span> &lt;&lt; <span class="hljs-number">30</span>
+    <span class="hljs-built_in">input</span> = torch.randn(xnumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+
+    fn = <span class="hljs-keyword">lambda</span>: memcpy_autotune(<span class="hljs-built_in">input</span>, output)
+    ms = triton.testing.do_bench(fn)
+    gbytes = <span class="hljs-number">2</span> * xnumel * <span class="hljs-built_in">input</span>.element_size() &gt;&gt; <span class="hljs-number">30</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking memcpy&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;===================&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Time:        <span class="hljs-subst">{ms:<span class="hljs-number">.2</span>f}</span> ms&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Throughput: <span class="hljs-subst">{gbytes / (ms * <span class="hljs-number">1e-3</span>):<span class="hljs-number">.2</span>f}</span> GB/s&quot;</span>)
+</code></pre>
+<ul>
+<li><code>xnumel = 2 &lt;&lt; 30</code>：即 $2^{31} \approx 2.147 \times 10^9$ 个 <code>float32</code> 元素，单个张量占 $2^{31} \times 4\text{ B} = 8\text{ GiB}$ 显存。</li>
+<li><code>gbytes = 2 * xnumel * input.element_size() &gt;&gt; 30</code>：一次 <code>memcpy</code> 包含完整读取 <code>input</code> 与完整写入 <code>output</code>，因此有效总访存量为 $2 \times 8\text{ GiB} = 16\text{ GiB}$。当耗时为 <code>24.00 ms</code> 时，吞吐量约为 $16 / 0.024 \approx 666.24\text{ GB/s}$。</li>
+</ul>
+<hr>
+<h2 id="性能瓶颈反思与向显式布局tile-layout演进">性能瓶颈反思与向显式布局（Tile Layout）演进</h2>
+<p>既然追求极致性能是使用 Gluon 编写内核的核心动机，我们就必须深入剖析为何上述 <code>memcpy_autotune</code> 仅跑出峰值带宽的约 $8.3\%$：</p>
+<ol>
+<li><strong>未充分利用 GPU 的线程块内并行度</strong>：每一个 Gluon“程序实例（Program）”对应 GPU 上的一个线程块（Thread Block / CTA）。虽然 GPU 能够同时调度执行大量 CTA，但在我们当前的标量循环内核中，<strong>每个 CTA 每次循环仅拷贝 1 个标量元素</strong>，线程块内部的海量线程资源与向量化访存通道处于严重闲置状态。</li>
+<li><strong>迈向分块（Tile）读写与显式布局</strong>：为了在单次操作中并发拷贝大量元素，我们必须加载和存储整个<strong>分块（Tile）</strong>而非逐个标量。然而在 Gluon 中，一旦构造分布式张量分块（例如使用 <code>gl.arange(start, end, layout=...)</code> 生成偏移索引并执行分块级 <code>gl.load</code>/<code>gl.store</code>），就必须显式指定其<strong>张量布局（Layout，如最常用的 <code>gl.BlockedLayout</code>）</strong>，并深刻理解不同布局如何决定合并访存（Coalescing）与寄存器占用、进而直接左右内核性能。</li>
+</ol>
+<p>在下一篇教程（<code>02-layouts.py</code>）中，我们将系统讲解 Gluon 的布局基础及其对内存带宽和指令生成的影响。</p>
+<h3 id="本节核心要点takeaways">本节核心要点（Takeaways）</h3>
+<ol>
+<li><strong>高层体验一致</strong>：编写 Gluon 内核的高层概念与工作流（装饰器、测试、Autotune、Benchmark）与编写 Triton 内核基本一致。</li>
+<li><strong>熟悉的 SPMD 范式</strong>：Gluon 同样实现了基于分块的 SPMD 编程模型，有 Triton 经验的开发者可以平滑过渡。</li>
+<li><strong>变更聚焦于设备端代码</strong>：Gluon 主要改变的是设备端（Device Code）的编写方式；对于宿主机侧（Host-side）代码而言，唯一的变化通常仅在于 Gluon 内核可能会暴露出更多的可调超参数。</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../11-programmatic-dependent-launch/"><span class="pager-dir">← 上一节 (T11)</span><span class="pager-title">11 程序化依赖启动 (PDL)</span></a>
+        <a class="pager-card next" href="../gluon-02-layouts/"><span class="pager-dir">下一节 (G02) →</span><span class="pager-title">G02 显式张量布局与线性代数</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#gluon-简介与设计哲学triton-vs-gluon">Gluon 简介与设计哲学（Triton vs. Gluon）</a></li><li class="toc-h3"><a href="#高层共性">高层共性</a></li><li class="toc-h3"><a href="#核心差异隐式抽象-vs-显式控制">核心差异：隐式抽象 vs. 显式控制</a></li><li class="toc-h2"><a href="#定义第一个-gluon-内核与宿主机启动器">定义第一个 Gluon 内核与宿主机启动器</a></li><li class="toc-h3"><a href="#标量拷贝内核copyscalarkernel">标量拷贝内核（copy_scalar_kernel）</a></li><li class="toc-h3"><a href="#单元测试验证testcopyscalar">单元测试验证（test_copy_scalar）</a></li><li class="toc-h2"><a href="#带编译期超参数的-1d-分块拷贝内核memcpykernel">带编译期超参数的 1D 分块拷贝内核（memcpy_kernel）</a></li><li class="toc-h3"><a href="#源码注释与逻辑精译">源码注释与逻辑精译</a></li><li class="toc-h2"><a href="#超参数自动调优autotune与带宽基准测试">超参数自动调优（Autotune）与带宽基准测试</a></li><li class="toc-h3"><a href="#运行基准测试与-gb200-实测数据">运行基准测试与 GB200 实测数据</a></li><li class="toc-h2"><a href="#性能瓶颈反思与向显式布局tile-layout演进">性能瓶颈反思与向显式布局（Tile Layout）演进</a></li><li class="toc-h3"><a href="#本节核心要点takeaways">本节核心要点（Takeaways）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

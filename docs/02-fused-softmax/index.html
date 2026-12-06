@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 02：融合 Softmax（Fused Softmax）与片上 SRAM 驻留 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="从 8MN HBM 往返压缩至 2MN 单遍读写、Occupany 估算与持久行循环调度" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/02-fused-softmax/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link active" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T02 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 02：融合 Softmax（Fused Softmax）与片上 SRAM 驻留</h1>
+        <p class="chapter-subtitle">从 8MN HBM 往返压缩至 2MN 单遍读写、Occupany 估算与持久行循环调度</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/02-fused-softmax/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在本教程中，你将编写一个<strong>融合 Softmax（Fused Softmax）</strong>算子；对于一类特定矩阵——<strong>单行数据可以完整放入 GPU 片上 SRAM（共享内存与寄存器堆）的矩阵</strong>——该算子的运行速度将显著超越 PyTorch 原生实现。</p>
+<p>通过本教程，你将掌握以下核心内容：</p>
+<ul>
+<li><strong>内核融合（Kernel Fusion）</strong>对显存带宽受限（Bandwidth-Bound）算子带来的性能收益。</li>
+<li>Triton 中的<strong>归约算子（Reduction Operators）</strong>（如 <code>tl.max</code> 与 <code>tl.sum</code>）的用法与掩码边界处理。</li>
+</ul>
+<h2 id="动机motivations">动机（Motivations）</h2>
+<p>为逐元素加法（Elementwise Addition）编写自定义 GPU 内核具有很好的教学价值，但在实际工程中能带来的提升十分有限。因此，我们转而考察一个更贴近实际深度学习负载的场景——简单的（数值稳定版）Softmax 运算：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+<span class="hljs-keyword">from</span> triton.runtime <span class="hljs-keyword">import</span> driver
+
+DEVICE = triton.runtime.driver.active.get_active_torch_device()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hip</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;hip&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_cdna</span>():
+    <span class="hljs-keyword">return</span> is_hip() <span class="hljs-keyword">and</span> triton.runtime.driver.active.get_current_target().arch <span class="hljs-keyword">in</span> (<span class="hljs-string">&#x27;gfx940&#x27;</span>, <span class="hljs-string">&#x27;gfx941&#x27;</span>, <span class="hljs-string">&#x27;gfx942&#x27;</span>,
+                                                                                   <span class="hljs-string">&#x27;gfx90a&#x27;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">naive_softmax</span>(<span class="hljs-params">x</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Compute row-wise softmax of X using native pytorch
+
+    We subtract the maximum element in order to avoid overflows. Softmax is invariant to
+    this shift.
+    &quot;&quot;&quot;</span>
+    <span class="hljs-comment"># read  MN elements ; write M  elements</span>
+    x_max = x.<span class="hljs-built_in">max</span>(dim=<span class="hljs-number">1</span>)[<span class="hljs-number">0</span>]
+    <span class="hljs-comment"># read MN + M elements ; write MN elements</span>
+    z = x - x_max[:, <span class="hljs-literal">None</span>]
+    <span class="hljs-comment"># read  MN elements ; write MN elements</span>
+    numerator = torch.exp(z)
+    <span class="hljs-comment"># read  MN elements ; write M  elements</span>
+    denominator = numerator.<span class="hljs-built_in">sum</span>(dim=<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># read MN + M elements ; write MN elements</span>
+    ret = numerator / denominator[:, <span class="hljs-literal">None</span>]
+    <span class="hljs-comment"># in total: read 5MN + 2M elements ; wrote 3MN + 2M elements</span>
+    <span class="hljs-keyword">return</span> ret
+</code></pre>
+<p>当使用 PyTorch 朴素实现计算 <code>y = naive_softmax(x)</code>（其中 $x \in \mathbb{R}^{M \times N}$）时，需要从 DRAM 中读取 $5MN + 2M$ 个元素，并写回 $3MN + 2M$ 个元素。这种访存模式显然极为浪费；我们更希望拥有一个自定义的<strong>“融合（Fused）”内核</strong>：它只需从 DRAM 读取一次 $X$，并在片上（On-Chip）完成全部必要计算。</p>
+<p>这样做仅需读取和写回 $MN$ 个元素<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 官方源码英文注释此处写作 “only $MN$ bytes”，结合紧随其后的加速比公式 $(8MN + 4M) / 2MN$ 可知，其真实含义为各读写一次 $MN$ 个元素（合计 $2MN$ 个元素，若每个元素占 $b$ 字节则读写总量比例不变）。</span>，因此理论上可获得约 $4\times$ 的加速比，即：</p>
+<p>\[\frac{8MN + 4M}{2MN} \approx 4\]</p>
+<p><code>torch.jit.script</code> 标志旨在自动执行此类“内核融合”，但正如我们稍后将在基准测试中看到的，其实际表现仍远非理想。</p>
+<h2 id="计算内核compute-kernel">计算内核（Compute Kernel）</h2>
+<p>我们的 Softmax 内核采用如下工作方式：每个 Program（程序实例）按“总 Program 数”为步长，跨行加载输入矩阵 $X$ 中的一组行，在片上完成归一化计算，然后将结果写回输出矩阵 $Y$。</p>
+<p>需要注意的是，Triton 存在一项重要约束：<strong>每个数据块（Block）所包含的元素数量必须是 2 的幂（Power of Two）</strong>。因此，若要支持任意形状的输入张量，我们必须在内核内部对每一行进行隐式“填充（Pad）”，并通过掩码（Mask）妥善保护所有访存操作：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">softmax_kernel</span>(<span class="hljs-params">output_ptr, input_ptr, input_row_stride, output_row_stride, n_rows, n_cols, BLOCK_SIZE: tl.constexpr,
+                   num_stages: tl.constexpr</span>):
+    <span class="hljs-comment"># starting row of the program</span>
+    row_start = tl.program_id(<span class="hljs-number">0</span>)
+    row_step = tl.num_programs(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">for</span> row_idx <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(row_start, n_rows, row_step, num_stages=num_stages):
+        <span class="hljs-comment"># The stride represents how much we need to increase the pointer to advance 1 row</span>
+        row_start_ptr = input_ptr + row_idx * input_row_stride
+        <span class="hljs-comment"># The block size is the next power of two greater than n_cols, so we can fit each</span>
+        <span class="hljs-comment"># row in a single block</span>
+        col_offsets = tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+        input_ptrs = row_start_ptr + col_offsets
+        <span class="hljs-comment"># Load the row into SRAM, using a mask since BLOCK_SIZE may be &gt; than n_cols</span>
+        mask = col_offsets &lt; n_cols
+        row = tl.load(input_ptrs, mask=mask, other=-<span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>))
+        <span class="hljs-comment"># Subtract maximum for numerical stability</span>
+        row_minus_max = row - tl.<span class="hljs-built_in">max</span>(row, axis=<span class="hljs-number">0</span>)
+        <span class="hljs-comment"># Note that exponentiation in Triton is fast but approximate (i.e., think __expf in CUDA)</span>
+        numerator = tl.exp(row_minus_max)
+        denominator = tl.<span class="hljs-built_in">sum</span>(numerator, axis=<span class="hljs-number">0</span>)
+        softmax_output = numerator / denominator
+        <span class="hljs-comment"># Write back output to DRAM</span>
+        output_row_start_ptr = output_ptr + row_idx * output_row_stride
+        output_ptrs = output_row_start_ptr + col_offsets
+        tl.store(output_ptrs, softmax_output, mask=mask)
+</code></pre>
+<p>上述内核代码中的关键注释要点如下：</p>
+<ul>
+<li><strong>步长与行指针</strong>：<code>row_start = tl.program_id(0)</code> 决定当前 Program 的起始行号，<code>row_step = tl.num_programs(0)</code> 决定跨行步长；<code>input_row_stride</code> 表示指针向前移动一行所需的偏移量。</li>
+<li><strong>块大小与越界掩码</strong>：<code>BLOCK_SIZE</code> 取大于等于 <code>n_cols</code> 的最小 2 的幂，以便单行完整装入一个块；由于 <code>BLOCK_SIZE</code> 可能大于 <code>n_cols</code>，使用 <code>mask = col_offsets &lt; n_cols</code> 进行边界保护，并将越界槽位填充为 <code>other=-float('inf')</code>（使越界值既不影响 <code>tl.max</code>，经 <code>tl.exp</code> 后又恰好变为 $0$，不影响 <code>tl.sum</code>）。</li>
+<li><strong>数值稳定与快速指数</strong>：减去行最大值 <code>tl.max(row, axis=0)</code> 以确保数值稳定；Triton 中的 <code>tl.exp</code> 是快速近似实现（可类比 CUDA 中的 <code>__expf</code>）。</li>
+</ul>
+<p>接下来，我们可以创建一个辅助函数，用于为任意输入张量完成内核的入队调度及其元参数（Meta-Arguments）配置：</p>
+<pre><code class="hljs language-python">properties = driver.active.utils.get_device_properties(DEVICE.index)
+NUM_SM = properties[<span class="hljs-string">&quot;multiprocessor_count&quot;</span>]
+NUM_REGS = properties[<span class="hljs-string">&quot;max_num_regs&quot;</span>]
+SIZE_SMEM = properties[<span class="hljs-string">&quot;max_shared_mem&quot;</span>]
+WARP_SIZE = properties[<span class="hljs-string">&quot;warpSize&quot;</span>]
+target = triton.runtime.driver.active.get_current_target()
+kernels = {}
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">softmax</span>(<span class="hljs-params">x</span>):
+    n_rows, n_cols = x.shape
+
+    <span class="hljs-comment"># The block size of each loop iteration is the smallest power of two greater than the number of columns in `x`</span>
+    BLOCK_SIZE = triton.next_power_of_2(n_cols)
+
+    <span class="hljs-comment"># Another trick we can use is to ask the compiler to use more threads per row by</span>
+    <span class="hljs-comment"># increasing the number of warps (`num_warps`) over which each row is distributed.</span>
+    <span class="hljs-comment"># You will see in the next tutorial how to auto-tune this value in a more natural</span>
+    <span class="hljs-comment"># way so you don&#x27;t have to come up with manual heuristics yourself.</span>
+    num_warps = <span class="hljs-number">8</span>
+
+    <span class="hljs-comment"># Number of software pipelining stages.</span>
+    num_stages = <span class="hljs-number">4</span> <span class="hljs-keyword">if</span> SIZE_SMEM &gt; <span class="hljs-number">200000</span> <span class="hljs-keyword">else</span> <span class="hljs-number">2</span>
+
+    <span class="hljs-comment"># Allocate output</span>
+    y = torch.empty_like(x)
+
+    <span class="hljs-comment"># pre-compile kernel to get register usage and compute thread occupancy.</span>
+    kernel = softmax_kernel.warmup(y, x, x.stride(<span class="hljs-number">0</span>), y.stride(<span class="hljs-number">0</span>), n_rows, n_cols, BLOCK_SIZE=BLOCK_SIZE,
+                                   num_stages=num_stages, num_warps=num_warps, grid=(<span class="hljs-number">1</span>, ))
+    kernel._init_handles()
+    n_regs = kernel.n_regs
+    size_smem = kernel.metadata.shared
+    <span class="hljs-keyword">if</span> is_hip():
+        <span class="hljs-comment"># NUM_REGS represents the number of regular purpose registers. On CDNA architectures this is half of all registers available.</span>
+        <span class="hljs-comment"># However, this is not always the case. In most cases all registers can be used as regular purpose registers.</span>
+        <span class="hljs-comment"># ISA SECTION (3.6.4 for CDNA3)</span>
+        <span class="hljs-comment"># VGPRs are allocated out of two pools: regular VGPRs and accumulation VGPRs. Accumulation VGPRs are used</span>
+        <span class="hljs-comment"># with matrix VALU instructions, and can also be loaded directly from memory. A wave may have up to 512 total</span>
+        <span class="hljs-comment"># VGPRs, 256 of each type. When a wave has fewer than 512 total VGPRs, the number of each type is flexible - it is</span>
+        <span class="hljs-comment"># not required to be equal numbers of both types.</span>
+        NUM_GPRS = NUM_REGS
+        <span class="hljs-keyword">if</span> is_cdna():
+            NUM_GPRS = NUM_REGS * <span class="hljs-number">2</span>
+
+        <span class="hljs-comment"># MAX_NUM_THREADS represents maximum number of resident threads per multi-processor.</span>
+        <span class="hljs-comment"># When we divide this number with WARP_SIZE we get maximum number of waves that can</span>
+        <span class="hljs-comment"># execute on a CU (multi-processor)  in parallel.</span>
+        MAX_NUM_THREADS = properties[<span class="hljs-string">&quot;max_threads_per_sm&quot;</span>]
+        max_num_waves = MAX_NUM_THREADS // WARP_SIZE
+        occupancy = <span class="hljs-built_in">min</span>(NUM_GPRS // WARP_SIZE // n_regs, max_num_waves) // num_warps
+    <span class="hljs-keyword">else</span>:
+        occupancy = NUM_REGS // (n_regs * WARP_SIZE * num_warps)
+    occupancy = <span class="hljs-built_in">min</span>(occupancy, SIZE_SMEM // size_smem)
+    num_programs = NUM_SM * occupancy
+
+    num_programs = <span class="hljs-built_in">min</span>(num_programs, n_rows)
+
+    <span class="hljs-comment"># Create a number of persistent programs.</span>
+    kernel[(num_programs, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>)](y, x, x.stride(<span class="hljs-number">0</span>), y.stride(<span class="hljs-number">0</span>), n_rows, n_cols, BLOCK_SIZE, num_stages)
+    <span class="hljs-keyword">return</span> y
+</code></pre>
+<p>辅助函数 <code>softmax(x)</code> 中的关键工程配置说明如下：</p>
+<ul>
+<li><strong>单行块大小与线程数</strong>：<code>BLOCK_SIZE = triton.next_power_of_2(n_cols)</code> 取大于等于列数的最小 2 的幂；同时我们可以通过增大 <code>num_warps</code>（此处设为 <code>8</code>）来指示编译器为每一行分配更多线程并行处理（在下一篇教程中，我们将学习如何通过自动调优更自然地选择该参数，而非手动硬编码启发式值）。</li>
+<li><strong>软件流水线级数</strong>：根据单 SM 共享内存容量设置 <code>num_stages = 4 if SIZE_SMEM &gt; 200000 else 2</code>。</li>
+<li><strong>预编译与硬件占用率（Occupancy）估算</strong>：调用 <code>softmax_kernel.warmup(..., grid=(1,))</code> 与 <code>kernel._init_handles()</code> 预编译内核，读取每个线程的寄存器消耗 <code>n_regs = kernel.n_regs</code> 以及每个程序块的共享内存消耗 <code>size_smem = kernel.metadata.shared</code>。
+<ul>
+<li><strong>AMD HIP / CDNA 后端说明</strong>：<code>NUM_REGS</code> 表示通用向量寄存器（Regular Purpose Registers）数量。在 CDNA 架构（<code>gfx90a</code> / <code>gfx940</code> / <code>gfx941</code> / <code>gfx942</code>）上，依据 CDNA3 ISA 第 3.6.4 节，VGPR 分为常规 VGPR 与累加 VGPR 两个池（每个 Wave 最多 512 个 VGPR，两类各 256 个；当少于 512 个时两类配比灵活分配），因此在大多数情况下全部寄存器均可作为通用寄存器使用，故 <code>NUM_GPRS = NUM_REGS * 2</code>。再用每 CU 最大驻留线程数 <code>MAX_NUM_THREADS</code> 除以 <code>WARP_SIZE</code> 得到最大并发 Wave 数 <code>max_num_waves</code>，结合寄存器上限计算 <code>occupancy</code>。</li>
+<li><strong>NVIDIA CUDA 后端说明</strong>：直接按 <code>NUM_REGS // (n_regs * WARP_SIZE * num_warps)</code> 计算受寄存器约束的占用率。</li>
+<li><strong>综合共享内存上限并启动持久程序</strong>：对寄存器占用率与共享内存占用率 <code>SIZE_SMEM // size_smem</code> 取最小值，得到单 SM 可同时驻留的 Program 数 <code>occupancy</code>，再以 <code>num_programs = min(NUM_SM * occupancy, n_rows)</code> 启动一组<strong>持久化 Program（Persistent Programs）</strong>。</li>
+</ul>
+</li>
+</ul>
+<h2 id="单元测试unit-test">单元测试（Unit Test）</h2>
+<p>我们使用一个<strong>行数与列数均非 2 的幂的不规则矩阵</strong>（<code>1823 × 781</code>）对内核进行正确性测试，以验证内部的填充（Padding）与掩码机制是否正常工作：</p>
+<pre><code class="hljs language-python">torch.manual_seed(<span class="hljs-number">0</span>)
+x = torch.randn(<span class="hljs-number">1823</span>, <span class="hljs-number">781</span>, device=DEVICE)
+y_triton = softmax(x)
+y_torch = torch.softmax(x, axis=<span class="hljs-number">1</span>)
+<span class="hljs-keyword">assert</span> torch.allclose(y_triton, y_torch), (y_triton, y_torch)
+</code></pre>
+<p>正如预期，Triton 内核与 PyTorch 原生实现的结果完全一致。</p>
+<h2 id="性能基准测试benchmark">性能基准测试（Benchmark）</h2>
+<p>下面我们在固定输入矩阵为 <strong>4096 行</strong>的前提下，测量算子性能随列数 $N$ 变化的趋势，并将其与以下两个基准进行对比：</p>
+<ol>
+<li>PyTorch 原生融合算子 <code>torch.softmax</code>；</li>
+<li>上文定义的朴素实现 <code>naive_softmax</code>。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;N&#x27;</span>],  <span class="hljs-comment"># argument names to use as an x-axis for the plot</span>
+        x_vals=[<span class="hljs-number">128</span> * i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">2</span>, <span class="hljs-number">100</span></span>)],  <span class="hljs-comment"># different possible values for `x_name`</span>
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>,  <span class="hljs-comment"># argument name whose value corresponds to a different line in the plot</span>
+        line_vals=[<span class="hljs-string">&#x27;triton&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>, <span class="hljs-string">&#x27;naive_softmax&#x27;</span>],  <span class="hljs-comment"># possible values for `line_arg``</span>
+        line_names=[<span class="hljs-string">&quot;Triton&quot;</span>, <span class="hljs-string">&quot;Torch&quot;</span>, <span class="hljs-string">&quot;Naive Softmax&quot;</span>],  <span class="hljs-comment"># label name for the lines</span>
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;red&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>)],  <span class="hljs-comment"># line styles</span>
+        ylabel=<span class="hljs-string">&quot;GB/s&quot;</span>,  <span class="hljs-comment"># label name for the y-axis</span>
+        plot_name=<span class="hljs-string">&quot;softmax-performance&quot;</span>,  <span class="hljs-comment"># name for the plot. Used also as a file name for saving the plot.</span>
+        args={<span class="hljs-string">&#x27;M&#x27;</span>: <span class="hljs-number">4096</span>},  <span class="hljs-comment"># values for function arguments not in `x_names` and `y_name`</span>
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">M, N, provider</span>):
+    x = torch.randn(M, N, device=DEVICE, dtype=torch.float32)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;torch&#x27;</span>:
+        ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: torch.softmax(x, axis=-<span class="hljs-number">1</span>))
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;triton&#x27;</span>:
+        ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: softmax(x))
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;naive_softmax&#x27;</span>:
+        ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: naive_softmax(x))
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">2</span> * x.numel() * x.element_size() * <span class="hljs-number">1e-9</span> / (ms * <span class="hljs-number">1e-3</span>)
+    <span class="hljs-keyword">return</span> gbps(ms)
+
+
+benchmark.run(show_plots=<span class="hljs-literal">True</span>, print_data=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>运行上述基准测试脚本得到的官方性能对比图如下：</p>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_02-fused-softmax_001.png" alt="Triton Fused Softmax（蓝线）、PyTorch 原生 torch.softmax（绿线）与朴素 naive_softmax（红线）在固定行数 M = 4096、列宽 N 为 256 至 12672 区间内的有效显存带宽（GB/s）对比" loading="lazy" /><figcaption>Triton Fused Softmax（蓝线）、PyTorch 原生 torch.softmax（绿线）与朴素 naive_softmax（红线）在固定行数 M = 4096、列宽 N 为 256 至 12672 区间内的有效显存带宽（GB/s）对比</figcaption></figure>
+<p>从上图中可以观察到以下两点结论：</p>
+<ul>
+<li><strong>Triton 的速度是 Torch JIT<button type="button" class="fn-ref" id="fnref-2" data-fn="2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 注：官方最新版教程代码中已将基准测试中的对比项从早期的 <code>@torch.jit.script</code> 改为直接调用 <code>naive_softmax</code>，但文末结论仍保留了 “Torch JIT” 的表述；无论是否开启 TorchScript，未经融合的 5 步拆分实现都会受限于约 $4\times$ 的额外 HBM 流量。</span>（朴素未融合实现）的 4 倍</strong>：这印证了我们的判断——Torch JIT 在此处并未执行有效的跨算子内核融合。</li>
+<li><strong>Triton 明显快于 <code>torch.softmax</code>（在绝大多数列宽区间内更稳定且领先）——同时代码更加易读、易懂且易于维护</strong>。不过需要注意，PyTorch 内置的 <code>softmax</code> 算子更具通用性，能够支持任意维度与任意形状的输入张量（包括单行远超片上 SRAM 容量的情形）。</li>
+</ul>
+</article>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">官方源码英文注释此处写作 “only $MN$ bytes”，结合紧随其后的加速比公式 $(8MN + 4M) / 2MN$ 可知，其真实含义为各读写一次 $MN$ 个元素（合计 $2MN$ 个元素，若每个元素占 $b$ 字节则读写总量比例不变）。 <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li><li id="fn-2">注：官方最新版教程代码中已将基准测试中的对比项从早期的 <code>@torch.jit.script</code> 改为直接调用 <code>naive_softmax</code>，但文末结论仍保留了 “Torch JIT” 的表述；无论是否开启 TorchScript，未经融合的 5 步拆分实现都会受限于约 $4\times$ 的额外 HBM 流量。 <a class="fn-back" href="#fnref-2">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../01-vector-add/"><span class="pager-dir">← 上一节 (T01)</span><span class="pager-title">01 向量加法 (Vector Add)</span></a>
+        <a class="pager-card next" href="../03-matrix-multiplication/"><span class="pager-dir">下一节 (T03) →</span><span class="pager-title">03 矩阵乘法与 L2 Swizzle</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#动机motivations">动机（Motivations）</a></li><li class="toc-h2"><a href="#计算内核compute-kernel">计算内核（Compute Kernel）</a></li><li class="toc-h2"><a href="#单元测试unit-test">单元测试（Unit Test）</a></li><li class="toc-h2"><a href="#性能基准测试benchmark">性能基准测试（Benchmark）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 11：程序化依赖启动（Programmatic Dependent Launch, PDL） · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="Hopper/Blackwell 核间前序 Epilogue 与后序 Prologue 重叠执行、gdc_launch_dependents 与 gdc_wait" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/11-programmatic-dependent-launch/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link active" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T11 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 11：程序化依赖启动（Programmatic Dependent Launch, PDL）</h1>
+        <p class="chapter-subtitle">Hopper/Blackwell 核间前序 Epilogue 与后序 Prologue 重叠执行、gdc_launch_dependents 与 gdc_wait</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/11-programmatic-dependent-launch/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本篇是 Triton 官方教程第 11 篇（<code>11-programmatic-dependent-launch.py</code>）的完整中文译注与逐行源码对照版。该教程在经典的向量加法（Vector Add）内核基础上，展示了如何在 NVIDIA Hopper 及 Blackwell（Compute Capability $\ge 9.0$，<code>sm_90+</code>）GPU 上使用 <strong>程序化依赖启动（Programmatic Dependent Launch，PDL）</strong> 与底层 <strong>网格依赖控制（Grid Dependency Control，GDC）</strong> 原语实现连续内核之间的硬件级重叠执行。</p>
+<hr>
+<h2 id="1-概述与官方参考资料">1. 概述与官方参考资料</h2>
+<p>本脚本演示了如何在 Triton 中基于向量加法示例使用程序化依赖启动（Programmatic Dependent Launch，PDL）。</p>
+<p>官方底层规范参考：</p>
+<ul>
+<li><strong>CUDA C++ 编程指南（PDL 与核间同步）</strong>：<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#programmatic-dependent-launch-and-synchronization">Programmatic Dependent Launch and Synchronization</a></li>
+<li><strong>PTX ISA 参考手册（<code>griddepcontrol</code> 指令）</strong>：<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-griddepcontrol">Parallel Synchronization and Communication Instructions: <code>griddepcontrol</code></a></li>
+</ul>
+<p>运行命令：</p>
+<pre><code class="hljs language-bash">python 11-programmatic-dependent-launch.py
+</code></pre>
+<hr>
+<h2 id="2-硬件架构检测与环境要求">2. 硬件架构检测与环境要求</h2>
+<p>PDL 是 NVIDIA 从 <strong>Hopper 架构（<code>sm_90</code>）</strong> 开始引入并在 <strong>Blackwell 架构（<code>sm_100+</code>）</strong> 持续支持的硬件调度特性。因此脚本首先通过 Triton 运行时驱动后端与 PyTorch CUDA 计算能力（Compute Capability）检查当前设备是否支持 PDL：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_cuda</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;cuda&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">supports_pdl</span>():
+    <span class="hljs-keyword">return</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">9</span>
+</code></pre>
+<ul>
+<li><code>is_cuda()</code>：确认当前激活的 Triton 目标后端为 <code>&quot;cuda&quot;</code>。</li>
+<li><code>supports_pdl()</code>：确认后端为 CUDA 且 GPU 主计算能力版本号 $\ge 9$（如 H100/H200 的 <code>9.0</code>、B200/GB200 的 <code>10.0</code> 等）。在 Ampere（<code>sm_80</code>）或更早架构上运行时，脚本将打印 <code>&quot;PDL is not supported on this device&quot;</code> 并安全退出。</li>
+</ul>
+<hr>
+<h2 id="3-基于-pdl-的向量加法内核addkernel">3. 基于 PDL 的向量加法内核（<code>add_kernel</code>）</h2>
+<p>在支持 PDL 的内核中，Triton 通过 <code>triton.language.extra.cuda</code> 模块暴露了两个直接映射到 PTX <code>griddepcontrol</code> 指令的设备端原语：</p>
+<ol>
+<li><strong><code>tl.extra.cuda.gdc_wait()</code></strong>：
+<ul>
+<li>等待<strong>前序内核（prior kernel）中的所有程序实例（CTA / Program）全部执行完毕</strong>后再继续向下执行。</li>
+<li>保证所有在程序序（program order）上位于 <code>gdc_wait()</code> 之前的前序内核访存操作都已完成且对当前内核可见——例如，若前序内核向 <code>x</code> 或 <code>y</code> 写入了新数据，在 <code>gdc_wait()</code> 之后读取 <code>x</code> 或 <code>y</code> 必然能观测到更新后的数值。</li>
+</ul>
+</li>
+<li><strong><code>tl.extra.cuda.gdc_launch_dependents()</code></strong>：
+<ul>
+<li>向 GPU 运行时调度系统发出提示（hint），允许其尽早启动当前内核的后续依赖内核（dependent kernels）。</li>
+<li>这些后续依赖内核在启动时也<strong>必须</strong>开启 PDL 标志（<code>launch_pdl=True</code>）。</li>
+<li>一旦当前内核中的<strong>所有程序实例</strong>都已执行 <code>gdc_launch_dependents()</code>（或者已执行完毕退出），且 GPU 上存在足够的空闲硬件资源（SM 寄存器、共享内存、线程块槽位等），后续依赖网格（dependent grid）即可立即开始发射执行。</li>
+<li><strong>重要说明</strong>：与 <code>gdc_wait()</code> 不同，<code>gdc_launch_dependents()</code> 本身<strong>不提供任何额外的内存序（memory-ordering）保证</strong>。</li>
+</ul>
+</li>
+</ol>
+<p>对应内核实现如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 在本示例中演示基于 PDL 的向量加法内核</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_kernel</span>(<span class="hljs-params">x_ptr,  <span class="hljs-comment">#</span>
+               y_ptr,  <span class="hljs-comment">#</span>
+               output_ptr,  <span class="hljs-comment">#</span>
+               n_elements,  <span class="hljs-comment">#</span>
+               BLOCK_SIZE: tl.constexpr,  <span class="hljs-comment">#</span>
+               USE_GDC: tl.constexpr,  <span class="hljs-comment">#</span>
+               </span>):
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    mask = offsets &lt; n_elements
+    <span class="hljs-keyword">if</span> USE_GDC:
+        <span class="hljs-comment"># GDC wait 会等待前序内核中的所有程序（CTA）全部完成后再继续执行。</span>
+        <span class="hljs-comment"># 这确保了前序内核在程序序上的所有访存操作都已完成且可见，</span>
+        <span class="hljs-comment"># 例如：若前序内核向 x 或 y 写入了数据，此处之后读取到的必为新值。</span>
+        tl.extra.cuda.gdc_wait()
+
+    x = tl.load(x_ptr + offsets, mask=mask)
+    y = tl.load(y_ptr + offsets, mask=mask)
+    <span class="hljs-keyword">if</span> USE_GDC:
+        <span class="hljs-comment"># GDC launch dependents 向运行时系统发出提示，允许启动后续依赖内核。</span>
+        <span class="hljs-comment"># 这些依赖内核同样必须在启用 PDL 标志的前提下启动。</span>
+        <span class="hljs-comment"># 一旦所有程序都发出了 GDC launch 提示（或已执行结束），</span>
+        <span class="hljs-comment"># 只要硬件资源充足，依赖网格即可立即开始执行。</span>
+        <span class="hljs-comment"># 注意：与 `gdc_wait` 不同，该指令本身不提供任何额外的内存序保证。</span>
+        tl.extra.cuda.gdc_launch_dependents()
+    output = x + y
+    tl.store(output_ptr + offsets, output, mask=mask)
+</code></pre>
+<p>请注意内核中的执行分段：</p>
+<ul>
+<li><strong>前导段（Prologue，位于 <code>gdc_wait()</code> 之前）</strong>：计算 <code>pid</code>、<code>block_start</code>、<code>offsets</code> 和边界掩码 <code>mask</code>。这些地址与掩码计算不依赖前序内核的全局内存输出结果，因此可以在前序内核尚未完全退出时提前执行。</li>
+<li><strong>同步屏障（<code>gdc_wait()</code>）</strong>：紧贴在读取全局输入张量 <code>x</code>、<code>y</code> 之前，确保数据依赖完全就绪。</li>
+<li><strong>发射提示（<code>gdc_launch_dependents()</code>）</strong>：紧跟在 <code>tl.load</code> 之后、算术求和与 <code>tl.store</code> 写回之前，允许下一轮内核提前启动并重叠执行其前导段。</li>
+</ul>
+<hr>
+<h2 id="4-主机端启动封装编译期开关与运行时-pdl-标志add">4. 主机端启动封装：编译期开关与运行时 PDL 标志（<code>add</code>）</h2>
+<p>要在 Triton 中完整启用 PDL，必须同时协同配置<strong>两个参数</strong>：</p>
+<ol>
+<li><strong><code>USE_GDC=launch_pdl</code></strong>：内核内部的 <code>tl.constexpr</code> 编译期常量，决定 Triton 编译器是否在 PTX 中生成 <code>griddepcontrol.wait</code> 与 <code>griddepcontrol.launch_dependents</code> 指令。</li>
+<li><strong><code>launch_pdl=launch_pdl</code></strong>：Triton 内核启动器的运行时关键字参数，通知底层 CUDA 驱动在提交内核时附加 <code>cudaLaunchAttributeProgrammaticStreamSerialization</code> 启动属性，使硬件调度器允许同流上的后续内核与当前内核重叠启动。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">add</span>(<span class="hljs-params">x: torch.Tensor, y: torch.Tensor, launch_pdl: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">True</span></span>):
+    output = torch.empty_like(x)
+    <span class="hljs-keyword">assert</span> x.device == y.device <span class="hljs-keyword">and</span> output.device == x.device
+    n_elements = output.numel()
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(n_elements, meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]), )
+    add_kernel[grid](
+        x, y, output, n_elements, BLOCK_SIZE=<span class="hljs-number">1024</span>,
+        USE_GDC=launch_pdl,  <span class="hljs-comment"># 设置内核中的 constexpr 以启用网格依赖控制（GDC）</span>
+        launch_pdl=launch_pdl,  <span class="hljs-comment"># 在内核启动时开启 PDL 运行时标志</span>
+    )
+    <span class="hljs-keyword">return</span> output
+</code></pre>
+<hr>
+<h2 id="5-正确性验证与-cuda-graph-性能基准测试">5. 正确性验证与 CUDA Graph 性能基准测试</h2>
+<h3 id="51-正确性验证validate">5.1 正确性验证（<code>validate</code>）</h3>
+<p><code>validate(n_elements)</code> 生成一对 <code>float32</code> 随机向量，将启用 PDL 的 Triton <code>add(x, y)</code> 结果与 PyTorch 原生 <code>x + y</code> 进行比对，并输出校验结果（<code>✅</code> 或 <code>❌</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">validate</span>(<span class="hljs-params">n_elements</span>):
+    x = torch.rand(n_elements, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+    y = torch.rand(n_elements, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+
+    torch_result = x + y
+    add_result = add(x, y)
+
+    torch_vs_add = <span class="hljs-string">&quot;✅&quot;</span> <span class="hljs-keyword">if</span> torch.allclose(torch_result, add_result, atol=<span class="hljs-number">1.0</span>) <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;❌&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Number of Elements=<span class="hljs-subst">{n_elements}</span> verification naive vs: &quot;</span>, end=<span class="hljs-string">&quot;&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;add: <span class="hljs-subst">{torch_vs_add}</span>&quot;</span>)
+</code></pre>
+<h3 id="52-性能基准测试benchmark">5.2 性能基准测试（<code>benchmark</code>）</h3>
+<p>性能测试覆盖向量长度 $N \in \{2^{23}, 2^{24}, 2^{25}, 2^{26}, 2^{27}\}$（单张量从 $32\text{ MB}$ 到 $512\text{ MB}$），对比启用 PDL（<code>pdl-fp32</code>）与关闭 PDL（<code>fp32</code>）的等效显存带宽（单位：<code>GB/s</code>）：</p>
+<ul>
+<li>使用 <strong><code>triton.testing.do_bench_cudagraph(fn, quantiles=quantiles, rep=100)</code></strong>：通过 CUDA Graph 将连续重复的内核启动固化为图节点并在同一流上背靠背回放，消除主机侧 Python/CUDA API 启动开销，从而直接测量 GPU 设备端连续内核之间的调度与重叠收益。</li>
+<li>等效带宽按向量加法的总显存访问量（读取 <code>x</code>、读取 <code>y</code>、写回 <code>output</code>，共 3 倍张量字节数）计算：</li>
+</ul>
+<p>\[\text{Bandwidth (GB/s)} = \frac{3 \times N \times \text{element\_size} \times 10^{-9}}{t_{\text{ms}} \times 10^{-3}}\]</p>
+<hr>
+<h2 id="6-完整官方源码11-programmatic-dependent-launchpy">6. 完整官方源码（<code>11-programmatic-dependent-launch.py</code>）</h2>
+<p>以下为 Triton 上游仓库 <code>python/tutorials/11-programmatic-dependent-launch.py</code> 的完整逐字源码：</p>
+<pre><code class="hljs language-python"><span class="hljs-string">&quot;&quot;&quot;
+Programmatic Dependent Launch
+=====================
+This script demonstrates the use of programmatic dependent launch (PDL) ontop of the vector-add example using Triton.
+
+For CUDA reference on programmatic dependent launch see https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#programmatic-dependent-launch-and-synchronization.
+For PTX reference on programmatic dependent launch see https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-griddepcontrol.
+
+.. code-block:: bash
+    python 11-programmatic-dependent-launch.py
+&quot;&quot;&quot;</span>
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_cuda</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;cuda&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">supports_pdl</span>():
+    <span class="hljs-keyword">return</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">9</span>
+
+
+<span class="hljs-comment"># In this example</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_kernel</span>(<span class="hljs-params">x_ptr,  <span class="hljs-comment">#</span>
+               y_ptr,  <span class="hljs-comment">#</span>
+               output_ptr,  <span class="hljs-comment">#</span>
+               n_elements,  <span class="hljs-comment">#</span>
+               BLOCK_SIZE: tl.constexpr,  <span class="hljs-comment">#</span>
+               USE_GDC: tl.constexpr,  <span class="hljs-comment">#</span>
+               </span>):
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    mask = offsets &lt; n_elements
+    <span class="hljs-keyword">if</span> USE_GDC:
+        <span class="hljs-comment"># GDC wait waits for ALL programs in the the prior kernel to complete before continuing.</span>
+        <span class="hljs-comment"># This ensures any memory operations happen before the wait in program order,</span>
+        <span class="hljs-comment"># e.g. if the prior kernel writes to x or y the new values will be visible.</span>
+        tl.extra.cuda.gdc_wait()
+
+    x = tl.load(x_ptr + offsets, mask=mask)
+    y = tl.load(y_ptr + offsets, mask=mask)
+    <span class="hljs-keyword">if</span> USE_GDC:
+        <span class="hljs-comment"># GDC launch dependents hints the runtime system to launch dependent kernels.</span>
+        <span class="hljs-comment"># These dependent kernels must also be launched with PDL enabled.</span>
+        <span class="hljs-comment"># Once GDC launch has been issued by ALL programs or</span>
+        <span class="hljs-comment"># programs have finished, the dependent grid can begin if there are enough resources.</span>
+        <span class="hljs-comment"># Note: this by itself provides no additional memory-ordering guarentees, unlike `gdc_wait`</span>
+        tl.extra.cuda.gdc_launch_dependents()
+    output = x + y
+    tl.store(output_ptr + offsets, output, mask=mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add</span>(<span class="hljs-params">x: torch.Tensor, y: torch.Tensor, launch_pdl: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">True</span></span>):
+    output = torch.empty_like(x)
+    <span class="hljs-keyword">assert</span> x.device == y.device <span class="hljs-keyword">and</span> output.device == x.device
+    n_elements = output.numel()
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(n_elements, meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]), )
+    add_kernel[grid](
+        x, y, output, n_elements, BLOCK_SIZE=<span class="hljs-number">1024</span>,
+        USE_GDC=launch_pdl,  <span class="hljs-comment"># set constexpr in kernel to use grid dependence control</span>
+        launch_pdl=launch_pdl,  <span class="hljs-comment"># launch kernel with PDL flag set enabled</span>
+    )
+    <span class="hljs-keyword">return</span> output
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">validate</span>(<span class="hljs-params">n_elements</span>):
+    x = torch.rand(n_elements, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+    y = torch.rand(n_elements, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+
+    torch_result = x + y
+    add_result = add(x, y)
+
+    torch_vs_add = <span class="hljs-string">&quot;✅&quot;</span> <span class="hljs-keyword">if</span> torch.allclose(torch_result, add_result, atol=<span class="hljs-number">1.0</span>) <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;❌&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Number of Elements=<span class="hljs-subst">{n_elements}</span> verification naive vs: &quot;</span>, end=<span class="hljs-string">&quot;&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;add: <span class="hljs-subst">{torch_vs_add}</span>&quot;</span>)
+
+
+<span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&quot;size&quot;</span>],
+        x_vals=[<span class="hljs-number">2</span>**i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">23</span>, <span class="hljs-number">28</span>, <span class="hljs-number">1</span></span>)],
+        x_log=<span class="hljs-literal">False</span>,
+        line_arg=<span class="hljs-string">&quot;provider&quot;</span>,
+        line_vals=[<span class="hljs-string">&quot;pdl-fp32&quot;</span>, <span class="hljs-string">&quot;fp32&quot;</span>],
+        line_names=[<span class="hljs-string">&quot;PDL&quot;</span>, <span class="hljs-string">&quot;No PDL&quot;</span>],
+        styles=[(<span class="hljs-params"><span class="hljs-string">&quot;red&quot;</span>, <span class="hljs-string">&quot;-&quot;</span></span>), (<span class="hljs-params"><span class="hljs-string">&quot;blue&quot;</span>, <span class="hljs-string">&quot;-&quot;</span></span>)],
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>,
+        plot_name=<span class="hljs-string">&quot;pdl-performance&quot;</span>,
+        args={},
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">size, provider</span>):
+    x = torch.rand(size, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+    y = torch.rand(size, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+
+    fn = <span class="hljs-keyword">lambda</span>: add(x, y, <span class="hljs-string">&quot;pdl&quot;</span> <span class="hljs-keyword">in</span> provider)
+
+    ms, min_ms, max_ms = triton.testing.do_bench_cudagraph(fn, quantiles=quantiles, rep=<span class="hljs-number">100</span>)
+
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">3</span> * x.numel() * x.element_size() * <span class="hljs-number">1e-9</span> / (ms * <span class="hljs-number">1e-3</span>)
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+
+    <span class="hljs-keyword">if</span> supports_pdl():
+        validate(<span class="hljs-number">1024</span>)
+        benchmark.run(print_data=<span class="hljs-literal">True</span>, show_plots=<span class="hljs-literal">True</span>, save_path=<span class="hljs-string">&quot;.&quot;</span>)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;PDL is not supported on this device&quot;</span>)
+</code></pre>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../10-block-scaled-matmul/"><span class="pager-dir">← 上一节 (T10)</span><span class="pager-title">10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+        <a class="pager-card next" href="../gluon-01-intro/"><span class="pager-dir">下一节 (G01) →</span><span class="pager-title">G01 Gluon 底层方言导论</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-概述与官方参考资料">1. 概述与官方参考资料</a></li><li class="toc-h2"><a href="#2-硬件架构检测与环境要求">2. 硬件架构检测与环境要求</a></li><li class="toc-h2"><a href="#3-基于-pdl-的向量加法内核addkernel">3. 基于 PDL 的向量加法内核（add_kernel）</a></li><li class="toc-h2"><a href="#4-主机端启动封装编译期开关与运行时-pdl-标志add">4. 主机端启动封装：编译期开关与运行时 PDL 标志（add）</a></li><li class="toc-h2"><a href="#5-正确性验证与-cuda-graph-性能基准测试">5. 正确性验证与 CUDA Graph 性能基准测试</a></li><li class="toc-h3"><a href="#51-正确性验证validate">5.1 正确性验证（validate）</a></li><li class="toc-h3"><a href="#52-性能基准测试benchmark">5.2 性能基准测试（benchmark）</a></li><li class="toc-h2"><a href="#6-完整官方源码11-programmatic-dependent-launchpy">6. 完整官方源码（11-programmatic-dependent-launch.py）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

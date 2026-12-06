@@ -1,0 +1,1067 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 09：持久矩阵乘法（Persistent Matmul）、TMA 与 Hopper/Blackwell · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="消除 Wave Quantization、TensorDescriptor TMA 异步拷贝、Warp Specialization 与 Epilogue 子分块" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/09-persistent-matmul/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link active" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T09 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 09：持久矩阵乘法（Persistent Matmul）、TMA 与 Hopper/Blackwell</h1>
+        <p class="chapter-subtitle">消除 Wave Quantization、TensorDescriptor TMA 异步拷贝、Warp Specialization 与 Epilogue 子分块</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/09-persistent-matmul/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本篇完整翻译并逐段解析 Triton 官方教程 <code>09-persistent-matmul.py</code>。该脚本系统性地展示了在现代 NVIDIA Hopper（SM90）与 Blackwell（SM100）GPU 架构上，使用 Triton 实现高性能矩阵乘法（GEMM）的完整演进路径——从常规指针版（Naive）、持久内核版（Persistent）、张量内存加速器版（TMA）、持久 TMA 版（含 Blackwell 2-CTA 协同变体）、Blackwell 硬件集群启动控制版（CLC TMA），直至设备端描述符持久版（Device-Side Tensor Descriptor Persistent），并结合 Proton 性能分析器与 cuBLAS/hipBLAS 及 PyTorch 原生实现进行 FP16 与 FP8 基准对比。</p>
+<h2 id="教程概述与运行方式">教程概述与运行方式</h2>
+<p>本脚本演示了使用 Triton 编写的多种持久内核（Persistent Kernel）矩阵乘法实现，涵盖常规分块（Naive）、持久调度（Persistent）、基于 TMA（Tensor Memory Accelerator，张量内存加速器）的异步访存，以及基于 CLC（Cluster Launch Control，集群启动控制）的 TMA 实现，其中包括面向 Blackwell 架构的双 CTA（Two-CTA）协同 TMA 变体。其中：</p>
+<ul>
+<li><strong>CLC 变体</strong>需要计算能力（Compute Capability）$\ge 10.0$ 的 NVIDIA GPU（Blackwell 及以上架构）；</li>
+<li>所有内核均支持 <strong>FP16</strong> 与 <strong>FP8（<code>float8_e4m3fn</code>）</strong> 两种数据类型，但 FP8 实现仅在计算能力 $\ge 9.0$（Hopper 及以上架构）的 CUDA 设备上可用；</li>
+<li>脚本会在不同矩阵配置下对 Triton 各变体与 cuBLAS（或 AMD ROCm 平台的 hipBLAS）进行基准测试，并使用 Triton 内置的 <strong>Proton</strong> 性能分析器（<code>triton.profiler</code>）采集 TFLOPS 与毫秒级延迟指标；</li>
+<li>用户可通过命令行参数灵活指定矩阵的 $K$ 维度范围、步长与数值精度。</li>
+</ul>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># FP8 精度基准测试</span>
+python 09-persistent-matmul.py --prec fp8 --K_range 128 1024 --K_step 128
+
+<span class="hljs-comment"># FP16 精度基准测试（在支持的设备上自动包含 CLC 变体）</span>
+python 09-persistent-matmul.py --prec fp16 --K_range 128 1024 --K_step 128
+</code></pre>
+<div class="callout"><p><strong>硬件共享内存提示（官方说明）</strong>：当前本教程在共享内存容量较小的 GPU（例如消费级 RTX-4090）上可能会因超出共享内存上限而运行失败。教程中的分块尺寸（<code>128×256</code>、<code>num_stages=4</code> 等）主要面向 Hopper H100/H200（每 SM 228 KB SMEM）与 Blackwell B200（每 SM 228 KB SMEM + 256 KB 专用 TMEM）等数据中心级架构设计。</p>
+</div>
+<hr>
+<h2 id="环境初始化硬件能力探测与-proton-元数据">环境初始化、硬件能力探测与 Proton 元数据</h2>
+<p>脚本开篇完成了后端检测（CUDA vs HIP）、底层 BLAS 库（<code>CublasLt</code> / <code>HipblasLt</code>）与 32 MiB 工作区的初始化，并通过计算能力检查派生出一组布尔特性标志，用于在运行时精准裁剪当前 GPU 支持的内核变体：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">特性标志 / 检测函数</th>
+<th style="text-align:left">触发条件</th>
+<th style="text-align:left">对应硬件架构与功能含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>supports_tma()</code></td>
+<td style="text-align:left">CUDA 且 CC $\ge 9$</td>
+<td style="text-align:left">Hopper (SM90) 及以上，支持硬件 TMA 异步多维张量拷贝</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>is_hopper()</code></td>
+<td style="text-align:left">CC $== 9$</td>
+<td style="text-align:left">精确识别 Hopper 架构（用于隔离 Hopper 与 Blackwell 的调度差异）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>supports_ws()</code></td>
+<td style="text-align:left">CUDA 且 CC $\ge 9$</td>
+<td style="text-align:left">支持 <code>warp_specialize=True</code> 异步 Warp 特化调度</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>supports_clc()</code></td>
+<td style="text-align:left">CUDA 且 CC $\ge 10$</td>
+<td style="text-align:left">Blackwell (SM100) 及以上，支持硬件 Cluster Launch Control 动态调度</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>HAS_TENSOR_DESC</code></td>
+<td style="text-align:left"><code>supports_tma()</code> 且存在 <code>tl.make_tensor_descriptor</code></td>
+<td style="text-align:left">支持在内核设备端动态构建 TMA 张量描述符</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>HAS_HOST_TENSOR_DESC</code></td>
+<td style="text-align:left"><code>supports_tma()</code> 且存在 <code>TensorDescriptor</code></td>
+<td style="text-align:left">支持在主机端构建 <code>TensorDescriptor</code> 并传入内核</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>HAS_TWO_CTA</code></td>
+<td style="text-align:left"><code>HAS_HOST_TENSOR_DESC</code> 且 CC $== 10$</td>
+<td style="text-align:left">Blackwell SM100 专属的 2-CTA 协同 TMA 与张量核执行（<code>num_ctas=2</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<p>此外，<code>_matmul_launch_metadata</code> 作为 <code>@triton.jit(launch_metadata=...)</code> 的回调函数，在每次内核发射时自动向 Proton 注入带 <code>_2cta</code>、<code>_ws</code> 标识的规范名称，以及精确的浮点计算量 $2MNK$（标记为 <code>flops8</code> 或 <code>flops16</code>）与理论访存字节数 $\text{bytes\_per\_elem} \times (MK + NK + MN)$。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> argparse
+<span class="hljs-keyword">import</span> itertools
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+<span class="hljs-keyword">import</span> triton.profiler <span class="hljs-keyword">as</span> proton
+<span class="hljs-keyword">from</span> triton.tools.tensor_descriptor <span class="hljs-keyword">import</span> TensorDescriptor
+<span class="hljs-keyword">from</span> contextlib <span class="hljs-keyword">import</span> contextmanager
+
+<span class="hljs-keyword">from</span> typing <span class="hljs-keyword">import</span> <span class="hljs-type">Optional</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_cuda</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;cuda&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hip</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;hip&quot;</span>
+
+
+<span class="hljs-keyword">if</span> is_cuda():
+    <span class="hljs-keyword">from</span> triton._C.libtriton <span class="hljs-keyword">import</span> nvidia
+    device_workspace = torch.empty(<span class="hljs-number">32</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.uint8)
+    device_blas = nvidia.cublas.CublasLt(device_workspace)
+<span class="hljs-keyword">elif</span> is_hip():
+    <span class="hljs-keyword">from</span> triton._C.libtriton <span class="hljs-keyword">import</span> amd
+    device_workspace = torch.empty(<span class="hljs-number">32</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.uint8)
+    device_blas = amd.hipblas.HipblasLt(device_workspace)
+<span class="hljs-keyword">else</span>:
+    device_blas = <span class="hljs-literal">None</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">device_blas_name</span>():
+    <span class="hljs-keyword">return</span> <span class="hljs-string">&#x27;cuBLAS&#x27;</span> <span class="hljs-keyword">if</span> is_cuda() <span class="hljs-keyword">else</span> <span class="hljs-string">&#x27;hipBLAS&#x27;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">supports_tma</span>():
+    <span class="hljs-keyword">return</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">9</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hopper</span>():
+    <span class="hljs-keyword">return</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">9</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">supports_ws</span>():
+    <span class="hljs-keyword">return</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">9</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">supports_clc</span>():
+    <span class="hljs-keyword">return</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">10</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_matmul_launch_metadata</span>(<span class="hljs-params">grid, kernel, args</span>):
+    ret = {}
+    M, N, K, WS = args[<span class="hljs-string">&quot;M&quot;</span>], args[<span class="hljs-string">&quot;N&quot;</span>], args[<span class="hljs-string">&quot;K&quot;</span>], args.get(<span class="hljs-string">&quot;WARP_SPECIALIZE&quot;</span>, <span class="hljs-literal">False</span>)
+    ws_str = <span class="hljs-string">&quot;_ws&quot;</span> <span class="hljs-keyword">if</span> WS <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;&quot;</span>
+    cta_str = <span class="hljs-string">&quot;_2cta&quot;</span> <span class="hljs-keyword">if</span> kernel.num_ctas == <span class="hljs-number">2</span> <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;&quot;</span>
+    ret[<span class="hljs-string">&quot;name&quot;</span>] = <span class="hljs-string">f&quot;<span class="hljs-subst">{kernel.name}</span><span class="hljs-subst">{cta_str}</span><span class="hljs-subst">{ws_str}</span> [M=<span class="hljs-subst">{M}</span>, N=<span class="hljs-subst">{N}</span>, K=<span class="hljs-subst">{K}</span>]&quot;</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;c_ptr&quot;</span> <span class="hljs-keyword">in</span> args:
+        bytes_per_elem = args[<span class="hljs-string">&quot;c_ptr&quot;</span>].element_size()
+    <span class="hljs-keyword">else</span>:
+        bytes_per_elem = <span class="hljs-number">1</span> <span class="hljs-keyword">if</span> args[<span class="hljs-string">&quot;FP8_OUTPUT&quot;</span>] <span class="hljs-keyword">else</span> <span class="hljs-number">2</span>
+    ret[<span class="hljs-string">f&quot;flops<span class="hljs-subst">{bytes_per_elem * <span class="hljs-number">8</span>}</span>&quot;</span>] = <span class="hljs-number">2.</span> * M * N * K
+    ret[<span class="hljs-string">&quot;bytes&quot;</span>] = bytes_per_elem * (M * K + N * K + M * N)
+    <span class="hljs-keyword">return</span> ret
+
+
+HAS_TENSOR_DESC = supports_tma() <span class="hljs-keyword">and</span> <span class="hljs-built_in">hasattr</span>(tl, <span class="hljs-string">&quot;make_tensor_descriptor&quot;</span>)
+HAS_HOST_TENSOR_DESC = supports_tma() <span class="hljs-keyword">and</span> <span class="hljs-built_in">hasattr</span>(triton.tools.tensor_descriptor, <span class="hljs-string">&quot;TensorDescriptor&quot;</span>)
+HAS_WARP_SPECIALIZE = supports_ws() <span class="hljs-keyword">and</span> HAS_TENSOR_DESC
+HAS_TMA_CLC = supports_clc() <span class="hljs-keyword">and</span> HAS_HOST_TENSOR_DESC
+HAS_TWO_CTA = HAS_HOST_TENSOR_DESC <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">10</span>
+</code></pre>
+<hr>
+<h2 id="变体一常规指针分块矩阵乘法naive-baseline">变体一：常规指针分块矩阵乘法（Naive Baseline）</h2>
+<p>第一个内核 <code>matmul_kernel</code> 是经典的一维网格分块 GEMM 实现（与 Tutorial 03 原理一致），作为整个脚本的正确性基准（<code>naive_result</code>）与性能基线：</p>
+<ol>
+<li><strong>Autotune 搜索空间（<code>matmul_get_configs</code>）</strong>：固定 <code>BLOCK_SIZE_M = 128</code> 与 <code>GROUP_SIZE_M = 8</code>，搜索 <code>BLOCK_SIZE_N ∈ {128, 256}</code>、<code>BLOCK_SIZE_K ∈ {64, 128}</code>、<code>num_stages ∈ {2, 3, 4}</code> 与 <code>num_warps ∈ {4, 8}</code> 的笛卡尔积（共 24 组配置），并支持传入可选的 <code>pre_hook</code>（供后续 TMA 变体动态回写块形状）。</li>
+<li><strong>L2 Cache 分组重排（Swizzling）</strong>：将一维 <code>pid</code> 按每组 <code>GROUP_SIZE_M × num_pid_n</code> 个输出块划分为超组（Super-grouping），优先沿 $M$ 方向推进，提高同一时间窗内并发执行的 CTA 在 L2 Cache 中复用 $A$、$B$ 分块的命中率。</li>
+<li><strong>显式指针算术与对齐提示</strong>：在 $M, N$ 维度使用 <code>tl.where</code> 将越界索引钳位至 0（防止 $A/B$ 加载越界访存），并通过 <code>tl.multiple_of</code> 与 <code>tl.max_contiguous</code> 向编译器声明块起始对齐与连续性；在 $K$ 维度循环中，使用带掩码的 <code>tl.load(..., mask=..., other=0.0)</code> 实现尾部零填充，累加至 FP32 <code>accumulator</code> 后转换为 <code>float8e4nv</code> 或 <code>float16</code> 并带掩码写回 <code>c_ptr</code>。</li>
+<li><strong>启动网格</strong>：发射 $\lceil M / B_M \rceil \times \lceil N / B_N \rceil$ 个独立程序实例，每个输出 Tile 对应一个 CTA。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_get_configs</span>(<span class="hljs-params">pre_hook=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-keyword">return</span> [
+        triton.Config({<span class="hljs-string">&#x27;BLOCK_SIZE_M&#x27;</span>: BM, <span class="hljs-string">&#x27;BLOCK_SIZE_N&#x27;</span>: BN, <span class="hljs-string">&quot;BLOCK_SIZE_K&quot;</span>: BK, <span class="hljs-string">&quot;GROUP_SIZE_M&quot;</span>: <span class="hljs-number">8</span>}, num_stages=s,
+                      num_warps=w, pre_hook=pre_hook)
+        <span class="hljs-keyword">for</span> BM <span class="hljs-keyword">in</span> [<span class="hljs-number">128</span>]
+        <span class="hljs-keyword">for</span> BN <span class="hljs-keyword">in</span> [<span class="hljs-number">128</span>, <span class="hljs-number">256</span>]
+        <span class="hljs-keyword">for</span> BK <span class="hljs-keyword">in</span> [<span class="hljs-number">64</span>, <span class="hljs-number">128</span>]
+        <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> [<span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>]
+        <span class="hljs-keyword">for</span> w <span class="hljs-keyword">in</span> [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]
+    ]
+
+
+<span class="hljs-meta">@triton.autotune(<span class="hljs-params">
+    configs=matmul_get_configs(<span class="hljs-params"></span>),
+    key=[<span class="hljs-string">&quot;M&quot;</span>, <span class="hljs-string">&quot;N&quot;</span>, <span class="hljs-string">&quot;K&quot;</span>],
+</span>)</span>
+<span class="hljs-meta">@triton.jit(<span class="hljs-params">launch_metadata=_matmul_launch_metadata</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_kernel</span>(<span class="hljs-params">a_ptr, b_ptr, c_ptr,  <span class="hljs-comment">#</span>
+                  M, N, K,  <span class="hljs-comment">#</span>
+                  stride_am, stride_ak,  <span class="hljs-comment">#</span>
+                  stride_bk, stride_bn,  <span class="hljs-comment">#</span>
+                  stride_cm, stride_cn,  <span class="hljs-comment">#</span>
+                  BLOCK_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                  BLOCK_SIZE_N: tl.constexpr,  <span class="hljs-comment">#</span>
+                  BLOCK_SIZE_K: tl.constexpr,  <span class="hljs-comment">#</span>
+                  GROUP_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                  </span>):
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+    group_id = pid // num_pid_in_group
+    first_pid_m = group_id * GROUP_SIZE_M
+    group_size_m = <span class="hljs-built_in">min</span>(num_pid_m - first_pid_m, GROUP_SIZE_M)
+    pid_m = first_pid_m + (pid % group_size_m)
+    pid_n = (pid % num_pid_in_group) // group_size_m
+
+    start_m = pid_m * BLOCK_SIZE_M
+    start_n = pid_n * BLOCK_SIZE_N
+
+    offs_am = start_m + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)
+    offs_bn = start_n + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+    offs_am = tl.where(offs_am &lt; M, offs_am, <span class="hljs-number">0</span>)
+    offs_bn = tl.where(offs_bn &lt; N, offs_bn, <span class="hljs-number">0</span>)
+
+    offs_am = tl.max_contiguous(tl.multiple_of(offs_am, BLOCK_SIZE_M), BLOCK_SIZE_M)
+    offs_bn = tl.max_contiguous(tl.multiple_of(offs_bn, BLOCK_SIZE_N), BLOCK_SIZE_N)
+    offs_k = tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_K)
+    a_ptrs = a_ptr + (offs_am[:, <span class="hljs-literal">None</span>] * stride_am + offs_k[<span class="hljs-literal">None</span>, :] * stride_ak)
+    b_ptrs = b_ptr + (offs_k[:, <span class="hljs-literal">None</span>] * stride_bk + offs_bn[<span class="hljs-literal">None</span>, :] * stride_bn)
+
+    accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, tl.cdiv(K, BLOCK_SIZE_K)):
+        a = tl.load(a_ptrs, mask=offs_k[<span class="hljs-literal">None</span>, :] &lt; K - k * BLOCK_SIZE_K, other=<span class="hljs-number">0.0</span>)
+        b = tl.load(b_ptrs, mask=offs_k[:, <span class="hljs-literal">None</span>] &lt; K - k * BLOCK_SIZE_K, other=<span class="hljs-number">0.0</span>)
+        accumulator = tl.dot(a, b, accumulator)
+        a_ptrs += BLOCK_SIZE_K * stride_ak
+        b_ptrs += BLOCK_SIZE_K * stride_bk
+
+    <span class="hljs-keyword">if</span> (c_ptr.dtype.element_ty == tl.float8e4nv):
+        c = accumulator.to(tl.float8e4nv)
+    <span class="hljs-keyword">else</span>:
+        c = accumulator.to(tl.float16)
+
+    offs_cm = pid_m * BLOCK_SIZE_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)
+    offs_cn = pid_n * BLOCK_SIZE_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+    c_ptrs = c_ptr + stride_cm * offs_cm[:, <span class="hljs-literal">None</span>] + stride_cn * offs_cn[<span class="hljs-literal">None</span>, :]
+    c_mask = (offs_cm[:, <span class="hljs-literal">None</span>] &lt; M) &amp; (offs_cn[<span class="hljs-literal">None</span>, :] &lt; N)
+    tl.store(c_ptrs, c, mask=c_mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul</span>(<span class="hljs-params">a, b</span>):
+    <span class="hljs-comment"># Check constraints.</span>
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">0</span>], <span class="hljs-string">&quot;Incompatible dimensions&quot;</span>
+    <span class="hljs-keyword">assert</span> a.dtype == b.dtype, <span class="hljs-string">&quot;Incompatible dtypes&quot;</span>
+    M, K = a.shape
+    K, N = b.shape
+    dtype = a.dtype
+
+    c = torch.empty((M, N), device=a.device, dtype=dtype)
+    <span class="hljs-comment"># 1D launch kernel where each block gets its own program.</span>
+    grid = <span class="hljs-keyword">lambda</span> META: (triton.cdiv(M, META[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>]) * triton.cdiv(N, META[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>]), )
+    matmul_kernel[grid](
+        a, b, c,  <span class="hljs-comment">#</span>
+        M, N, K,  <span class="hljs-comment">#</span>
+        a.stride(<span class="hljs-number">0</span>), a.stride(<span class="hljs-number">1</span>),  <span class="hljs-comment">#</span>
+        b.stride(<span class="hljs-number">0</span>), b.stride(<span class="hljs-number">1</span>),  <span class="hljs-comment">#</span>
+        c.stride(<span class="hljs-number">0</span>), c.stride(<span class="hljs-number">1</span>),  <span class="hljs-comment">#</span>
+    )
+    <span class="hljs-keyword">return</span> c
+</code></pre>
+<hr>
+<h2 id="变体二主机端-tma-矩阵乘法host-side-tensordescriptor">变体二：主机端 TMA 矩阵乘法（Host-Side TensorDescriptor）</h2>
+<p>从 Hopper（SM90）架构开始，GPU 内置了专用的硬件单元 <strong>TMA（Tensor Memory Accelerator）</strong>，能够直接依据二维/多维张量坐标执行全局显存与共享内存之间的异步块搬运，并在硬件层自动完成越界置零（Load）与越界丢弃（Store），彻底消除了内核中的逐元素指针生成与布尔掩码判断。</p>
+<p><code>matmul_kernel_tma</code> 及配套主机端代码引入了四项关键设计：</p>
+<ol>
+<li><strong>Autotune <code>pre_hook</code> 动态回写描述符块形状（<code>matmul_tma_set_block_size_hook</code>）</strong>：主机端创建 <code>TensorDescriptor.from_tensor(a, dummy_block)</code> 时，由于自动调优尚未选定最优的 <code>BLOCK_SIZE_M/N/K</code>，只能先填入占位块 <code>[1, 1]</code>；每当 Autotuner 尝试一组配置之前，都会触发 <code>pre_hook</code>，将真实的 <code>[BLOCK_M, BLOCK_K]</code>、<code>[BLOCK_N, BLOCK_K]</code> 以及（若启用 <code>EPILOGUE_SUBTILE</code> 则为 <code>[BLOCK_M, BLOCK_N // 2]</code>，否则为 <code>[BLOCK_M, BLOCK_N]</code>）回写到描述符的 <code>block_shape</code> 属性中。</li>
+<li><strong>转置布局约定</strong>：TMA 要求张量最内层维度在内存中连续且满足 16 字节对齐。因此传入 <code>matmul_tma</code> 的右矩阵 <code>b</code> 预先存储为形状 <code>(N, K)</code> 的连续转置布局（即 <code>b = b.T.contiguous()</code>），<code>b_desc.load([offs_bn, offs_k])</code> 每次沿连续的 $K$ 维加载 <code>[BLOCK_N, BLOCK_K]</code> 分块，再在寄存器/张量核指令层以 <code>tl.dot(a, b.T, accumulator)</code> 零拷贝完成转置点积。</li>
+<li><strong>基于坐标的极简访存</strong>：主循环中仅需传入起始二维坐标 <code>[offs_am, offs_k]</code> 与 <code>[offs_bn, offs_k]</code> 调用 <code>a_desc.load</code> / <code>b_desc.load</code>，输出时调用 <code>c_desc.store([offs_cm, offs_cn], c)</code>。</li>
+<li><strong>Warp Specialization 接口</strong>：内层循环采用 <code>tl.range(k_tiles, warp_specialize=WARP_SPECIALIZE)</code>，当 <code>WARP_SPECIALIZE=True</code> 时，编译器将 CTA 内的 Warp 拆分为异步数据加载（生产者）与张量核计算（消费者）两个专职角色。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_tma_set_block_size_hook</span>(<span class="hljs-params">nargs</span>):
+    EPILOGUE_SUBTILE = nargs.get(<span class="hljs-string">&quot;EPILOGUE_SUBTILE&quot;</span>, <span class="hljs-literal">False</span>)
+    BLOCK_M = nargs[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>]
+    BLOCK_N = nargs[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>]
+    BLOCK_K = nargs[<span class="hljs-string">&quot;BLOCK_SIZE_K&quot;</span>]
+    nargs[<span class="hljs-string">&quot;a_desc&quot;</span>].block_shape = [BLOCK_M, BLOCK_K]
+    nargs[<span class="hljs-string">&quot;b_desc&quot;</span>].block_shape = [BLOCK_N, BLOCK_K]
+    <span class="hljs-keyword">if</span> EPILOGUE_SUBTILE:
+        nargs[<span class="hljs-string">&quot;c_desc&quot;</span>].block_shape = [BLOCK_M, BLOCK_N // <span class="hljs-number">2</span>]
+    <span class="hljs-keyword">else</span>:
+        nargs[<span class="hljs-string">&quot;c_desc&quot;</span>].block_shape = [BLOCK_M, BLOCK_N]
+
+
+<span class="hljs-meta">@triton.autotune(<span class="hljs-params">
+    configs=matmul_get_configs(<span class="hljs-params">pre_hook=matmul_tma_set_block_size_hook</span>),
+    key=[<span class="hljs-string">&quot;M&quot;</span>, <span class="hljs-string">&quot;N&quot;</span>, <span class="hljs-string">&quot;K&quot;</span>, <span class="hljs-string">&quot;WARP_SPECIALIZE&quot;</span>],
+</span>)</span>
+<span class="hljs-meta">@triton.jit(<span class="hljs-params">launch_metadata=_matmul_launch_metadata</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_kernel_tma</span>(<span class="hljs-params">a_desc, b_desc, c_desc,  <span class="hljs-comment">#</span>
+                      M, N, K,  <span class="hljs-comment">#</span>
+                      BLOCK_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                      BLOCK_SIZE_N: tl.constexpr,  <span class="hljs-comment">#</span>
+                      BLOCK_SIZE_K: tl.constexpr,  <span class="hljs-comment">#</span>
+                      GROUP_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                      FP8_OUTPUT: tl.constexpr,  <span class="hljs-comment">#</span>
+                      WARP_SPECIALIZE: tl.constexpr,  <span class="hljs-comment">#</span>
+                      </span>):
+    dtype = tl.float8e4nv <span class="hljs-keyword">if</span> FP8_OUTPUT <span class="hljs-keyword">else</span> tl.float16
+
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+    group_id = pid // num_pid_in_group
+    first_pid_m = group_id * GROUP_SIZE_M
+    group_size_m = <span class="hljs-built_in">min</span>(num_pid_m - first_pid_m, GROUP_SIZE_M)
+    pid_m = first_pid_m + (pid % group_size_m)
+    pid_n = (pid % num_pid_in_group) // group_size_m
+
+    k_tiles = tl.cdiv(K, BLOCK_SIZE_K)
+
+    offs_am = pid_m * BLOCK_SIZE_M
+    offs_bn = pid_n * BLOCK_SIZE_N
+
+    accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(k_tiles, warp_specialize=WARP_SPECIALIZE):
+        offs_k = k * BLOCK_SIZE_K
+        a = a_desc.load([offs_am, offs_k])
+        b = b_desc.load([offs_bn, offs_k])
+        accumulator = tl.dot(a, b.T, accumulator)
+
+    c = accumulator.to(dtype)
+
+    offs_cm = pid_m * BLOCK_SIZE_M
+    offs_cn = pid_n * BLOCK_SIZE_N
+    c_desc.store([offs_cm, offs_cn], c)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_tma</span>(<span class="hljs-params">a, b, warp_specialize: <span class="hljs-built_in">bool</span></span>):
+    <span class="hljs-comment"># Check constraints.</span>
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">1</span>], <span class="hljs-string">&quot;Incompatible dimensions&quot;</span>  <span class="hljs-comment"># b is transposed</span>
+    <span class="hljs-keyword">assert</span> a.dtype == b.dtype, <span class="hljs-string">&quot;Incompatible dtypes&quot;</span>
+
+    M, K = a.shape
+    N, K = b.shape
+    dtype = a.dtype
+
+    c = torch.empty((M, N), device=a.device, dtype=dtype)
+
+    <span class="hljs-comment"># A dummy block value that will be overwritten when we have the real block size</span>
+    dummy_block = [<span class="hljs-number">1</span>, <span class="hljs-number">1</span>]
+    a_desc = TensorDescriptor.from_tensor(a, dummy_block)
+    b_desc = TensorDescriptor.from_tensor(b, dummy_block)
+    c_desc = TensorDescriptor.from_tensor(c, dummy_block)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">grid</span>(<span class="hljs-params">META</span>):
+        BLOCK_M = META[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>]
+        BLOCK_N = META[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>]
+        <span class="hljs-keyword">return</span> (triton.cdiv(M, BLOCK_M) * triton.cdiv(N, BLOCK_N), )
+
+    matmul_kernel_tma[grid](
+        a_desc, b_desc, c_desc,  <span class="hljs-comment">#</span>
+        M, N, K,  <span class="hljs-comment">#</span>
+        FP8_OUTPUT=dtype == torch.float8_e4m3fn,  <span class="hljs-comment">#</span>
+        WARP_SPECIALIZE=warp_specialize,  <span class="hljs-comment">#</span>
+    )
+    <span class="hljs-keyword">return</span> c
+</code></pre>
+<hr>
+<h2 id="变体三持久矩阵乘法指针版-persistent-matmul">变体三：持久矩阵乘法（指针版 Persistent Matmul）</h2>
+<p>在常规网格启动模式中，每个输出分块对应一个独立 CTA，硬件调度器按波次（Wave）将 CTA 派发到各 SM。这带来两方面开销：一是输出 Tile 总数不能整除 SM 数量时产生<strong>波次量化（Wave Quantization）</strong>尾波空转；二是前一个 Tile 的尾声（Epilogue，格式转换与写回）与下一个 Tile 的序幕（Prologue，数据预取）被 CTA 销毁与重建硬性隔断，无法重叠。</p>
+<p><code>matmul_kernel_persistent</code> 将启动网格大小固定为 <code>min(NUM_SMS, num_tiles)</code>，让每个 SM 上常驻一个持久 CTA，沿跨步 <code>NUM_SMS</code> 循环遍历其负责的全部输出 Tile：</p>
+<ul>
+<li><strong>辅助映射函数 <code>_compute_pid</code></strong>：将线性 <code>tile_id</code> 映射为带 L2 分组重排的二维块坐标 <code>(pid_m, pid_n)</code>；</li>
+<li><strong>循环展平（<code>flatten=True</code>）</strong>：在外层 Tile 循环上调用 <code>tl.range(start_pid, num_tiles, NUM_SMS, flatten=True)</code>，指示编译器将外层 Tile 循环与内层 $K$ 归约循环展平为统一流水线，使当前 Tile 的尾声写回与下一个 Tile 的 $K=0$ 预取能够重叠执行；</li>
+<li><strong>双计数器解耦（<code>tile_id_c</code>）</strong>：源代码中特别注释指出，当前 Blackwell 流水线编译器尚不能处理同一个归纳变量同时在序幕（Prologue）和尾声（Epilogue）中被引用，因此引入独立计数器 <code>tile_id_c = start_pid - NUM_SMS</code>，在 $K$ 循环结束后递增 <code>tile_id_c += NUM_SMS</code> 并重新计算写回坐标 <code>(pid_m, pid_n)</code> 作为规避与活区间解耦手段。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_compute_pid</span>(<span class="hljs-params">tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS</span>):
+    group_id = tile_id // num_pid_in_group
+    first_pid_m = group_id * GROUP_SIZE_M
+    group_size_m = <span class="hljs-built_in">min</span>(num_pid_m - first_pid_m, GROUP_SIZE_M)
+    pid_m = first_pid_m + (tile_id % group_size_m)
+    pid_n = (tile_id % num_pid_in_group) // group_size_m
+    <span class="hljs-keyword">return</span> pid_m, pid_n
+
+
+<span class="hljs-meta">@triton.autotune(<span class="hljs-params">
+    configs=matmul_get_configs(<span class="hljs-params"></span>),
+    key=[<span class="hljs-string">&quot;M&quot;</span>, <span class="hljs-string">&quot;N&quot;</span>, <span class="hljs-string">&quot;K&quot;</span>],
+</span>)</span>
+<span class="hljs-meta">@triton.jit(<span class="hljs-params">launch_metadata=_matmul_launch_metadata</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_kernel_persistent</span>(<span class="hljs-params">a_ptr, b_ptr, c_ptr,  <span class="hljs-comment">#</span>
+                             M, N, K,  <span class="hljs-comment">#</span>
+                             stride_am, stride_ak,  <span class="hljs-comment">#</span>
+                             stride_bk, stride_bn,  <span class="hljs-comment">#</span>
+                             stride_cm, stride_cn,  <span class="hljs-comment">#</span>
+                             BLOCK_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                             BLOCK_SIZE_N: tl.constexpr,  <span class="hljs-comment">#</span>
+                             BLOCK_SIZE_K: tl.constexpr,  <span class="hljs-comment">#</span>
+                             GROUP_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                             NUM_SMS: tl.constexpr,  <span class="hljs-comment">#</span>
+                             </span>):
+    start_pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+    k_tiles = tl.cdiv(K, BLOCK_SIZE_K)
+    num_tiles = num_pid_m * num_pid_n
+
+    <span class="hljs-comment"># <span class="hljs-doctag">NOTE:</span> There is currently a bug in blackwell pipelining that means it can&#x27;t handle a value being</span>
+    <span class="hljs-comment"># used in both the prologue and epilogue, so we duplicate the counters as a work-around.</span>
+    tile_id_c = start_pid - NUM_SMS
+
+    offs_k_for_mask = tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_K)
+    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(start_pid, num_tiles, NUM_SMS, flatten=<span class="hljs-literal">True</span>):
+        pid_m, pid_n = _compute_pid(tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+        start_m = pid_m * BLOCK_SIZE_M
+        start_n = pid_n * BLOCK_SIZE_N
+        offs_am = start_m + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)
+        offs_bn = start_n + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+        offs_am = tl.where(offs_am &lt; M, offs_am, <span class="hljs-number">0</span>)
+        offs_bn = tl.where(offs_bn &lt; N, offs_bn, <span class="hljs-number">0</span>)
+        offs_am = tl.max_contiguous(tl.multiple_of(offs_am, BLOCK_SIZE_M), BLOCK_SIZE_M)
+        offs_bn = tl.max_contiguous(tl.multiple_of(offs_bn, BLOCK_SIZE_N), BLOCK_SIZE_N)
+
+        accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+        <span class="hljs-keyword">for</span> ki <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k_tiles):
+            offs_k = ki * BLOCK_SIZE_K + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_K)
+            a_ptrs = a_ptr + (offs_am[:, <span class="hljs-literal">None</span>] * stride_am + offs_k[<span class="hljs-literal">None</span>, :] * stride_ak)
+            b_ptrs = b_ptr + (offs_k[:, <span class="hljs-literal">None</span>] * stride_bk + offs_bn[<span class="hljs-literal">None</span>, :] * stride_bn)
+
+            a = tl.load(a_ptrs, mask=offs_k_for_mask[<span class="hljs-literal">None</span>, :] &lt; K - ki * BLOCK_SIZE_K, other=<span class="hljs-number">0.0</span>)
+            b = tl.load(b_ptrs, mask=offs_k_for_mask[:, <span class="hljs-literal">None</span>] &lt; K - ki * BLOCK_SIZE_K, other=<span class="hljs-number">0.0</span>)
+            accumulator = tl.dot(a, b, accumulator)
+
+        tile_id_c += NUM_SMS
+        pid_m, pid_n = _compute_pid(tile_id_c, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+        offs_cm = pid_m * BLOCK_SIZE_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_M)
+        offs_cn = pid_n * BLOCK_SIZE_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE_N)
+        c_ptrs = c_ptr + stride_cm * offs_cm[:, <span class="hljs-literal">None</span>] + stride_cn * offs_cn[<span class="hljs-literal">None</span>, :]
+        c_mask = (offs_cm[:, <span class="hljs-literal">None</span>] &lt; M) &amp; (offs_cn[<span class="hljs-literal">None</span>, :] &lt; N)
+        <span class="hljs-keyword">if</span> (c_ptr.dtype.element_ty == tl.float8e4nv):
+            c = accumulator.to(tl.float8e4nv)
+        <span class="hljs-keyword">else</span>:
+            c = accumulator.to(tl.float16)
+        tl.store(c_ptrs, c, mask=c_mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_persistent</span>(<span class="hljs-params">a, b</span>):
+    <span class="hljs-comment"># Check constraints.</span>
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">0</span>], <span class="hljs-string">&quot;Incompatible dimensions&quot;</span>
+    <span class="hljs-keyword">assert</span> a.dtype == b.dtype, <span class="hljs-string">&quot;Incompatible dtypes&quot;</span>
+    NUM_SMS = torch.cuda.get_device_properties(<span class="hljs-string">&quot;cuda&quot;</span>).multi_processor_count
+    M, K = a.shape
+    K, N = b.shape
+    dtype = a.dtype
+    <span class="hljs-comment"># Allocates output.</span>
+    c = torch.empty((M, N), device=a.device, dtype=dtype)
+    <span class="hljs-comment"># 1D launch kernel where each block gets its own program.</span>
+    grid = <span class="hljs-keyword">lambda</span> META: (<span class="hljs-built_in">min</span>(NUM_SMS, triton.cdiv(M, META[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>]) * triton.cdiv(N, META[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>])), )
+    matmul_kernel_persistent[grid](
+        a, b, c,  <span class="hljs-comment">#</span>
+        M, N, K,  <span class="hljs-comment">#</span>
+        a.stride(<span class="hljs-number">0</span>), a.stride(<span class="hljs-number">1</span>),  <span class="hljs-comment">#</span>
+        b.stride(<span class="hljs-number">0</span>), b.stride(<span class="hljs-number">1</span>),  <span class="hljs-comment">#</span>
+        c.stride(<span class="hljs-number">0</span>), c.stride(<span class="hljs-number">1</span>),  <span class="hljs-comment">#</span>
+        NUM_SMS=NUM_SMS,  <span class="hljs-comment">#</span>
+    )
+    <span class="hljs-keyword">return</span> c
+</code></pre>
+<hr>
+<h2 id="变体四持久-tma-矩阵乘法与-blackwell-2-cta-变体">变体四：持久 TMA 矩阵乘法与 Blackwell 2-CTA 变体</h2>
+<p><code>matmul_kernel_tma_persistent</code> 将<strong>持久循环调度</strong>、<strong>主机端 TMA 异步搬运</strong>、<strong>Warp Specialization</strong> 以及 <strong>尾声子分块（Epilogue Subtiling）</strong> 四项核心技术融合为一体：</p>
+<ol>
+<li><strong>尾声子分块（<code>EPILOGUE_SUBTILE</code>）</strong>：TMA 写回（<code>c_desc.store</code>）必须先将寄存器/TMEM 中的输出数据暂存（Stage）到共享内存，再由 TMA 引擎异步写入 HBM。若一次性写出完整的 <code>BLOCK_SIZE_M × BLOCK_SIZE_N</code> 块，会占据大量共享内存，挤压主循环多级缓冲的 <code>num_stages</code> 空间。启用 <code>EPILOGUE_SUBTILE=True</code> 后，内核通过 <code>tl.reshape</code> $\to$ <code>tl.permute</code> $\to$ <code>tl.split</code> 将累加器沿 $N$ 维等分为左右两半 <code>acc0</code> 与 <code>acc1</code>（各为 <code>BLOCK_SIZE_M × (BLOCK_SIZE_N // 2)</code>），分两次完成类型转换与 TMA 异步写回，使尾声共享内存占用直接减半。</li>
+<li><strong>Warp Specialization 的架构说明</strong>：代码注释注明，外层循环上的 <code>warp_specialize=WARP_SPECIALIZE</code> 配合 <code>flatten=True</code> 目前仅在 Blackwell 上完整生效；在较旧的 GPU（如 Hopper）上该组合会退回软件流水线（Software Pipelining）。</li>
+<li><strong>Blackwell 2-CTA 协同变体（<code>matmul_kernel_tma_persistent_2cta</code>）</strong>：通过直接复用 <code>matmul_kernel_tma_persistent.fn</code> 并传入 <code>num_ctas=2</code> 的自动调优配置，编译器会将 <code>BLOCK_SIZE_M</code> 自动倍增为 <code>128 * num_ctas = 256</code>，利用 Blackwell 的 2-CTA Cluster 硬件指令让相邻两个 SM 协同计算单个 <code>256 × BN</code> 大分块（共享 $B$ 操作数搬运与协同 MMA）。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_tma_persistent_get_configs</span>(<span class="hljs-params">pre_hook=<span class="hljs-literal">None</span>, num_ctas=<span class="hljs-number">1</span></span>):
+    <span class="hljs-keyword">return</span> [
+        triton.Config(
+            {
+                <span class="hljs-string">&#x27;BLOCK_SIZE_M&#x27;</span>: BM, <span class="hljs-string">&#x27;BLOCK_SIZE_N&#x27;</span>: BN, <span class="hljs-string">&quot;BLOCK_SIZE_K&quot;</span>: BK, <span class="hljs-string">&quot;GROUP_SIZE_M&quot;</span>: <span class="hljs-number">8</span>, <span class="hljs-string">&quot;EPILOGUE_SUBTILE&quot;</span>:
+                SUBTILE
+            }, num_stages=s, num_warps=w, num_ctas=num_ctas, pre_hook=pre_hook)  <span class="hljs-comment">#</span>
+        <span class="hljs-keyword">for</span> BM <span class="hljs-keyword">in</span> [<span class="hljs-number">128</span> * num_ctas]  <span class="hljs-comment">#</span>
+        <span class="hljs-keyword">for</span> BN <span class="hljs-keyword">in</span> [<span class="hljs-number">128</span>, <span class="hljs-number">256</span>]  <span class="hljs-comment">#</span>
+        <span class="hljs-keyword">for</span> BK <span class="hljs-keyword">in</span> [<span class="hljs-number">64</span>, <span class="hljs-number">128</span>]  <span class="hljs-comment">#</span>
+        <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> ([<span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>])  <span class="hljs-comment">#</span>
+        <span class="hljs-keyword">for</span> w <span class="hljs-keyword">in</span> [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]  <span class="hljs-comment">#</span>
+        <span class="hljs-keyword">for</span> SUBTILE <span class="hljs-keyword">in</span> [<span class="hljs-literal">True</span>, <span class="hljs-literal">False</span>]  <span class="hljs-comment">#</span>
+    ]
+
+
+<span class="hljs-meta">@triton.autotune(<span class="hljs-params">
+    configs=matmul_tma_persistent_get_configs(<span class="hljs-params">pre_hook=matmul_tma_set_block_size_hook</span>),
+    key=[<span class="hljs-string">&quot;M&quot;</span>, <span class="hljs-string">&quot;N&quot;</span>, <span class="hljs-string">&quot;K&quot;</span>, <span class="hljs-string">&quot;WARP_SPECIALIZE&quot;</span>],
+</span>)</span>
+<span class="hljs-meta">@triton.jit(<span class="hljs-params">launch_metadata=_matmul_launch_metadata</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_kernel_tma_persistent</span>(<span class="hljs-params">a_desc, b_desc, c_desc,  <span class="hljs-comment">#</span>
+                                 M, N, K,  <span class="hljs-comment">#</span>
+                                 BLOCK_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                                 BLOCK_SIZE_N: tl.constexpr,  <span class="hljs-comment">#</span>
+                                 BLOCK_SIZE_K: tl.constexpr,  <span class="hljs-comment">#</span>
+                                 GROUP_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                                 FP8_OUTPUT: tl.constexpr,  <span class="hljs-comment">#</span>
+                                 EPILOGUE_SUBTILE: tl.constexpr,  <span class="hljs-comment">#</span>
+                                 NUM_SMS: tl.constexpr,  <span class="hljs-comment">#</span>
+                                 WARP_SPECIALIZE: tl.constexpr,  <span class="hljs-comment">#</span>
+                                 </span>):
+    dtype = tl.float8e4nv <span class="hljs-keyword">if</span> FP8_OUTPUT <span class="hljs-keyword">else</span> tl.float16
+    start_pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+    k_tiles = tl.cdiv(K, BLOCK_SIZE_K)
+    num_tiles = num_pid_m * num_pid_n
+
+    tile_id_c = start_pid - NUM_SMS
+    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+
+    <span class="hljs-comment"># Enable warp specialization to leverage async warp scheduling in the GPU.</span>
+    <span class="hljs-comment"># <span class="hljs-doctag">FIXME:</span> This only works on Blackwell right now. On older GPUs, this will</span>
+    <span class="hljs-comment"># use software pipelining.</span>
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(start_pid, num_tiles, NUM_SMS, flatten=<span class="hljs-literal">True</span>, warp_specialize=WARP_SPECIALIZE):
+        pid_m, pid_n = _compute_pid(tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+        offs_am = pid_m * BLOCK_SIZE_M
+        offs_bn = pid_n * BLOCK_SIZE_N
+
+        accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+        <span class="hljs-keyword">for</span> ki <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k_tiles):
+            offs_k = ki * BLOCK_SIZE_K
+            a = a_desc.load([offs_am, offs_k])
+            b = b_desc.load([offs_bn, offs_k])
+            accumulator = tl.dot(a, b.T, accumulator)
+
+        tile_id_c += NUM_SMS
+        pid_m, pid_n = _compute_pid(tile_id_c, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+        offs_am_c = pid_m * BLOCK_SIZE_M
+        offs_bn_c = pid_n * BLOCK_SIZE_N
+
+        <span class="hljs-comment"># Epilogue subtiling is a technique to break our computation and stores into multiple pieces</span>
+        <span class="hljs-comment"># By subtiling we can reduce shared memory consumption by the epilogue and instead use that</span>
+        <span class="hljs-comment"># memory to increase our stage count.</span>
+        <span class="hljs-comment"># In this case we partition the accumulator into 2 BLOCK_SIZE_M x BLOCK_SIZE_N // 2 tensors</span>
+        <span class="hljs-keyword">if</span> EPILOGUE_SUBTILE:
+            acc = tl.reshape(accumulator, (BLOCK_SIZE_M, <span class="hljs-number">2</span>, BLOCK_SIZE_N // <span class="hljs-number">2</span>))
+            acc = tl.permute(acc, (<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>))
+            acc0, acc1 = tl.split(acc)
+            c0 = acc0.to(dtype)
+            c_desc.store([offs_am_c, offs_bn_c], c0)
+            c1 = acc1.to(dtype)
+            c_desc.store([offs_am_c, offs_bn_c + BLOCK_SIZE_N // <span class="hljs-number">2</span>], c1)
+        <span class="hljs-keyword">else</span>:
+            accumulator = accumulator.to(dtype)
+            c_desc.store([offs_am_c, offs_bn_c], accumulator)
+
+
+matmul_kernel_tma_persistent_2cta = triton.autotune(
+    configs=matmul_tma_persistent_get_configs(pre_hook=matmul_tma_set_block_size_hook, num_ctas=<span class="hljs-number">2</span>),
+    key=[<span class="hljs-string">&quot;M&quot;</span>, <span class="hljs-string">&quot;N&quot;</span>, <span class="hljs-string">&quot;K&quot;</span>, <span class="hljs-string">&quot;WARP_SPECIALIZE&quot;</span>],
+)(matmul_kernel_tma_persistent.fn)
+</code></pre>
+<hr>
+<h2 id="变体五blackwell-clc-硬件动态持久-tmacluster-launch-control">变体五：Blackwell CLC 硬件动态持久 TMA（Cluster Launch Control）</h2>
+<p>在传统手写持久内核（如变体三、四）中，开发者必须将启动网格缩减为 <code>NUM_SMS</code> 并手动维护静态跨步循环（<code>start_pid, num_tiles, NUM_SMS</code>）与双计数器 <code>tile_id_c</code>。而在 <strong>Blackwell（SM100+）</strong> 架构上，硬件新增了 <strong>Cluster Launch Control（CLC）</strong> 机制：</p>
+<ul>
+<li>开发者在 <code>matmul_kernel_tma_clc</code> 中只需编写简洁的<strong>单 Tile 内核代码</strong>，并在主机端保持完整的逻辑网格大小 <code>(num_pid_m * num_pid_n, )</code>；</li>
+<li>在内核启动时传入编译/启动选项 <code>clc=True</code>，Triton 编译器便会自动将该单 Tile 内核包裹进由硬件 CLC 驱动的持久化调度循环中——常驻 SM 的 CTA 通过异步取消尚未发射的待调度 CTA 块来动态“窃取”下一个 <code>tile_id</code>，既保留了持久内核的跨 Tile 流水线收益，又实现了动态负载均衡与极简的内核源码。</li>
+</ul>
+<p>本节后半部分还给出了变体四的主机端封装函数 <code>matmul_tma_persistent</code>。注意当 <code>num_ctas=2</code> 时，每个逻辑程序实例（2-CTA Cluster）需要同时占用 2 个物理 SM，因此持久并发实例数必须除以 <code>num_ctas</code>：<code>NUM_SMS = multi_processor_count // num_ctas</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Blackwell-only CLC scheduling keeps the full logical grid. The clc=True</span>
+<span class="hljs-comment"># launch option makes the compiler wrap this one-tile kernel in the persistent</span>
+<span class="hljs-comment"># CLC scheduling loop.</span>
+<span class="hljs-meta">@triton.autotune(<span class="hljs-params">
+    configs=matmul_tma_persistent_get_configs(<span class="hljs-params">pre_hook=matmul_tma_set_block_size_hook</span>),
+    key=[<span class="hljs-string">&quot;M&quot;</span>, <span class="hljs-string">&quot;N&quot;</span>, <span class="hljs-string">&quot;K&quot;</span>, <span class="hljs-string">&quot;WARP_SPECIALIZE&quot;</span>],
+</span>)</span>
+<span class="hljs-meta">@triton.jit(<span class="hljs-params">launch_metadata=_matmul_launch_metadata</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_kernel_tma_clc</span>(<span class="hljs-params">a_desc, b_desc, c_desc,  <span class="hljs-comment">#</span>
+                          M, N, K,  <span class="hljs-comment">#</span>
+                          BLOCK_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                          BLOCK_SIZE_N: tl.constexpr,  <span class="hljs-comment">#</span>
+                          BLOCK_SIZE_K: tl.constexpr,  <span class="hljs-comment">#</span>
+                          GROUP_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+                          FP8_OUTPUT: tl.constexpr,  <span class="hljs-comment">#</span>
+                          EPILOGUE_SUBTILE: tl.constexpr,  <span class="hljs-comment">#</span>
+                          WARP_SPECIALIZE: tl.constexpr,  <span class="hljs-comment">#</span>
+                          </span>):
+    dtype = tl.float8e4nv <span class="hljs-keyword">if</span> FP8_OUTPUT <span class="hljs-keyword">else</span> tl.float16
+
+    tile_id = tl.program_id(axis=<span class="hljs-number">0</span>)
+    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+    k_tiles = tl.cdiv(K, BLOCK_SIZE_K)
+
+    group_id = tile_id // num_pid_in_group
+    first_pid_m = group_id * GROUP_SIZE_M
+    group_size_m = <span class="hljs-built_in">min</span>(num_pid_m - first_pid_m, GROUP_SIZE_M)
+    pid_m = first_pid_m + (tile_id % group_size_m)
+    pid_n = (tile_id % num_pid_in_group) // group_size_m
+
+    offs_am = pid_m * BLOCK_SIZE_M
+    offs_bn = pid_n * BLOCK_SIZE_N
+    accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+
+    <span class="hljs-keyword">for</span> ki <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(k_tiles, warp_specialize=WARP_SPECIALIZE):
+        offs_k = ki * BLOCK_SIZE_K
+        a = a_desc.load([offs_am, offs_k])
+        b = b_desc.load([offs_bn, offs_k])
+        accumulator = tl.dot(a, b.T, accumulator)
+
+    <span class="hljs-comment"># Epilogue subtiling is a technique to break our computation and stores into multiple pieces</span>
+    <span class="hljs-comment"># By subtiling we can reduce shared memory consumption by the epilogue and instead use that</span>
+    <span class="hljs-comment"># memory to increase our stage count.</span>
+    <span class="hljs-comment"># In this case we partition the accumulator into 2 BLOCK_SIZE_M x BLOCK_SIZE_N // 2 tensors</span>
+    <span class="hljs-keyword">if</span> EPILOGUE_SUBTILE:
+        acc = tl.reshape(accumulator, (BLOCK_SIZE_M, <span class="hljs-number">2</span>, BLOCK_SIZE_N // <span class="hljs-number">2</span>))
+        acc = tl.permute(acc, (<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>))
+        acc0, acc1 = tl.split(acc)
+        c0 = acc0.to(dtype)
+        c_desc.store([offs_am, offs_bn], c0)
+        c1 = acc1.to(dtype)
+        c_desc.store([offs_am, offs_bn + BLOCK_SIZE_N // <span class="hljs-number">2</span>], c1)
+    <span class="hljs-keyword">else</span>:
+        accumulator = accumulator.to(dtype)
+        c_desc.store([offs_am, offs_bn], accumulator)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_tma_clc</span>(<span class="hljs-params">a, b, warp_specialize: <span class="hljs-built_in">bool</span></span>):
+    <span class="hljs-keyword">assert</span> HAS_TMA_CLC, <span class="hljs-string">&quot;CLC TMA requires an NVIDIA SM100+ GPU with tensor descriptor support&quot;</span>
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">1</span>], <span class="hljs-string">&quot;Incompatible dimensions&quot;</span>  <span class="hljs-comment"># b is transposed</span>
+    <span class="hljs-keyword">assert</span> a.dtype == b.dtype, <span class="hljs-string">&quot;Incompatible dtypes&quot;</span>
+
+    M, K = a.shape
+    N, K = b.shape
+    dtype = a.dtype
+    c = torch.empty((M, N), device=a.device, dtype=dtype)
+
+    dummy_block = [<span class="hljs-number">1</span>, <span class="hljs-number">1</span>]
+    a_desc = TensorDescriptor.from_tensor(a, dummy_block)
+    b_desc = TensorDescriptor.from_tensor(b, dummy_block)
+    c_desc = TensorDescriptor.from_tensor(c, dummy_block)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">grid</span>(<span class="hljs-params">META</span>):
+        <span class="hljs-keyword">return</span> (triton.cdiv(M, META[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>]) * triton.cdiv(N, META[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>]), )
+
+    matmul_kernel_tma_clc[grid](
+        a_desc, b_desc, c_desc,  <span class="hljs-comment">#</span>
+        M, N, K,  <span class="hljs-comment">#</span>
+        FP8_OUTPUT=dtype == torch.float8_e4m3fn,  <span class="hljs-comment">#</span>
+        WARP_SPECIALIZE=warp_specialize,  <span class="hljs-comment">#</span>
+        clc=<span class="hljs-literal">True</span>,  <span class="hljs-comment">#</span>
+    )
+    <span class="hljs-keyword">return</span> c
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_tma_persistent</span>(<span class="hljs-params">a, b, warp_specialize: <span class="hljs-built_in">bool</span>, num_ctas=<span class="hljs-number">1</span></span>):
+    <span class="hljs-keyword">assert</span> num_ctas <span class="hljs-keyword">in</span> (<span class="hljs-number">1</span>, <span class="hljs-number">2</span>)
+    <span class="hljs-keyword">assert</span> num_ctas == <span class="hljs-number">1</span> <span class="hljs-keyword">or</span> HAS_TWO_CTA, <span class="hljs-string">&quot;Two-CTA TMA requires Blackwell&quot;</span>
+    <span class="hljs-comment"># Check constraints.</span>
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">1</span>], <span class="hljs-string">&quot;Incompatible dimensions&quot;</span>  <span class="hljs-comment"># b is transposed</span>
+    <span class="hljs-keyword">assert</span> a.dtype == b.dtype, <span class="hljs-string">&quot;Incompatible dtypes&quot;</span>
+
+    M, K = a.shape
+    N, K = b.shape
+    dtype = a.dtype
+
+    c = torch.empty((M, N), device=a.device, dtype=dtype)
+
+    NUM_SMS = torch.cuda.get_device_properties(<span class="hljs-string">&quot;cuda&quot;</span>).multi_processor_count // num_ctas
+
+    <span class="hljs-comment"># A dummy block value that will be overwritten when we have the real block size</span>
+    dummy_block = [<span class="hljs-number">1</span>, <span class="hljs-number">1</span>]
+    a_desc = TensorDescriptor.from_tensor(a, dummy_block)
+    b_desc = TensorDescriptor.from_tensor(b, dummy_block)
+    c_desc = TensorDescriptor.from_tensor(c, dummy_block)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">grid</span>(<span class="hljs-params">META</span>):
+        BLOCK_M = META[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>]
+        BLOCK_N = META[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>]
+        <span class="hljs-keyword">return</span> (<span class="hljs-built_in">min</span>(
+            NUM_SMS,
+            triton.cdiv(M, BLOCK_M) * triton.cdiv(N, BLOCK_N),
+        ), )
+
+    kernel = matmul_kernel_tma_persistent_2cta <span class="hljs-keyword">if</span> num_ctas == <span class="hljs-number">2</span> <span class="hljs-keyword">else</span> matmul_kernel_tma_persistent
+    kernel[grid](
+        a_desc, b_desc, c_desc,  <span class="hljs-comment">#</span>
+        M, N, K,  <span class="hljs-comment">#</span>
+        FP8_OUTPUT=dtype == torch.float8_e4m3fn,  <span class="hljs-comment">#</span>
+        NUM_SMS=NUM_SMS,  <span class="hljs-comment">#</span>
+        WARP_SPECIALIZE=warp_specialize,  <span class="hljs-comment">#</span>
+    )
+    <span class="hljs-keyword">return</span> c
+</code></pre>
+<hr>
+<h2 id="变体六设备端张量描述符持久矩阵乘法device-side-tlmaketensordescriptor">变体六：设备端张量描述符持久矩阵乘法（Device-Side <code>tl.make_tensor_descriptor</code>）</h2>
+<p>主机端构建 <code>TensorDescriptor</code> 虽然避免了设备端创建开销，但在面对动态形状、MoE 分组矩阵或需配合 <code>torch.compile</code> 图捕获等场景时，主机端需要依赖 <code>pre_hook</code> 修改描述符对象。<code>matmul_kernel_descriptor_persistent</code> 展示了另一种更灵活的范式——直接向内核传入普通张量指针 <code>a_ptr, b_ptr, c_ptr</code>，并在设备端内核序幕内通过 <code>tl.make_tensor_descriptor</code> 构造 TMA 描述符：</p>
+<ol>
+<li><strong>自定义全局内存分配器（<code>triton.set_allocator</code>）</strong>：设备端构造的 TMA 张量映射表（<code>CUtensorMap</code>）需要驻留在全局显存缓冲区中。主机端 <code>matmul_descriptor_persistent</code> 通过 <code>triton.set_allocator(alloc_fn)</code> 注册一个基于 <code>torch.empty(..., dtype=torch.int8)</code> 的分配回调，供 Triton 运行时在发射内核前分配暂存缓冲区。</li>
+<li><strong>Hopper 与 Blackwell 的 <code>FLATTEN</code> 兼容性处理</strong>：在 Hopper 上启用 <code>warp_specialize=True</code> 时，当前编译器不支持同时开启循环展平（<code>flatten=True</code>），因此主机端设置 <code>flatten = False if (warp_specialize and is_hopper()) else True</code>。</li>
+<li><strong>早期配置剪枝（<code>prune_invalid_configs</code>）</strong>：通过 <code>@triton.autotune(..., prune_configs_by={'early_config_prune': prune_invalid_configs})</code> 过滤掉 <code>FLATTEN=False</code> 且 <code>EPILOGUE_SUBTILE=True</code> 的不兼容配置组合，防止编译或调优失败。</li>
+<li><strong>无需 <code>pre_hook</code></strong>：由于 <code>block_shape</code> 直接在设备端内核中由 <code>tl.constexpr</code> 参数确定，因此不再需要 <code>matmul_tma_set_block_size_hook</code>。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">prune_invalid_configs</span>(<span class="hljs-params">configs, named_args, **kwargs</span>):
+    FLATTEN = kwargs[<span class="hljs-string">&quot;FLATTEN&quot;</span>]
+    <span class="hljs-comment"># Filter out configs where EPILOGUE_SUBTILE is true and HOPPER is true</span>
+    <span class="hljs-keyword">return</span> [conf <span class="hljs-keyword">for</span> conf <span class="hljs-keyword">in</span> configs <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> (conf.kwargs.get(<span class="hljs-string">&quot;EPILOGUE_SUBTILE&quot;</span>, <span class="hljs-literal">True</span>) <span class="hljs-keyword">and</span> FLATTEN <span class="hljs-keyword">is</span> <span class="hljs-literal">False</span>)]
+
+
+<span class="hljs-meta">@triton.autotune(<span class="hljs-params">configs=matmul_tma_persistent_get_configs(<span class="hljs-params"></span>), key=[<span class="hljs-string">&quot;M&quot;</span>, <span class="hljs-string">&quot;N&quot;</span>, <span class="hljs-string">&quot;K&quot;</span>, <span class="hljs-string">&quot;WARP_SPECIALIZE&quot;</span>, <span class="hljs-string">&quot;FLATTEN&quot;</span>],
+                 prune_configs_by={<span class="hljs-string">&#x27;early_config_prune&#x27;</span>: prune_invalid_configs}</span>)</span>
+<span class="hljs-meta">@triton.jit(<span class="hljs-params">launch_metadata=_matmul_launch_metadata</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_kernel_descriptor_persistent</span>(<span class="hljs-params">
+    a_ptr,
+    b_ptr,
+    c_ptr,  <span class="hljs-comment">#</span>
+    M,
+    N,
+    K,  <span class="hljs-comment">#</span>
+    BLOCK_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+    BLOCK_SIZE_N: tl.constexpr,  <span class="hljs-comment">#</span>
+    BLOCK_SIZE_K: tl.constexpr,  <span class="hljs-comment">#</span>
+    GROUP_SIZE_M: tl.constexpr,  <span class="hljs-comment">#</span>
+    EPILOGUE_SUBTILE: tl.constexpr,  <span class="hljs-comment">#</span>
+    NUM_SMS: tl.constexpr,  <span class="hljs-comment">#</span>
+    WARP_SPECIALIZE: tl.constexpr,  <span class="hljs-comment">#</span>
+    FLATTEN: tl.constexpr,
+</span>):
+    <span class="hljs-comment"># Matmul using TMA and device-side descriptor creation</span>
+    dtype = c_ptr.dtype.element_ty
+    start_pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+    k_tiles = tl.cdiv(K, BLOCK_SIZE_K)
+    num_tiles = num_pid_m * num_pid_n
+
+    a_desc = tl.make_tensor_descriptor(
+        a_ptr,
+        shape=[M, K],
+        strides=[K, <span class="hljs-number">1</span>],
+        block_shape=[BLOCK_SIZE_M, BLOCK_SIZE_K],
+    )
+    b_desc = tl.make_tensor_descriptor(
+        b_ptr,
+        shape=[N, K],
+        strides=[K, <span class="hljs-number">1</span>],
+        block_shape=[BLOCK_SIZE_N, BLOCK_SIZE_K],
+    )
+    c_desc = tl.make_tensor_descriptor(
+        c_ptr,
+        shape=[M, N],
+        strides=[N, <span class="hljs-number">1</span>],
+        block_shape=[BLOCK_SIZE_M, BLOCK_SIZE_N <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> EPILOGUE_SUBTILE <span class="hljs-keyword">else</span> BLOCK_SIZE_N // <span class="hljs-number">2</span>],
+    )
+
+    <span class="hljs-comment"># tile_id_c is used in the epilogue to break the dependency between</span>
+    <span class="hljs-comment"># the prologue and the epilogue</span>
+    tile_id_c = start_pid - NUM_SMS
+    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(start_pid, num_tiles, NUM_SMS, flatten=FLATTEN, warp_specialize=WARP_SPECIALIZE):
+        pid_m, pid_n = _compute_pid(tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+        offs_am = pid_m * BLOCK_SIZE_M
+        offs_bn = pid_n * BLOCK_SIZE_N
+
+        accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+        <span class="hljs-keyword">for</span> ki <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k_tiles):
+            offs_k = ki * BLOCK_SIZE_K
+            a = a_desc.load([offs_am, offs_k])
+            b = b_desc.load([offs_bn, offs_k])
+            accumulator = tl.dot(a, b.T, accumulator)
+
+        tile_id_c += NUM_SMS
+        pid_m, pid_n = _compute_pid(tile_id_c, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+        offs_cm = pid_m * BLOCK_SIZE_M
+        offs_cn = pid_n * BLOCK_SIZE_N
+
+        <span class="hljs-keyword">if</span> EPILOGUE_SUBTILE:
+            acc = tl.reshape(accumulator, (BLOCK_SIZE_M, <span class="hljs-number">2</span>, BLOCK_SIZE_N // <span class="hljs-number">2</span>))
+            acc = tl.permute(acc, (<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>))
+            acc0, acc1 = tl.split(acc)
+            c0 = acc0.to(dtype)
+            c_desc.store([offs_cm, offs_cn], c0)
+            c1 = acc1.to(dtype)
+            c_desc.store([offs_cm, offs_cn + BLOCK_SIZE_N // <span class="hljs-number">2</span>], c1)
+        <span class="hljs-keyword">else</span>:
+            c = accumulator.to(dtype)
+            c_desc.store([offs_cm, offs_cn], c)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_descriptor_persistent</span>(<span class="hljs-params">a, b, warp_specialize: <span class="hljs-built_in">bool</span></span>):
+    <span class="hljs-comment"># Check constraints.</span>
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">1</span>], <span class="hljs-string">&quot;Incompatible dimensions&quot;</span>  <span class="hljs-comment"># b is transposed</span>
+    <span class="hljs-keyword">assert</span> a.dtype == b.dtype, <span class="hljs-string">&quot;Incompatible dtypes&quot;</span>
+
+    M, K = a.shape
+    N, K = b.shape
+    dtype = a.dtype
+
+    c = torch.empty((M, N), device=a.device, dtype=dtype)
+    NUM_SMS = torch.cuda.get_device_properties(<span class="hljs-string">&quot;cuda&quot;</span>).multi_processor_count
+
+    <span class="hljs-comment"># TMA descriptors require a global memory allocation</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">alloc_fn</span>(<span class="hljs-params">size: <span class="hljs-built_in">int</span>, alignment: <span class="hljs-built_in">int</span>, stream: <span class="hljs-type">Optional</span>[<span class="hljs-built_in">int</span>]</span>):
+        <span class="hljs-keyword">return</span> torch.empty(size, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.int8)
+
+    triton.set_allocator(alloc_fn)
+
+    <span class="hljs-comment"># Hopper warpspec doesn&#x27;t work with flatten</span>
+    flatten = <span class="hljs-literal">False</span> <span class="hljs-keyword">if</span> (warp_specialize <span class="hljs-keyword">and</span> is_hopper()) <span class="hljs-keyword">else</span> <span class="hljs-literal">True</span>
+    grid = <span class="hljs-keyword">lambda</span> META: (<span class="hljs-built_in">min</span>(NUM_SMS, triton.cdiv(M, META[<span class="hljs-string">&quot;BLOCK_SIZE_M&quot;</span>]) * triton.cdiv(N, META[<span class="hljs-string">&quot;BLOCK_SIZE_N&quot;</span>])), )
+    matmul_kernel_descriptor_persistent[grid](
+        a,
+        b,
+        c,  <span class="hljs-comment">#</span>
+        M,
+        N,
+        K,  <span class="hljs-comment">#</span>
+        NUM_SMS=NUM_SMS,  <span class="hljs-comment">#</span>
+        WARP_SPECIALIZE=warp_specialize,  <span class="hljs-comment">#</span>
+        FLATTEN=flatten,
+    )
+    <span class="hljs-keyword">return</span> c
+</code></pre>
+<hr>
+<h2 id="基线封装数值验证与-proton-性能基准测试">基线封装、数值验证与 Proton 性能基准测试</h2>
+<p>脚本最后一部分构建了完整的验证与评测框架：</p>
+<ol>
+<li><strong>厂商 BLAS 与 PyTorch 基线</strong>：<code>device_blas_matmul</code> 调用 <code>CublasLt</code> / <code>HipblasLt</code>，<code>torch_matmul</code> 调用 <code>torch.matmul(a, b.T)</code>，两者均通过 <code>proton.scope(...)</code> 手动标注相同的 <code>bytes</code> 与 <code>flops</code> 元数据，以便与带 <code>launch_metadata</code> 的 Triton 内核在同一张 Hatchet 剖析树中横向对比。</li>
+<li><strong>输入布局统一处理</strong>：基准与验证函数统一将 <code>b</code> 构造为 <code>(N, K)</code> 的连续内存张量（<code>b = b.T.contiguous()</code>）。对于需要 <code>(K, N)</code> 形状的指针版内核（<code>matmul</code>、<code>matmul_persistent</code>），传入零拷贝转置视图 <code>b.T</code>（列主序，即 <code>stride_bk=1, stride_bn=K</code>）；对于 TMA 类内核、cuBLAS 与 <code>torch_matmul</code>，直接传入 <code>(N, K)</code> 连续张量 <code>b</code>。</li>
+<li><strong>双规模数值验证（<code>validate</code>）</strong>：
+<ul>
+<li>先验证 <code>(32, 32, 32)</code> 小矩阵——其维度远小于 <code>BLOCK_SIZE_M=128</code>，专门用于检验各内核与 TMA 硬件的越界补零/丢弃边界逻辑；</li>
+<li>再验证 <code>(8192, 8192, K)</code> 大矩阵，以 <code>naive_result</code> 为参考，在 <code>atol=1.0</code>（适配 FP8/FP16 大 $K$ 累加误差）下逐一核对全部支持的内核与 <code>warp_specialize</code> 开关组合（Hopper 上跳过主机端描述符的 <code>warp_specialize=True</code> 组合）。</li>
+</ul>
+</li>
+<li><strong>Proton 性能剖析与树形输出</strong>：<code>bench_fn</code> 先执行 <code>warmup_reps=10000</code> 次预热（同时完成 Autotune 搜索），再在 <code>proton_context()</code> 激活期内执行 <code>reps=10000</code> 次正式测量，最后由 <code>show_profile</code> 解析 <code>matmul.hatchet</code> 并打印各内核的 <code>tflop16/s</code>（或 <code>tflop8/s</code>）与 <code>time/ms</code> 指标树。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">device_blas_matmul</span>(<span class="hljs-params">a, b</span>):
+    <span class="hljs-comment"># Check constraints.</span>
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">1</span>], <span class="hljs-string">&quot;Incompatible dimensions&quot;</span>  <span class="hljs-comment"># b is transposed</span>
+    M, K = a.shape
+    N, K = b.shape
+    dtype = a.dtype
+    c = torch.empty((M, N), device=a.device, dtype=dtype)
+    bytes_per_elem = a.element_size()
+    flops_str = <span class="hljs-string">f&quot;flops<span class="hljs-subst">{bytes_per_elem * <span class="hljs-number">8</span>}</span>&quot;</span>
+    blas_name = device_blas_name()
+    <span class="hljs-keyword">with</span> proton.scope(<span class="hljs-string">f&quot;<span class="hljs-subst">{blas_name}</span> [M=<span class="hljs-subst">{M}</span>, N=<span class="hljs-subst">{N}</span>, K=<span class="hljs-subst">{K}</span>]&quot;</span>,
+                      {<span class="hljs-string">&quot;bytes&quot;</span>: bytes_per_elem * (M * K + N * K + M * N), flops_str: <span class="hljs-number">2.</span> * M * N * K}):
+        device_blas.matmul(a, b, c)
+    <span class="hljs-keyword">return</span> c
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">torch_matmul</span>(<span class="hljs-params">a, b</span>):
+    M, K = a.shape
+    N, K = b.shape
+    bytes_per_elem = a.element_size()
+    flops_str = <span class="hljs-string">f&quot;flops<span class="hljs-subst">{bytes_per_elem * <span class="hljs-number">8</span>}</span>&quot;</span>
+    <span class="hljs-keyword">with</span> proton.scope(<span class="hljs-string">f&quot;torch [M=<span class="hljs-subst">{M}</span>, N=<span class="hljs-subst">{N}</span>, K=<span class="hljs-subst">{K}</span>]&quot;</span>,
+                      {<span class="hljs-string">&quot;bytes&quot;</span>: bytes_per_elem * (M * K + N * K + M * N), flops_str: <span class="hljs-number">2.</span> * M * N * K}):
+        c = torch.matmul(a, b.T)
+    <span class="hljs-keyword">return</span> c
+
+
+<span class="hljs-meta">@contextmanager</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">proton_context</span>():
+    proton.activate(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">try</span>:
+        <span class="hljs-keyword">yield</span>
+    <span class="hljs-keyword">finally</span>:
+        proton.deactivate(<span class="hljs-number">0</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_fn</span>(<span class="hljs-params">label, reps, warmup_reps, fn, *args</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Benchmarking <span class="hljs-subst">{label}</span>: ...&quot;</span>, end=<span class="hljs-string">&quot;&quot;</span>)
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(warmup_reps):
+        fn(*args)
+    <span class="hljs-keyword">with</span> proton_context():
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(reps):
+            fn(*args)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\rBenchmarking <span class="hljs-subst">{label}</span>: done&quot;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench</span>(<span class="hljs-params">K, dtype, reps=<span class="hljs-number">10000</span>, warmup_reps=<span class="hljs-number">10000</span></span>):
+    M = <span class="hljs-number">8192</span>
+    N = <span class="hljs-number">8192</span>
+    a = torch.randn((M, K), device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16).to(dtype)
+    b = torch.randn((K, N), device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16).to(dtype)
+
+    b = b.T.contiguous()
+
+    <span class="hljs-keyword">if</span> device_blas <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+        blas_name = device_blas_name()
+        bench_fn(blas_name, reps, warmup_reps, device_blas_matmul, a, b)
+    <span class="hljs-keyword">if</span> dtype == torch.float16:
+        bench_fn(<span class="hljs-string">&quot;torch&quot;</span>, reps, warmup_reps, torch_matmul, a, b)
+    bench_fn(<span class="hljs-string">&quot;naive&quot;</span>, reps, warmup_reps, matmul, a, b.T)
+    bench_fn(<span class="hljs-string">&quot;persistent&quot;</span>, reps, warmup_reps, matmul_persistent, a, b.T)
+    warp_specialize = [<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>] <span class="hljs-keyword">if</span> HAS_WARP_SPECIALIZE <span class="hljs-keyword">else</span> [<span class="hljs-literal">False</span>]
+    <span class="hljs-keyword">for</span> ws <span class="hljs-keyword">in</span> warp_specialize:
+        ws_str = <span class="hljs-string">&quot;_ws&quot;</span> <span class="hljs-keyword">if</span> ws <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;&quot;</span>
+        <span class="hljs-comment"># disable on-host warpspec on Hopper</span>
+        <span class="hljs-keyword">if</span> HAS_HOST_TENSOR_DESC <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> (is_hopper() <span class="hljs-keyword">and</span> ws):
+            <span class="hljs-keyword">if</span> HAS_TMA_CLC:
+                bench_fn(<span class="hljs-string">f&quot;clc_tma<span class="hljs-subst">{ws_str}</span>&quot;</span>, reps, warmup_reps, <span class="hljs-keyword">lambda</span> a, b: matmul_tma_clc(a, b, ws), a, b)
+            bench_fn(<span class="hljs-string">f&quot;tma_persistent<span class="hljs-subst">{ws_str}</span>&quot;</span>, reps, warmup_reps, <span class="hljs-keyword">lambda</span> a, b: matmul_tma_persistent(a, b, ws), a, b)
+            bench_fn(<span class="hljs-string">f&quot;tma<span class="hljs-subst">{ws_str}</span>&quot;</span>, reps, warmup_reps, <span class="hljs-keyword">lambda</span> a, b: matmul_tma(a, b, ws), a, b)
+        <span class="hljs-keyword">if</span> HAS_TWO_CTA <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> ws:
+            bench_fn(<span class="hljs-string">&quot;tma_persistent_2cta&quot;</span>, reps, warmup_reps,
+                     <span class="hljs-keyword">lambda</span> a, b: matmul_tma_persistent(a, b, <span class="hljs-literal">False</span>, num_ctas=<span class="hljs-number">2</span>), a, b)
+        <span class="hljs-keyword">if</span> HAS_TENSOR_DESC:
+            bench_fn(<span class="hljs-string">f&quot;descriptor_persistent<span class="hljs-subst">{ws_str}</span>&quot;</span>, reps, warmup_reps,
+                     <span class="hljs-keyword">lambda</span> a, b: matmul_descriptor_persistent(a, b, ws), a, b)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">run_test</span>(<span class="hljs-params">expect, fn, a, b, label, enabled=<span class="hljs-literal">True</span></span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;  <span class="hljs-subst">{label}</span>: ...&quot;</span>, end=<span class="hljs-string">&quot;&quot;</span>)
+    <span class="hljs-keyword">if</span> enabled:
+        actual = fn(a, b)
+        passed = torch.allclose(expect, actual.to(expect.dtype), atol=<span class="hljs-number">1.0</span>)
+        icon = <span class="hljs-string">&quot;✅&quot;</span> <span class="hljs-keyword">if</span> passed <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;❌&quot;</span>
+    <span class="hljs-keyword">else</span>:
+        icon = <span class="hljs-string">&quot;⭕&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\r  <span class="hljs-subst">{label}</span>: <span class="hljs-subst">{icon}</span>  &quot;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">validate</span>(<span class="hljs-params">M, N, K, dtype</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{M=}</span>, <span class="hljs-subst">{N=}</span>, <span class="hljs-subst">{K=}</span>, verification naive vs: &quot;</span>)
+    a = torch.randn((M, K), device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16).to(dtype)
+    b = torch.randn((K, N), device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16).to(dtype)
+    b = b.T.contiguous()
+
+    naive_result = matmul(a, b.T).to(torch.float16)
+    run_test(naive_result, torch_matmul, a, b, <span class="hljs-string">&quot;Torch&quot;</span>, enabled=dtype == torch.float16)
+    run_test(naive_result, device_blas_matmul, a, b, device_blas_name(), enabled=device_blas <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>)
+    run_test(naive_result, matmul_persistent, a, b.T, <span class="hljs-string">&quot;Persistent&quot;</span>)
+    kernels = [
+        (matmul_tma, <span class="hljs-string">&quot;TMA&quot;</span>, HAS_HOST_TENSOR_DESC),
+        (matmul_tma_clc, <span class="hljs-string">&quot;CLC TMA&quot;</span>, HAS_TMA_CLC),
+        (matmul_tma_persistent, <span class="hljs-string">&quot;TMA Persistent&quot;</span>, HAS_HOST_TENSOR_DESC),
+        (<span class="hljs-keyword">lambda</span> a, b, ws: matmul_tma_persistent(a, b, ws, num_ctas=<span class="hljs-number">2</span>), <span class="hljs-string">&quot;TMA Persistent two-CTA&quot;</span>, HAS_TWO_CTA),
+        (matmul_descriptor_persistent, <span class="hljs-string">&quot;Tensor Descriptor Persistent&quot;</span>, HAS_TENSOR_DESC),
+    ]
+    warp_specialize = [<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>] <span class="hljs-keyword">if</span> HAS_WARP_SPECIALIZE <span class="hljs-keyword">else</span> [<span class="hljs-literal">False</span>]
+
+    <span class="hljs-keyword">for</span> (kernel, label, enabled), warp_specialize <span class="hljs-keyword">in</span> itertools.product(kernels, warp_specialize):
+        label = <span class="hljs-string">f&quot;<span class="hljs-subst">{label}</span> (warp_specialize=<span class="hljs-subst">{warp_specialize}</span>)&quot;</span>
+        <span class="hljs-comment"># skip if hopper and warp_specialize and not on-device</span>
+        skipped = is_hopper() <span class="hljs-keyword">and</span> warp_specialize <span class="hljs-keyword">and</span> kernel != matmul_descriptor_persistent
+        enabled = enabled <span class="hljs-keyword">and</span> (<span class="hljs-keyword">not</span> warp_specialize <span class="hljs-keyword">or</span> HAS_TENSOR_DESC) <span class="hljs-keyword">and</span> (<span class="hljs-keyword">not</span> skipped)
+        run_test(naive_result, <span class="hljs-keyword">lambda</span> a, b: kernel(a, b, warp_specialize), a, b, label, enabled)
+    <span class="hljs-built_in">print</span>()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">show_profile</span>(<span class="hljs-params">precision, profile_name</span>):
+    <span class="hljs-keyword">import</span> triton.profiler.viewer <span class="hljs-keyword">as</span> proton_viewer
+    metric_names = [<span class="hljs-string">&quot;time/ms&quot;</span>]
+    <span class="hljs-keyword">if</span> precision == <span class="hljs-string">&#x27;fp8&#x27;</span>:
+        metric_names = [<span class="hljs-string">&quot;tflop8/s&quot;</span>] + metric_names
+    <span class="hljs-keyword">elif</span> precision == <span class="hljs-string">&#x27;fp16&#x27;</span>:
+        metric_names = [<span class="hljs-string">&quot;tflop16/s&quot;</span>] + metric_names
+    file_name = <span class="hljs-string">f&quot;<span class="hljs-subst">{profile_name}</span>.hatchet&quot;</span>
+    tree, metrics = proton_viewer.parse(metric_names, file_name)
+    proton_viewer.print_tree(tree, metrics)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(<span class="hljs-string">&quot;-K&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, required=<span class="hljs-literal">False</span>, default=<span class="hljs-number">512</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--K_range&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, nargs=<span class="hljs-number">2</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--K_step&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, default=<span class="hljs-number">512</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--prec&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">str</span>, choices=[<span class="hljs-string">&quot;fp8&quot;</span>, <span class="hljs-string">&quot;fp16&quot;</span>], default=<span class="hljs-string">&quot;fp16&quot;</span>)
+    args = parser.parse_args()
+
+    <span class="hljs-keyword">if</span> args.prec == <span class="hljs-string">&#x27;fp8&#x27;</span> <span class="hljs-keyword">and</span> (<span class="hljs-keyword">not</span> <span class="hljs-built_in">hasattr</span>(torch, <span class="hljs-string">&quot;float8_e4m3fn&quot;</span>) <span class="hljs-keyword">or</span> <span class="hljs-keyword">not</span> is_cuda()):
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;This example requires CUDA/HIP with fp8 support.&quot;</span>)
+    <span class="hljs-keyword">else</span>:
+        dtype = torch.float8_e4m3fn <span class="hljs-keyword">if</span> args.prec == <span class="hljs-string">&#x27;fp8&#x27;</span> <span class="hljs-keyword">else</span> torch.float16
+
+        <span class="hljs-keyword">if</span> args.K <span class="hljs-keyword">and</span> args.K_range <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+            args.K_range = [args.K, args.K]
+            args.K_step = <span class="hljs-number">1</span>  <span class="hljs-comment"># doesn&#x27;t matter as long as it&#x27;s not 0</span>
+
+        torch.manual_seed(<span class="hljs-number">0</span>)
+
+        validate(<span class="hljs-number">32</span>, <span class="hljs-number">32</span>, <span class="hljs-number">32</span>, dtype)
+        validate(<span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, args.K_range[<span class="hljs-number">0</span>], dtype)
+
+        proton.start(<span class="hljs-string">&quot;matmul&quot;</span>, hook=<span class="hljs-string">&quot;triton&quot;</span>)
+        proton.deactivate()
+        <span class="hljs-keyword">for</span> K <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(args.K_range[<span class="hljs-number">0</span>], args.K_range[<span class="hljs-number">1</span>] + <span class="hljs-number">1</span>, args.K_step):
+            bench(K, dtype)
+        proton.finalize()
+        show_profile(args.prec, <span class="hljs-string">&quot;matmul&quot;</span>)
+</code></pre>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../08-grouped-gemm/"><span class="pager-dir">← 上一节 (T08)</span><span class="pager-title">08 分组矩阵乘 Grouped GEMM</span></a>
+        <a class="pager-card next" href="../10-block-scaled-matmul/"><span class="pager-dir">下一节 (T10) →</span><span class="pager-title">10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#教程概述与运行方式">教程概述与运行方式</a></li><li class="toc-h2"><a href="#环境初始化硬件能力探测与-proton-元数据">环境初始化、硬件能力探测与 Proton 元数据</a></li><li class="toc-h2"><a href="#变体一常规指针分块矩阵乘法naive-baseline">变体一：常规指针分块矩阵乘法（Naive Baseline）</a></li><li class="toc-h2"><a href="#变体二主机端-tma-矩阵乘法host-side-tensordescriptor">变体二：主机端 TMA 矩阵乘法（Host-Side TensorDescriptor）</a></li><li class="toc-h2"><a href="#变体三持久矩阵乘法指针版-persistent-matmul">变体三：持久矩阵乘法（指针版 Persistent Matmul）</a></li><li class="toc-h2"><a href="#变体四持久-tma-矩阵乘法与-blackwell-2-cta-变体">变体四：持久 TMA 矩阵乘法与 Blackwell 2-CTA 变体</a></li><li class="toc-h2"><a href="#变体五blackwell-clc-硬件动态持久-tmacluster-launch-control">变体五：Blackwell CLC 硬件动态持久 TMA（Cluster Launch Control）</a></li><li class="toc-h2"><a href="#变体六设备端张量描述符持久矩阵乘法device-side-tlmaketensordescriptor">变体六：设备端张量描述符持久矩阵乘法（Device-Side tl.make_tensor_descriptor）</a></li><li class="toc-h2"><a href="#基线封装数值验证与-proton-性能基准测试">基线封装、数值验证与 Proton 性能基准测试</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

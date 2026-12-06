@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 04：张量内存加速器（TMA）与异步内存屏障（mbarrier） · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="TensorDescriptor 硬件多维越界填充、expect_barrier 字节计数与零地址算术开销拷贝" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../gluon-04-tma/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link active" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G04 · 交互精学版</div>
+        <h1 class="chapter-title">Gluon 04：张量内存加速器（TMA）与异步内存屏障（mbarrier）</h1>
+        <p class="chapter-subtitle">TensorDescriptor 硬件多维越界填充、expect_barrier 字节计数与零地址算术开销拷贝</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../gluon-04-tma/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在 NVIDIA Hopper（SM90）与 Blackwell（SM100）GPU 的底层计算栈中，<strong>TMA（Tensor Memory Accelerator）</strong> 与 <strong>异步内存屏障（<code>mbarrier</code>）</strong> 是连接“全局显存（HBM）高吞吐供给”与“张量核（WGMMA / <code>tcgen05</code>）极限算力”的咽喉枢纽。如果说 Gluon 03 中的 Ampere <code>cp.async</code> 解决了“全局内存到共享内存绕过寄存器文件”的传输路径问题，那么 Gluon 04 引入的 TMA 则进一步把<strong>多维地址计算、越界掩码生成、共享内存 Swizzle 重排与块级 DMA 事务调度</strong>全部从 SIMT 线程束卸载到了专用硬件引擎上。</p>
+<p>本精学指南将从微架构硬件通路、64 位 <code>mbarrier</code> 状态机数学形式化、双代理内存一致性模型与 228 KB 共享内存预算四个维度，彻底打通 Gluon 04 中的每一个底层设计决策与死锁排错根因。</p>
+<hr>
+<h2 id="一系统栈定位从-ldgecpasync-到-tma-的微架构演进">一、系统栈定位：从 <code>LDG.E</code>、<code>cp.async</code> 到 TMA 的微架构演进</h2>
+<p>在 <code>03-async-copy.py</code> 的基准测试中，即便将 <code>cp.async</code> 从双缓冲加深到三缓冲，逐元素加法吞吐率仍停滞在 <code>4.20 TB/s</code>。其根本原因并非仅受 HBM 带宽限制，而是 <strong>SIMT 线程级寻址开销与寄存器压力</strong> 锁死了单 CTA 的有效分块尺寸（被迫停留在 <code>[32, 64]</code>）与发射效率。</p>
+<p>下表对比了三代全局访存机制在硬件执行模型、寄存器占用、指令发射密度与同步原语上的本质差异：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">传统 <code>LDG.E</code> / <code>STG.E</code>（Gluon 01–02）</th>
+<th style="text-align:left">Ampere <code>cp.async</code>（Gluon 03）</th>
+<th style="text-align:left">Hopper / Blackwell <strong>TMA</strong>（Gluon 04）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>底层 PTX 指令</strong></td>
+<td style="text-align:left"><code>ld.global</code> / <code>st.global</code></td>
+<td style="text-align:left"><code>cp.async.ca</code> / <code>cp.async.cg</code></td>
+<td style="text-align:left"><code>cp.async.bulk.tensor.{1d..5d}</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>数据通路</strong></td>
+<td style="text-align:left">HBM $\leftrightarrow$ L1/L2 $\leftrightarrow$ <strong>寄存器文件</strong></td>
+<td style="text-align:left">HBM $\to$ L2 $\to$ <strong>SMEM</strong>（仅支持读；写仍需 <code>STG</code>）</td>
+<td style="text-align:left">HBM $\leftrightarrow$ L2 $\leftrightarrow$ <strong>SMEM</strong>（<strong>读写双向直通</strong>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>指令发射粒度</strong></td>
+<td style="text-align:left">128 线程（4 Warp）逐元素/逐向量并发发射</td>
+<td style="text-align:left">128 线程（4 Warp）各自计算地址与掩码并发发射</td>
+<td style="text-align:left"><strong>单选定线程（Single Elected Thread）</strong> 发射 1 条标量坐标指令搬运整块 Tile</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>64 位地址与掩码开销</strong></td>
+<td style="text-align:left">每个线程持有大量 64 位基址+偏移寄存器与谓词掩码</td>
+<td style="text-align:left">与 <code>LDG</code> 相同，128 线程均需执行地址算术与 <code>mask</code> 判定</td>
+<td style="text-align:left"><strong>零线程级地址算术</strong>；基址/步长/边界封装在 64B <code>CUtensorMap</code> 中</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>越界处理</strong></td>
+<td style="text-align:left">软件显式计算 <code>mask = (x &lt; M) &amp; (y &lt; N)</code> 谓词</td>
+<td style="text-align:left">软件显式传入 <code>mask</code> 与 <code>src-size</code></td>
+<td style="text-align:left"><strong>硬件自动越界补零（Load）与越界静默丢弃（Store）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SMEM Swizzle</strong></td>
+<td style="text-align:left">软件计算异或地址或由编译器展开</td>
+<td style="text-align:left">需按 <code>SwizzledSharedLayout</code> 逐线程计算 SMEM 偏移</td>
+<td style="text-align:left"><strong>硬件传输途中自动完成 32B/64B/128B Swizzle</strong> 直入 <code>NVMMASharedLayout</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>完成追踪机制</strong></td>
+<td style="text-align:left">寄存器记分牌（Scoreboard）阻塞</td>
+<td style="text-align:left">异步拷贝提交组（<code>commit_group</code> / <code>wait_group</code>）</td>
+<td style="text-align:left">读：<strong><code>mbarrier</code> 事务字节计数 + 相位位</strong>；写：<strong>独立 <code>tma.store_wait</code> 提交组</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>内存一致性代理</strong></td>
+<td style="text-align:left">统一 Generic Proxy</td>
+<td style="text-align:left">Generic Proxy + <code>wait_group</code></td>
+<td style="text-align:left"><strong>Async Proxy $\leftrightarrow$ Generic Proxy 双代理分离</strong>，需显式 <code>fence_async_shared()</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="量化推导128-线程-cpasync-与单线程-tma-的发射与寄存器账本">量化推导：128 线程 <code>cp.async</code> 与单线程 TMA 的发射与寄存器账本</h3>
+<p>以本教程中 <code>XBLOCK = 32, YBLOCK = 64</code> 的 <code>float32</code> 分块（共 $2048$ 个元素，$8192\text{ B}$）为例，在 <code>num_warps = 4</code>（$128$ 个线程）的 <code>BlockedLayout([1, 1], [1, 32], [1, 4], [1, 0])</code> 配置下：</p>
+<ul>
+<li><strong>每个线程负责元素数</strong>：$2048 / 128 = 16$ 个元素。</li>
+<li><strong>使用 <code>cp.async</code> 时</strong>：每个线程为了发起 <code>A</code>、<code>B</code> 两张表的异步加载与 <code>C</code> 表的 <code>STG</code> 存储，必须计算并维持 <code>xoffs</code>、<code>yoffs</code>、<code>xmask</code>、<code>ymask</code>、三组 64 位指针（每个 64 位指针占用 <strong>2 个 32 位寄存器</strong>），并向 LSU（Load/Store Unit）发射 $16 \times 2 = 32$ 组（若未 128-bit 向量化）或 $4 \times 2 = 8$ 组（4 元素向量化）<code>cp.async</code> 指令。4 个 Warp 全部卷入地址计算和指令发射，且每线程寄存器上限仅为 <strong>256 个 32 位寄存器</strong>，导致扩大 Tile 极易触发寄存器溢出（Register Spilling）或占用率骤降。</li>
+<li><strong>切换到 TMA 后</strong>：整个 <code>[32, 64]</code>（甚至 <code>[64, 128]</code>）分块的加载与存储不再需要任何逐元素指针或掩码寄存器。在硬件层（PTX <code>elect.sync</code> + <code>cp.async.bulk.tensor.2d</code>），只需 Warp 内的 <strong>1 个标量线程</strong>把 2 个 32 位整型坐标 <code>[xoff, yoff]</code>、描述符指针和 SMEM 目标基址交给 TMA 单元即可完成整块 $32\text{ KB}$ 的异步搬运。这也是为什么 <code>memcpy_1d_tma</code> 启动时只需 <code>num_warps=1</code> 就能跑满硬件拷贝通路。</li>
+</ul>
+<div class="callout"><p><strong>架构权衡本质（Trade-off）</strong>：TMA 并非免费午餐。它用“<strong>规整的多维密集分块 + 严格的 16 字节对齐约束</strong>”换取了“<strong>近乎为零的寄存器与发射开销 + 独立 Async Proxy 高带宽通路</strong>”。如果输入张量存在非规则步长、未对齐基地址或细粒度离散索引，Hopper TMA 将无法直接使用（直到 Blackwell 新增的 TMA Gather4/Scatter4，详见 Gluon 09）。</p>
+</div>
+<hr>
+<h2 id="二hopper-blackwell-tma-硬件机制深度拆解">二、Hopper / Blackwell TMA 硬件机制深度拆解</h2>
+<h3 id="21-tensordescriptorcutensormap与-1d5d-硬件坐标引擎">2.1 <code>TensorDescriptor</code>（<code>CUtensorMap</code>）与 1D–5D 硬件坐标引擎</h3>
+<p>在宿主机端调用 <code>TensorDescriptor.from_tensor(tensor, block_shape, layout)</code> 时，Triton 运行时会通过 CUDA Driver API（<code>cuTensorMapEncodeTiled</code>）在常量/全局内存中构造一个 <strong>64 字节对齐的硬件张量描述符（<code>CUtensorMap</code>）</strong>，并将其作为内核参数传入 GPU。该描述符向 TMA 硬件完整声明了以下元数据：</p>
+<ol>
+<li><strong>全局基地址（Global Base Address）</strong>：必须 16 字节对齐；</li>
+<li><strong>张量秩与维度（Rank $1 \le D \le 5$ 及 <code>globalDim[0..D-1]</code>）</strong>：定义全局张量每个维度的边界，供硬件越界检测；</li>
+<li><strong>全局步长（<code>globalStrides[1..D-1]</code>）</strong>：每个外维的字节跨度必须满足 <strong>16 字节对齐</strong>；</li>
+<li><strong>分块盒形状（Box Shape = <code>block_shape</code>）</strong>：每次 TMA 指令搬运的固定矩形 Tile 大小；</li>
+<li><strong>共享内存 Swizzle 模式与元素步进（Interleave / Swizzle / OOB Fill）</strong>：编码自 <code>NVMMASharedLayout</code>。</li>
+</ol>
+<p>在设备端执行 <code>tma.async_load(a_desc, [xoff, yoff], bar, smem)</code> 时，硬件 TMA 地址生成单元（AGU）自动计算每个待搬运缓存行的全局物理地址：</p>
+<p>\[\text{Addr}_{\text{global}}(i_0, i_1) = \text{Base} + (x_{\text{off}} + i_0) \cdot S_0 + (y_{\text{off}} + i_1) \cdot S_1, \quad 0 \le i_0 < \text{XBLOCK},\; 0 \le i_1 < \text{YBLOCK}\]</p>
+<p>整个 $D$ 维循环嵌套与边界比较全部在 TMA 专用硬件状态机中完成，完全不消耗 SM 的 ALU（INT32 地址算术单元）或寄存器文件带宽。</p>
+<h3 id="22-硬件级越界自动补零与事务字节记账">2.2 硬件级越界自动补零与事务字节记账</h3>
+<p>在 <code>test_memcpy_1d_tma</code>（<code>XBLOCK=64, xnumel=40</code> 或 <code>500</code>）和 <code>test_elementwise_add_pipelined</code>（<code>ynumel=120, YBLOCK=64</code>）中，内核代码里<strong>没有任何 <code>mask</code> 变量</strong>，却能精确通过 <code>atol=0, rtol=0</code> 校验。这是因为 TMA 硬件在每个维度上实时判断坐标是否越界：</p>
+<ul>
+<li><strong>TMA Load（Global $\to$ Shared）</strong>：当某元素坐标满足 $x_{\text{off}} + i_0 \ge \text{xnumel}$ 或 $y_{\text{off}} + i_1 \ge \text{ynumel}$（甚至坐标为负值时），TMA 硬件不会向 HBM 发起该区域的读请求，而是<strong>直接在写入共享内存时将对应槽位填充为 <code>0</code></strong>（Zero-Fill OOB 模式）。</li>
+<li><strong>TMA Store（Shared $\to$ Global）</strong>：当目标坐标超出描述符声明的 <code>globalDim</code> 时，TMA 硬件<strong>静默丢弃（Predicate-Off）</strong>越界元素的写回，绝不污染相邻显存。</li>
+<li><strong>关键字节记账规则</strong>：即使处于边界 Tile（例如 <code>xnumel = 40, XBLOCK = 64</code>，实际有效全局数据仅 $40 \times 4 = 160\text{ B}$），TMA 硬件在完成补零写入共享内存后，向 <code>mbarrier</code> 报告的完成字节数（<code>complete_tx</code>）<strong>依然是整个 Box 的满额字节数</strong> <code>in_desc.block_type.nbytes</code>（$64 \times 4 = 256\text{ B}$）！因此，边界 Tile 的 <code>mbarrier.expect</code> <strong>绝对不能</strong>按有效元素数缩减，必须始终传入 <code>desc.block_type.nbytes</code>。</li>
+</ul>
+<h3 id="23-传输中自动-swizzleon-the-fly-swizzling与对齐约束">2.3 传输中自动 Swizzle（On-the-Fly Swizzling）与对齐约束</h3>
+<p>共享内存由 <strong>32 个 4 字节宽的 Bank</strong> 组成，连续 128 字节恰好覆盖全部 32 个 Bank 一次。若直接按行主序将二维矩阵块存入共享内存，后续 Warp（或 Tensor Core <code>ldmatrix</code> / WGMMA）按列或按块读取时极易产生 2 路乃至 32 路 Bank Conflict。</p>
+<p>Hopper/Blackwell 的 <code>NVMMASharedLayout</code> 定义了硬件原生支持的 4 种 Swizzle 模式（<code>None</code>、<code>32B</code>、<code>64B</code>、<code>128B</code>），其中 128B Swizzle 对每行内的 16 字节块索引 $c \in \{0,\dots,7\}$ 与行号 $r$ 施加按位异或置换：</p>
+<p>\[c_{\text{phys}} = c_{\text{logical}} \oplus (r \bmod 8)\]</p>
+<p>TMA 引擎在将数据从 L2 写入 SMEM 的<strong>同一拍硬件流水线中自动完成上述地址异或映射</strong>，无需额外指令重排；而当 <code>tma.async_store</code> 从 SMEM 写回 HBM 时，硬件又自动执行逆置换将逻辑行主序恢复到全局内存。</p>
+<p>由此也引出了教程末尾强调的两条刚性对齐约束：</p>
+<ol>
+<li><strong>常规 16 字节对齐</strong>：由于 TMA 的最小硬件传输单元与 Swizzle 原子块为 16 字节（128 bit），因此<strong>所有外维步长</strong>以及<strong>最内维起始坐标的字节偏移</strong>都必须满足：
+\[(\text{coord}_{\text{inner}} \times \text{sizeof}(\text{dtype})) \bmod 16 == 0\]
+<ul>
+<li>对 <code>float16</code>（2 字节）：坐标 <code>[8, 4]</code> 的最内维偏移为 $4 \times 2 = 8\text{ B} \not\equiv 0 \pmod{16}$（<strong>非法</strong>）；坐标 <code>[4, 8]</code> 的最内维偏移为 $8 \times 2 = 16\text{ B} \equiv 0 \pmod{16}$（<strong>合法</strong>）。</li>
+<li>对 <code>float32</code>（4 字节）：最内维坐标必须是 $4$ 的整数倍（$4 \times 4 = 16\text{ B}$）。</li>
+</ul>
+</li>
+<li><strong><code>fp4_padded</code> 的 128 字节对齐</strong>：针对 Blackwell 微缩放 FP4 填充布局，底层 Swizzle 粒度对齐到整条 128 字节缓存行，因此要求最内维坐标字节偏移为 $128\text{ B}$ 的整数倍。</li>
+</ol>
+<hr>
+<h2 id="三异步-mbarrier-状态机完全剖析">三、异步 <code>mbarrier</code> 状态机完全剖析</h2>
+<p>TMA 异步读取不再使用 <code>cp.async</code> 的 FIFO 顺序提交组，而是改用驻留在共享内存中的 <strong>64 位硬件对象 <code>mbarrier</code></strong>（通过 <code>gl.allocate_shared_memory(gl.int64, [1], mbarrier.MBarrierLayout())</code> 分配）。理解 <code>mbarrier</code> 是编写无死锁 Hopper/Blackwell 内核的第一道生死关。</p>
+<h3 id="31-64-位硬件状态元组与转换规则">3.1 64 位硬件状态元组与转换规则</h3>
+<p>每一个共享内存中的 64 位 <code>mbarrier</code> 对象在微架构内部同时维护 4 个受硬件原子更新的字段：</p>
+<p>\[\mathcal{M} = \big(\underbrace{p}_{\text{当前阶段位}\in\{0,1\}},\; \underbrace{A_{\text{init}}}_{\text{初始到达计数}},\; \underbrace{A_{\text{pending}}}_{\text{剩余到达计数}},\; \underbrace{T_{\text{tx}}}_{\text{待完成事务字节数}}\big)\]</p>
+<p>其生命周期中的每一个 Gluon 原语都精确对应一次状态转移：</p>
+<ol>
+<li><strong>初始化 <code>mbarrier.init(bar, count=C)</code></strong>（PTX <code>mbarrier.init.shared::cta.b64</code>）：
+\[\mathcal{M} \leftarrow (p = 0,\; A_{\text{init}} = C,\; A_{\text{pending}} = C,\; T_{\text{tx}} = 0)\]
+此时处于 <strong>Phase 0 进行中</strong>，硬件语义上等价于 <strong>Phase 1 已完成</strong>（这就是教程注释中 <em>&quot;mbarriers are initialized to parity 1 complete, so we wait for parity 0&quot;</em> 的由来）。</li>
+<li><strong>声明期望字节并触发到达 <code>mbarrier.expect(bar, B)</code></strong>（PTX <code>mbarrier.arrive.expect_tx.shared::cta.b64</code>）：
+<ul>
+<li>硬件原子地将期望事务字节数累加到 $T_{\text{tx}} \leftarrow T_{\text{tx}} + B$，并将线程侧到达计数减一 $A_{\text{pending}} \leftarrow A_{\text{pending}} - 1$。</li>
+<li>结合 <code>count=1</code>，此时 $A_{\text{pending}}$ 已变为 <code>0</code>，<strong>阶段能否翻转完全取决于 $T_{\text{tx}}$ 何时归零</strong>。</li>
+</ul>
+</li>
+<li><strong>硬件事务完成回报 <code>tma.async_load(..., bar, smem)</code></strong>（PTX <code>cp.async.bulk.tensor.*.mbarrier::complete_tx::bytes</code>）：
+<ul>
+<li>TMA 引擎每将一个缓存行片段（设 $b_i$ 字节）落入 SMEM，便通过异步代理对绑定 <code>bar</code> 执行原子递减：$T_{\text{tx}} \leftarrow T_{\text{tx}} - b_i$。</li>
+<li><strong>原子阶段翻转条件（Phase Completion Rule）</strong>：当且仅当同一阶段内满足
+\[A_{\text{pending}} == 0 \quad \land \quad T_{\text{tx}} == 0\]
+硬件在单次原子事件中自动触发：
+\[p \leftarrow p \oplus 1, \qquad A_{\text{pending}} \leftarrow A_{\text{init}}\]
+即：<strong>Phase 0 标记完成，状态机推进到 Phase 1，同时自动重载初始到达计数 $A_{\text{init}}$ 供下一轮复用！</strong></li>
+</ul>
+</li>
+<li><strong>奇偶相位等待 <code>mbarrier.wait(bar, phase=q)</code></strong>（PTX <code>mbarrier.try_wait.parity.shared::cta.b64</code> 自旋/挂起循环）：
+<ul>
+<li>等待条件并非“当前处于 $q$”，而是<strong>“阶段 $q$ 已经完成”</strong>，即检查硬件当前阶段位是否已经翻越了 $q$：
+\[\text{Wait Unblocks} \iff (p \neq q) \iff (p == q \oplus 1)\]</li>
+<li>若初始时错误地调用 <code>mbarrier.wait(bar, phase=1)</code>，由于初始 $p = 0 \neq 1$，等待会<strong>立刻穿透返回</strong>，线程将读取未初始化的共享内存垃圾数据！</li>
+</ul>
+</li>
+<li><strong>显式失效 <code>mbarrier.invalidate(bar)</code></strong>（PTX <code>mbarrier.inval.shared::cta.b64</code>）：
+<ul>
+<li>通知 SM 硬件注销该共享内存地址上的屏障追踪资源，归还普通共享内存语义。</li>
+</ul>
+</li>
+</ol>
+<h3 id="32-tma-mbarrier-全链路硬件事务流图ascii">3.2 TMA + <code>mbarrier</code> 全链路硬件事务流图（ASCII）</h3>
+<pre><code class="hljs language-text">  [ SM Warp Scheduler (Generic Proxy) ]              [ TMA Unit (Async Proxy) ]        [ L2 / HBM3e ]
+  =====================================              ==========================        ==============
+  (1) mbarrier.init(bar, count=1)
+        └─► SMEM bar = { p=0, A_pend=1, T_tx=0 }
+
+  (2) mbarrier.expect(bar, B_a + B_b)
+        └─► SMEM bar = { p=0, A_pend=0, T_tx=B_a+B_b }
+
+  (3) tma.async_load(a_desc, [x,y], bar, a_smem) ──► [单线程标量坐标 + 64B CUtensorMap]
+      tma.async_load(b_desc, [x,y], bar, b_smem) ──►  │  ├─ 硬件 2D AGU 计算全局地址
+                                                      │  ├─ 越界坐标自动补零 (OOB Zero-Fill)
+                                                      │  └──────────────────────────► 突发读取 HBM/L2
+                                                      │◄────────────────────────────── 返回缓存行数据
+  (4) Warp 继续执行其他计算 / 发起下一轮拷贝           │
+      (或执行 mbarrier.wait(bar, phase=0) 挂起等待)   ├─ On-the-Fly Swizzle 写入 a_smem / b_smem
+                                                      ├─ 每批事务原子扣减 bar.T_tx -= delta_bytes
+                                                      └─ 当 T_tx == 0 且 A_pend == 0：
+                                                           ★ 硬件原子翻转 bar.p: 0 -&gt; 1
+                                                           ★ 硬件重载 bar.A_pend = 1
+  (5) mbarrier.wait(bar, phase=0) 检测到 p==1 解除阻塞
+      (隐含 Async-&gt;Generic 排序，无需 fence_async_shared)
+        ├─► a_val = a_smem.load(layout)   [Generic Proxy]
+        ├─► b_val = b_smem.load(layout)   [Generic Proxy]
+        ├─► c_val = a_val + b_val         [SIMT FP32 ALU]
+        ├─► tma.store_wait(pendings=0)    [等待上一轮 TMA Store 读完 c_smem]
+        ├─► c_smem.store(c_val)           [Generic Proxy]
+        └─► fence_async_shared()          [强制刷新 Generic 写对 Async Proxy 可见]
+
+  (6) tma.async_store(c_desc, [x,y], c_smem) ──────► [单线程发起异步存储，隐式加入 Store Commit Group]
+                                                      ├─ 反 Swizzle 读取 c_smem  ──► ──► 写入 L2/HBM
+                                                      │  (点①: SMEM 读完，read_only=True 解除阻塞)
+                                                      └─────────────────────────────► (点②: HBM 落盘，
+                                                                                       read_only=False 解除阻塞)
+</code></pre>
+<h3 id="33-环形多缓冲的交替相位公式追踪">3.3 环形多缓冲的交替相位公式追踪</h3>
+<p>在 <code>elementwise_add_tma_kernel</code> 中，共有 <code>num_buffers</code> 个缓冲槽和对应数量的 <code>mbarrier</code>（<code>bars[0 .. N-1]</code>）。第 $k$ 次（$k = 0, 1, 2, \dots$）迭代消费的槽位与等待相位由下式给出：</p>
+<p>\[\text{slot}(k) = k \bmod N_{\text{buf}}, \qquad \text{read\_phase}(k) = \left\lfloor \frac{k}{N_{\text{buf}}} \right\rfloor \mathbin{\&} 1\]</p>
+<p>下表完整追踪 $N_{\text{buf}} = 2$（双缓冲）前 6 次读取的槽位与相位翻转轨迹：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">读取序号 <code>read_index</code> ($k$)</th>
+<th style="text-align:center">槽位 <code>k % 2</code></th>
+<th style="text-align:center"><code>k // 2</code></th>
+<th style="text-align:center">等待相位 <code>read_phase</code></th>
+<th style="text-align:center">等待前 <code>bar[slot].p</code></th>
+<th style="text-align:center">TMA 完成后 <code>bar[slot].p</code></th>
+<th style="text-align:left">语义含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$0 \to 1$</td>
+<td style="text-align:left">槽 0 第 1 轮完成</td>
+</tr>
+<tr>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$0 \to 1$</td>
+<td style="text-align:left">槽 1 第 1 轮完成</td>
+</tr>
+<tr>
+<td style="text-align:center">$2$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center">$1 \to 0$</td>
+<td style="text-align:left">槽 0 第 2 轮完成（相位翻转！）</td>
+</tr>
+<tr>
+<td style="text-align:center">$3$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center">$1 \to 0$</td>
+<td style="text-align:left">槽 1 第 2 轮完成（相位翻转！）</td>
+</tr>
+<tr>
+<td style="text-align:center">$4$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$2$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$0 \to 1$</td>
+<td style="text-align:left">槽 0 第 3 轮完成（周期回绕）</td>
+</tr>
+<tr>
+<td style="text-align:center">$5$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center">$2$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$0 \to 1$</td>
+<td style="text-align:left">槽 1 第 3 轮完成（周期回绕）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="34-致命硬件陷阱为什么少算字节或忘记-invalidate-会直接锁死-sm">3.4 致命硬件陷阱：为什么少算字节或忘记 <code>invalidate</code> 会直接锁死 SM？</h3>
+<div class="callout"><p><strong>三大 TMA + <code>mbarrier</code> 致命错误根因剖析</strong>：</p>
+<ol>
+<li><strong>期望字节数不匹配（Expected Bytes Mismatch）</strong>：
+  <ul>
+    <li>若 $B_{\text{expect}} > B_{\text{actual}}$（例如多算了字节，或条件分支里调用了 <code>mbarrier.expect</code> 却漏发了一条 <code>tma.async_load</code>）：TMA 全部搬运结束后 $T_{\text{tx}} = B_{\text{expect}} - B_{\text{actual}} > 0$，永远无法归零，相位永不翻转，<code>mbarrier.wait</code> 将<strong>永久死锁（SM Hang）</strong>直至触发 CUDA Watchdog 超时。</li>
+    <li>若 $B_{\text{expect}} < B_{\text{actual}}$（例如双加载只传入单个 <code>block_type.nbytes</code>，或误把边界 Tile 截断后的字节数传给 <code>expect</code>）：$T_{\text{tx}}$ 会提前归零并翻转相位，导致消费线程读到<strong>撕裂/未写完的共享内存脏数据</strong>，随后迟到的剩余字节会污染下一阶段的 $T_{\text{tx}}$ 计数器，引发灾难性的静默数值错误或后续迭代死锁。</li>
+  </ul>
+</li>
+<li><strong>忘记调用 <code>mbarrier.invalidate(bar)</code></strong>：Hopper/Blackwell 的共享内存 <code>mbarrier</code> 对象并非普通 8 字节整数，它在硬件层关联着 SM 内部的屏障状态跟踪表与异步事务挂钩。如果未调用 <code>mbarrier.invalidate</code> 便释放、复用该段共享内存（例如编译器跨阶段 SMEM 内存池复用、或对同一地址重新 <code>init</code>），硬件会检测到非法的未注销屏障访问，轻则触发未定义行为（UB）与状态损坏，重则直接触发 <code>CUDA_ERROR_ILLEGAL_INSTRUCTION</code> 或异步挂起。</li>
+<li><strong>在 <code>wait</code> 中遗漏 <code>deps=[smem]</code></strong>：在 Gluon/MLIR 编译器的共享内存活跃区间分析（Liveness Analysis）中，<code>tma.async_store(desc, coords, smem)</code> 之后代码里可能不再显式出现 <code>smem</code>。若不在 <code>tma.store_wait(..., deps=[smem])</code>（或 <code>mbarrier.wait(..., deps=[smem])</code>）中传入 <code>deps=[smem]</code>，编译器可能认为 <code>smem</code> 已经死亡，从而将其底层物理 SMEM 偏移重分配给其他张量，导致 TMA 异步读取/写入期间数据被悄悄覆盖！</li>
+</ol></div>
+<hr>
+<h2 id="四双代理内存一致性模型与双阶段写入完成点">四、双代理内存一致性模型与双阶段写入完成点</h2>
+<h3 id="41-通用代理generic-proxy与异步代理async-proxy排序决策矩阵">4.1 通用代理（Generic Proxy）与异步代理（Async Proxy）排序决策矩阵</h3>
+<p>在 Hopper/Blackwell 架构中，SM 内的线程通过 <strong>Generic Proxy</strong>（<code>LDS</code>/<code>STS</code>）访问共享内存，而 TMA 引擎通过独立的 <strong>Async Proxy</strong> 访问同一片共享内存。两者拥有独立的硬件读写队列，硬件<strong>不提供跨代理隐式顺序保证</strong>。下表总结了教程中给出的全部 4 种跨代理交互模式：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">序号</th>
+<th style="text-align:left">操作顺序（先 $\to$ 后）</th>
+<th style="text-align:left">代理方向</th>
+<th style="text-align:center">潜在冒险类型</th>
+<th style="text-align:center">是否需要 <code>fence_async_shared()</code></th>
+<th style="text-align:left">硬件根因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>1</strong></td>
+<td style="text-align:left"><code>val = smem.load()</code> $\to$ <code>tma.async_load(..., smem)</code></td>
+<td style="text-align:left">Generic $\to$ Async</td>
+<td style="text-align:center"><strong>WAR（读后写）</strong></td>
+<td style="text-align:center"><strong>必须</strong></td>
+<td style="text-align:left">若无屏障，Async Proxy 可能在 <code>LDS</code> 读完前就将新数据覆盖进 <code>smem</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>2</strong></td>
+<td style="text-align:left"><code>smem.store(val)</code> $\to$ <code>tma.async_store(..., smem)</code></td>
+<td style="text-align:left">Generic $\to$ Async</td>
+<td style="text-align:center"><strong>RAW（写后读）</strong></td>
+<td style="text-align:center"><strong>必须</strong></td>
+<td style="text-align:left">若无屏障，Async Proxy 可能在 <code>STS</code> 落盘 SMEM 前就读走旧数据写入 HBM</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>3</strong></td>
+<td style="text-align:left"><code>tma.async_load(..., bar, smem)</code> $\to$ <code>mbarrier.wait(bar)</code> $\to$ <code>smem.load()</code></td>
+<td style="text-align:left">Async $\to$ Generic</td>
+<td style="text-align:center">RAW（写后读）</td>
+<td style="text-align:center"><strong>不需要</strong></td>
+<td style="text-align:left"><code>mbarrier.wait</code> 捕获的正是 Async Proxy 的 <code>complete_tx</code> 完成事件，硬件语义已保证写入对后续 Generic 读取可见</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>4</strong></td>
+<td style="text-align:left"><code>smem.store(val)</code> $\to$ <code>mbarrier.arrive(bar)</code> $\to$ <code>mbarrier.wait(bar)</code> $\to$ <code>tma.async_store(..., smem)</code></td>
+<td style="text-align:left">Generic $\to$ Async</td>
+<td style="text-align:center"><strong>RAW（写后读）</strong></td>
+<td style="text-align:center"><strong>必须</strong></td>
+<td style="text-align:left">普通的 <code>mbarrier.arrive</code>/<code>wait</code> 仅同步线程执行点，<strong>不会</strong>自动刷新 Generic Proxy 的共享内存写缓冲区到 Async Proxy 视图</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="42-tmastorewait-的两个完成时间点与跨-cta-消息传递">4.2 <code>tma.store_wait</code> 的两个完成时间点与跨 CTA 消息传递</h3>
+<p>TMA 写回全局内存的硬件链路分为两段：<code>SMEM --(1)--&gt; TMA 内部写缓冲 --(2)--&gt; L2 Cache / HBM</code>。因此 <code>tma.store_wait</code> 提供了两种截然不同的等待语义：</p>
+<ol>
+<li><strong>默认模式 <code>tma.store_wait(pendings=0, read_only=True)</code></strong>（底层对应 PTX <code>cp.async.bulk.wait_group.read 0</code>）：
+<ul>
+<li>仅等待阶段 (1) 完成——TMA 引擎已将源数据从 <code>c_smem</code> 全部读走。</li>
+<li><strong>适用场景</strong>：同一 CTA 内部复用 <code>c_smem</code>（如 <code>elementwise_add_tma_kernel</code> 主循环中）。此时数据可能仍在飞往 HBM 的途中，延迟极低，吞吐最高。</li>
+</ul>
+</li>
+<li><strong>全落盘模式 <code>tma.store_wait(pendings=0, read_only=False)</code></strong>（底层对应 PTX <code>cp.async.bulk.wait_group 0</code>）：
+<ul>
+<li>等待阶段 (2) 彻底完成——TMA 写入事务已抵达 L2/HBM 一致性点，对整张 GPU 的其他 SM 可见。</li>
+<li><strong>适用场景</strong>：跨 CTA 生产者-消费者通信（如 <code>tma_message_passing_kernel</code>）。</li>
+</ul>
+</li>
+</ol>
+<p>在 <code>tma_message_passing_kernel</code> 中，CTA 0 到 CTA 1 的严格偏序关系（Happens-Before 链）如下：</p>
+<p>\[\underbrace{\texttt{smem.store}}_{\text{Generic}} \xrightarrow{\texttt{fence\_async\_shared}} \underbrace{\texttt{tma.async\_store}}_{\text{Async}} \xrightarrow{\texttt{store\_wait(read\_only=False)}} \underbrace{\texttt{atomic\_xchg(ready, 1, release, gpu)}}_{\text{CTA 0 发布}} \xrightarrow{\text{Synchronizes-With}} \underbrace{\texttt{atomic\_add(ready, 0, acquire, gpu)}}_{\text{CTA 1 获取}} \to \underbrace{\texttt{tma.async\_load}}_{\text{读取 HBM}}\]</p>
+<p>上述链条中缺少任何一环（<code>fence_async_shared</code>、<code>read_only=False</code> 或 <code>release</code>/<code>acquire</code> 内存序），都会破坏跨 SM 可见性并引发非确定性数据竞争。</p>
+<hr>
+<h2 id="五多级-tma-流水线调度与-228-kb-smem-容量预算">五、多级 TMA 流水线调度与 228 KB SMEM 容量预算</h2>
+<h3 id="51-旋转存储等待rotated-store-wait与隐式跨迭代屏障">5.1 旋转存储等待（Rotated Store Wait）与隐式跨迭代屏障</h3>
+<p>观察 <code>elementwise_add_tma_kernel</code>（设 $N_{\text{buf}} = 2$，总列块数为 $T$）的执行时序：</p>
+<pre><code class="hljs language-text">阶段       │ 迭代行为 (以 num_buffers = 2 为例)
+───────────┼──────────────────────────────────────────────────────────────────────────
+Prologue   │ Load(tile 0 -&gt; slot 0, bar[0])
+───────────┼──────────────────────────────────────────────────────────────────────────
+Main t = 0 │ Load(tile 1 -&gt; slot 1, bar[1])  ||  Wait(bar[0], p=0) -&gt; Add(0) -&gt; StoreWait(空) -&gt; Store(0)
+Main t = 1 │ Load(tile 2 -&gt; slot 0, bar[0])  ||  Wait(bar[1], p=0) -&gt; Add(1) -&gt; StoreWait(0)  -&gt; Store(1)
+Main t = 2 │ Load(tile 3 -&gt; slot 1, bar[1])  ||  Wait(bar[0], p=1) -&gt; Add(2) -&gt; StoreWait(1)  -&gt; Store(2)
+  ...      │              ...                                      ...
+───────────┼──────────────────────────────────────────────────────────────────────────
+Epilogue   │ (不再发 Load)                        Wait(bar[(T-1)%2], p) -&gt; Add(T-1) -&gt; StoreWait(T-2) -&gt; Store(T-1)
+───────────┼──────────────────────────────────────────────────────────────────────────
+Finalize   │ invalidate(bar[0..1]) -&gt; tma.store_wait(pendings=0, deps=[c_smem])  # 排空最后一次 Store(T-1)
+</code></pre>
+<p>这里隐藏着两个极其精妙的工程细节：</p>
+<ol>
+<li><strong>为什么把 <code>tma.store_wait</code> 放在 <code>c_smem.store(c_val)</code> 之前（旋转存储等待）？</strong>
+如果把 <code>store_wait</code> 放在 <code>tma.async_store</code> 之后，本轮存储就会阻塞下一轮的 <code>issue_loads</code> 与 <code>perform_add</code>。将其前移到下一轮写 <code>c_smem</code> 之前后，<code>Store(t-1)</code> 的共享内存读取延迟就可以与 <code>Load(t+1)</code> 的发射、<code>Wait(bar)</code> 以及 <code>a_val + b_val</code> 计算完全重叠！</li>
+<li><strong>为什么 <code>a_smem.load()</code> / <code>b_smem.load()</code> 之后没有单独写一条 <code>fence_async_shared()</code> 来保护下一轮对同一槽位的 <code>tma.async_load</code>？</strong>
+请仔细检查主循环！在 <code>Main t = 0</code> 中，<code>perform_add</code> 先执行了 <code>a_smem[0].load()</code> 和 <code>b_smem[0].load()</code>，随后在发起 <code>tma.async_store</code> 之前执行了 <code>fence_async_shared()</code>。由于 <code>fence_async_shared()</code> 会将<strong>当前线程此前所有的 Generic Proxy 共享内存访存（包括 <code>a_smem[0].load</code> 与 <code>b_smem[0].load</code>）全部排序完成</strong>，因此在 <code>Main t = 1</code> 发起 <code>tma.async_load(..., a_smem[0])</code> 时，针对 <code>slot 0</code> 的 Generic $\to$ Async WAR 冒险已经被上一轮末尾的那条 <code>fence_async_shared()</code> 顺带消除了！
+<blockquote>
+<p><strong>工程警示</strong>：这种“顺带消除”仅在<strong>单角色（同一批 Warp 既做 Producer 又做 Consumer）</strong>的顺序主循环中成立。一旦升级到 Gluon 08 的 <strong>Warp Specialization（不同 Warp 分别负责 Load 和 Compute）</strong>，Consumer Warp 完成 <code>smem.load</code> 后必须显式通过第二个 <code>empty_mbarrier</code> 通知 Producer Warp 才能覆写对应槽位！</p>
+</blockquote>
+</li>
+</ol>
+<h3 id="52-228-kb-共享内存预算与实测带宽分析">5.2 228 KB 共享内存预算与实测带宽分析</h3>
+<p>在 Hopper（H100/H200）与 Blackwell（B200）架构上，单 SM 可配置的最大共享内存容量为 <strong>228 KB</strong>（233,472 字节）。逐元素加法内核的共享内存占用公式为：</p>
+<p>\[\text{SMEM}_{\text{total}} = (2 N_{\text{buf}} + 1) \times \text{XBLOCK} \times \text{YBLOCK} \times \text{sizeof}(\text{dtype}) + 8 N_{\text{buf}}\]</p>
+<p>其中 $2 N_{\text{buf}}$ 对应 <code>a_smem</code>、<code>b_smem</code> 的多级缓冲，$+1$ 对应单缓冲 <code>c_smem</code>，$8 N_{\text{buf}}$ 为 <code>bars</code> 数组开销（可忽略）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">配置方案</th>
+<th style="text-align:center">单 Tile 字节数</th>
+<th style="text-align:center">输入多缓冲 (<code>a</code> + <code>b</code>)</th>
+<th style="text-align:center">输出缓冲 (<code>c</code>)</th>
+<th style="text-align:center">总 SMEM 占用</th>
+<th style="text-align:center">是否满足 $\le 228\text{ KB}$</th>
+<th style="text-align:center">实测带宽</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>cp.async</code> <code>[32, 64]</code>, $N_{\text{buf}}=2$</td>
+<td style="text-align:center">$8\text{ KB}$</td>
+<td style="text-align:center">$32\text{ KB}$</td>
+<td style="text-align:center">$0\text{ KB}$（直接 <code>STG</code>）</td>
+<td style="text-align:center">$32\text{ KB}$</td>
+<td style="text-align:center">是（受寄存器瓶颈限制）</td>
+<td style="text-align:center"><code>4.20 TB/s</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TMA</strong> <code>[32, 64]</code>, $N_{\text{buf}}=2$</td>
+<td style="text-align:center">$8\text{ KB}$</td>
+<td style="text-align:center">$32\text{ KB}$</td>
+<td style="text-align:center">$8\text{ KB}$</td>
+<td style="text-align:center">$40\text{ KB}$</td>
+<td style="text-align:center">是</td>
+<td style="text-align:center"><strong><code>5.50 TB/s</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TMA</strong> <code>[128, 128]</code>, $N_{\text{buf}}=2$</td>
+<td style="text-align:center">$64\text{ KB}$</td>
+<td style="text-align:center">$256\text{ KB}$</td>
+<td style="text-align:center">$64\text{ KB}$</td>
+<td style="text-align:center"><strong>$320\text{ KB}$</strong></td>
+<td style="text-align:center"><strong>否（超限编译/启动失败）</strong></td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TMA</strong> <code>[64, 128]</code>, $N_{\text{buf}}=3$</td>
+<td style="text-align:center">$32\text{ KB}$</td>
+<td style="text-align:center">$192\text{ KB}$</td>
+<td style="text-align:center">$32\text{ KB}$</td>
+<td style="text-align:center"><strong>$224\text{ KB}$</strong></td>
+<td style="text-align:center"><strong>是（贴近 228 KB 上限）</strong></td>
+<td style="text-align:center"><strong><code>5.90 TB/s</code></strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>随着块大小从 $8\text{ KB}$ 扩大到 $32\text{ KB}$ 且流水线加深至三级缓冲，每次 TMA 请求的突发长度更长、指令发射占比进一步趋近于零，同时编译器在内层循环中交错调度 <code>smem.load</code>、<code>FADD</code> 与 <code>smem.store</code> 保持低寄存器峰值，最终将实测有效带宽从 <code>4.20 TB/s</code> 推高至 <strong><code>5.90 TB/s</code></strong>（提升超过 <strong>40%</strong>）。</p>
+<hr>
+<h2 id="六深度推导与工程自测题">六、深度推导与工程自测题</h2>
+<details class="problem-details"><summary>思考题 1：三缓冲环形队列（num_buffers = 3）的相位追踪与 Phase Racing 失步证明</summary><div class="details-body"><p><strong>题目</strong>：</p>
+<ol>
+<li>在 <code>elementwise_add_tma_kernel</code> 中取 <code>num_buffers = 3</code>，写出 <code>read_index</code> $k = 0, 1, 2, 3, 4, 5, 6, 7$ 时每次 <code>mbarrier.wait</code> 对应的槽位 <code>slot = k % 3</code> 与期望相位 <code>read_phase = (k // 3) &amp; 1</code>。</li>
+<li>教程注释强调：“<code>mbarrier</code> 仅追踪当前阶段与上一阶段的状态；如果 <code>mbarrier</code> 的阶段超前太多，等待方将会失步（out of sync）。”请用状态机数学证明：若 Producer 在 Consumer 等待 <code>bar[0]</code> 的 Phase <code>0</code> 之前，连续完成了槽位 <code>0</code> 的<strong>两轮</strong> TMA 拷贝（即 Phase <code>0</code> 和 Phase <code>1</code> 均已完成），Consumer 调用 <code>mbarrier.wait(bar[0], phase=0)</code> 时会发生什么灾难性后果？</li>
+</ol>
+<p><strong>完整推导与解答</strong>：</p>
+<ol>
+<li><strong>三缓冲 <code>(slot, read_phase)</code> 轨迹表</strong>：</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">$k$</th>
+<th style="text-align:center"><code>slot = k % 3</code></th>
+<th style="text-align:center"><code>k // 3</code></th>
+<th style="text-align:center"><code>read_phase = (k // 3) &amp; 1</code></th>
+<th style="text-align:center">对应 <code>bar[slot]</code> 的目标完成翻转</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>bar[0]: 0 -&gt; 1</code></td>
+</tr>
+<tr>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>bar[1]: 0 -&gt; 1</code></td>
+</tr>
+<tr>
+<td style="text-align:center">$2$</td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>bar[2]: 0 -&gt; 1</code></td>
+</tr>
+<tr>
+<td style="text-align:center">$3$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>bar[0]: 1 -&gt; 0</code></td>
+</tr>
+<tr>
+<td style="text-align:center">$4$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>bar[1]: 1 -&gt; 0</code></td>
+</tr>
+<tr>
+<td style="text-align:center">$5$</td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>bar[2]: 1 -&gt; 0</code></td>
+</tr>
+<tr>
+<td style="text-align:center">$6$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">$2$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>bar[0]: 0 -&gt; 1</code></td>
+</tr>
+<tr>
+<td style="text-align:center">$7$</td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center">$2$</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>bar[1]: 0 -&gt; 1</code></td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>Phase Racing 死锁证明</strong>：
+<ul>
+<li><code>bar[0]</code> 初始硬件相位位 $p = 0$。</li>
+<li>Producer 完成第 1 轮拷贝后，$T_{\text{tx}}$ 归零，硬件翻转 $p: 0 \to 1$。</li>
+<li>若没有任何反压机制阻止 Producer，Producer 紧接着又向 <code>bar[0]</code> 发起并完成了第 2 轮拷贝，硬件再次翻转 $p: 1 \to 0$（即回绕到了 Phase 2，模 2 奇偶性为 <code>0</code>）。</li>
+<li>此时 Consumer 才迟迟执行 <code>mbarrier.wait(bar[0], phase=0)</code>，检查解除阻塞条件 $p \neq 0$。但此时硬件中的 $p$ 已经重新等于 <code>0</code>！</li>
+<li><strong>后果</strong>：Consumer <strong>完全错过了</strong> $p = 1$ 的时间窗口，误以为第 1 轮尚未完成，于是继续阻塞等待下一轮（实际是第 3 轮）拷贝把 $p$ 翻成 <code>1</code>；若已经到达循环末尾不再有第 3 轮拷贝，Consumer 将<strong>永久死锁</strong>！即便后续仍有拷贝，Consumer 也会漏读第 1 轮数据并读到第 2/3 轮覆写后的数据。</li>
+<li><strong>结论</strong>：每个 <code>mbarrier</code> 的在途轮次（Producer 领先 Consumer 的圈数）必须严格限制为 <strong>$\le 1$ 圈</strong>（单角色流水线通过 Prologue 仅预发 $N_{\text{buf}} - 1$ 轮天然满足；多角色 Warp Specialization 则必须通过成对的 <code>full_bar</code> / <code>empty_bar</code> 实现反压）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 2：TMA 步长/坐标 16 字节对齐校验与边界 Tile 的期望字节核算</summary><div class="details-body"><p><strong>题目</strong>：
+设全局二维行主序张量 <code>A</code> 与 <code>B</code> 的数据类型均为 <code>float16</code>（2 字节），分块尺寸为 <code>XBLOCK = 32, YBLOCK = 64</code>。</p>
+<ol>
+<li>当张量形状为 <code>(1000, 120)</code> 时，能否直接创建合法的 TMA <code>TensorDescriptor</code>？如果形状改为 <code>(1000, 124)</code> 呢？请给出精确的字节计算依据。</li>
+<li>在形状为 <code>(1000, 120)</code> 的合法情形下，当 <code>pid = 31</code>（<code>xoff = 992</code>，仅剩 $8$ 行有效数据）且 <code>copy_index = 1</code>（<code>yoff = 64</code>，仅剩 $120 - 64 = 56$ 列有效数据）时：
+<ul>
+<li>坐标 <code>[992, 64]</code> 是否满足 TMA 最内维对齐约束？</li>
+<li>该次迭代调用 <code>mbarrier.expect(bar, expected_bytes)</code> 时，<code>expected_bytes</code> 应当传入 $2 \times (8 \times 56 \times 2) = 1792$ 字节，还是 $2 \times (32 \times 64 \times 2) = 8192$ 字节？为什么？</li>
+</ul>
+</li>
+</ol>
+<p><strong>完整推导与解答</strong>：</p>
+<ol>
+<li><strong>步长 16 字节对齐校验</strong>：
+<ul>
+<li>行主序二维张量 <code>(M, N)</code> 的外维步长（Row Stride）为 $S_0 = N \times \text{sizeof}(\text{dtype})$ 字节。</li>
+<li>当形状为 <code>(1000, 120)</code> 时：$S_0 = 120 \times 2 = 240\text{ B}$。因为 $240 = 15 \times 16$，$240 \bmod 16 = 0$，<strong>满足 16 字节对齐，合法！</strong>（这也是源码 <code>test_elementwise_add_pipelined</code> 刻意选取 <code>ynumel = 120</code> 的原因，对 <code>float32</code> 而言 $120 \times 4 = 480 = 30 \times 16\text{ B}$ 同样合法。）</li>
+<li>当形状为 <code>(1000, 124)</code> 时：$S_0 = 124 \times 2 = 248\text{ B}$。因为 $248 = 15 \times 16 + 8 \not\equiv 0 \pmod{16}$，<strong>不满足步长 16 字节对齐，非法！</strong>（需在宿主机将列维填充至 128，或回退到非 TMA 路径。）</li>
+</ul>
+</li>
+<li><strong>坐标对齐与边界 Tile 期望字节数</strong>：
+<ul>
+<li><strong>坐标对齐</strong>：最内维坐标为 <code>yoff = 64</code>，对应字节偏移为 $64 \times 2 = 128\text{ B} = 8 \times 16\text{ B}$，满足 16 字节对齐（<strong>合法</strong>）。注意外维坐标 <code>xoff = 992</code> 本身不受 16 字节限制，因为外维步长 $S_0$ 已保证 16 字节对齐，任意整数倍 $992 \cdot S_0$ 必然仍为 16 字节对齐。</li>
+<li><strong>期望字节数</strong>：必须传入完整的 <strong><code>8192</code> 字节</strong>（即 <code>a_desc.block_type.nbytes + b_desc.block_type.nbytes</code>），而<strong>绝对不能</strong>传入 <code>1792</code> 字节！</li>
+<li><strong>硬件根因</strong>：TMA 硬件按描述符固定的 <code>block_shape = [32, 64]</code> 执行块搬运。对于超出 <code>(1000, 120)</code> 的区域（后 24 行以及前 8 行的后 8 列），TMA 硬件自动在 SMEM 中写入 <code>0</code> 完成补零填充，并向 <code>mbarrier</code> 完整扣减整个 Box 的字节数 $32 \times 64 \times 2 = 4096\text{ B}$（两张表合计 $8192\text{ B}$）。如果错误地只 <code>expect</code> 了 <code>1792</code> 字节，事务计数器会在不到四分之一的数据写完时就提前归零翻转相位，立即引发严重的数据撕裂与后续状态机崩溃！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：跨 CTA 消息传递中省略 fence_async_shared() 或 read_only=False 的竞态时序推导</summary><div class="details-body"><p><strong>题目</strong>：
+回顾 <code>tma_message_passing_kernel</code> 中 CTA 0 的发送代码：</p>
+<pre><code class="hljs language-python">smem.store(offsets + <span class="hljs-number">1000</span>)
+fence_async_shared()                                   <span class="hljs-comment"># 语句 (A)</span>
+tma.async_store(message_desc, [<span class="hljs-number">0</span>], smem)
+tma.store_wait(pendings=<span class="hljs-number">0</span>, read_only=<span class="hljs-literal">False</span>, deps=[smem])  <span class="hljs-comment"># 语句 (B)</span>
+gl.atomic_xchg(ready, <span class="hljs-number">1</span>, sem=<span class="hljs-string">&quot;release&quot;</span>, scope=<span class="hljs-string">&quot;gpu&quot;</span>)
+</code></pre>
+<p>请分别构造一条真实的 Hopper/Blackwell 硬件乱序执行时序，说明：</p>
+<ol>
+<li>若删去语句 (A) <code>fence_async_shared()</code>，CTA 1 最终写回 <code>output</code> 的值可能出现什么错误？</li>
+<li>若保留语句 (A)，但将语句 (B) 改为默认形式 <code>tma.store_wait(pendings=0, deps=[smem])</code>（即 <code>read_only=True</code>），CTA 1 最终写回 <code>output</code> 的值又可能出现什么错误？</li>
+</ol>
+<p><strong>完整推导与解答</strong>：</p>
+<ol>
+<li><strong>删去语句 (A) <code>fence_async_shared()</code> 的 RAW 竞态时序</strong>：
+<ul>
+<li>初始状态：共享内存 <code>smem</code> 内容为未初始化垃圾值 $G$。</li>
+<li>时刻 $t_1$：CTA 0 的 Warp 向 Generic Proxy 发射 <code>STS</code> 指令（<code>smem.store(offsets + 1000)</code>），写请求进入 Generic Proxy 流水线，尚未全部提交到 SMEM SRAM Bank。</li>
+<li>时刻 $t_2$：由于缺乏跨代理屏障，Warp 紧接着向 Async Proxy 发射 <code>tma.async_store</code>。TMA 引擎立即通过独立通路读取 <code>smem</code>，读走了尚未被覆盖的垃圾值 $G$（或部分新值、部分垃圾值的撕裂混合体）并将其写入 HBM 的 <code>message</code>。</li>
+<li>时刻 $t_3$：语句 (B) 确认 TMA 写完 HBM，CTA 0 发布 <code>ready = 1</code>；CTA 1 经由 <code>tma.async_load</code> 读回的将是垃圾值 $G$ 而非 <code>offsets + 1000</code>。</li>
+</ul>
+</li>
+<li><strong>将语句 (B) 改为 <code>read_only=True</code> 的跨 CTA 可见性竞态时序</strong>：
+<ul>
+<li>初始状态：宿主机预填 <code>message = [-1, -1, ..., -1]</code>。</li>
+<li>时刻 $t_1$：CTA 0 经 <code>fence_async_shared()</code> 将正确数据 <code>1000..1015</code> 交给 TMA 引擎，TMA 引擎迅速从 <code>smem</code> 读完数据并暂存在 TMA 异步写出队列（尚未穿透互连网络抵达 L2/HBM）。</li>
+<li>时刻 $t_2$：<code>tma.store_wait(pendings=0, read_only=True)</code> 检测到“SMEM 源数据已读完”便<strong>立刻解除阻塞</strong>！</li>
+<li>时刻 $t_3$：CTA 0 随即执行 <code>gl.atomic_xchg(ready, 1, sem=&quot;release&quot;, scope=&quot;gpu&quot;)</code>。注意：<code>atomic_xchg</code> 走的是 Generic Proxy 路径，它<strong>无法排空</strong> Async Proxy 中仍在途的 TMA HBM 写请求！</li>
+<li>时刻 $t_4$：另一个 SM 上的 CTA 1 立即观察到 <code>ready == 1</code>，发起 <code>tma.async_load(message_desc, [0], ...)</code> 读取 HBM/L2，而此时 CTA 0 的 TMA 写事务尚未落盘——结果 CTA 1 读回了旧值 <strong><code>-1</code></strong>，断言 <code>assert_close(expected, output)</code> 失败！</li>
+<li><strong>本质结论</strong>：<code>read_only=True</code> 仅建立“SMEM 可复用”同步点；唯有 <code>read_only=False</code> 才真正将 Async Proxy 的全局写事务纳入 CTA 0 的 <code>release</code> 内存序边界之内。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-03-async-copy/"><span class="pager-dir">← 上一节 (G03)</span><span class="pager-title">G03 cp.async 异步拷贝流水线</span></a>
+        <a class="pager-card next" href="../gluon-05-wgmma/"><span class="pager-dir">下一节 (G05) →</span><span class="pager-title">G05 Hopper WGMMA 异步矩阵乘</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一系统栈定位从-ldgecpasync-到-tma-的微架构演进">一、系统栈定位：从 LDG.E、cp.async 到 TMA 的微架构演进</a></li><li class="toc-h3"><a href="#量化推导128-线程-cpasync-与单线程-tma-的发射与寄存器账本">量化推导：128 线程 cp.async 与单线程 TMA 的发射与寄存器账本</a></li><li class="toc-h2"><a href="#二hopper-blackwell-tma-硬件机制深度拆解">二、Hopper / Blackwell TMA 硬件机制深度拆解</a></li><li class="toc-h3"><a href="#21-tensordescriptorcutensormap与-1d5d-硬件坐标引擎">2.1 TensorDescriptor（CUtensorMap）与 1D–5D 硬件坐标引擎</a></li><li class="toc-h3"><a href="#22-硬件级越界自动补零与事务字节记账">2.2 硬件级越界自动补零与事务字节记账</a></li><li class="toc-h3"><a href="#23-传输中自动-swizzleon-the-fly-swizzling与对齐约束">2.3 传输中自动 Swizzle（On-the-Fly Swizzling）与对齐约束</a></li><li class="toc-h2"><a href="#三异步-mbarrier-状态机完全剖析">三、异步 mbarrier 状态机完全剖析</a></li><li class="toc-h3"><a href="#31-64-位硬件状态元组与转换规则">3.1 64 位硬件状态元组与转换规则</a></li><li class="toc-h3"><a href="#32-tma-mbarrier-全链路硬件事务流图ascii">3.2 TMA + mbarrier 全链路硬件事务流图（ASCII）</a></li><li class="toc-h3"><a href="#33-环形多缓冲的交替相位公式追踪">3.3 环形多缓冲的交替相位公式追踪</a></li><li class="toc-h3"><a href="#34-致命硬件陷阱为什么少算字节或忘记-invalidate-会直接锁死-sm">3.4 致命硬件陷阱：为什么少算字节或忘记 invalidate 会直接锁死 SM？</a></li><li class="toc-h2"><a href="#四双代理内存一致性模型与双阶段写入完成点">四、双代理内存一致性模型与双阶段写入完成点</a></li><li class="toc-h3"><a href="#41-通用代理generic-proxy与异步代理async-proxy排序决策矩阵">4.1 通用代理（Generic Proxy）与异步代理（Async Proxy）排序决策矩阵</a></li><li class="toc-h3"><a href="#42-tmastorewait-的两个完成时间点与跨-cta-消息传递">4.2 tma.store_wait 的两个完成时间点与跨 CTA 消息传递</a></li><li class="toc-h2"><a href="#五多级-tma-流水线调度与-228-kb-smem-容量预算">五、多级 TMA 流水线调度与 228 KB SMEM 容量预算</a></li><li class="toc-h3"><a href="#51-旋转存储等待rotated-store-wait与隐式跨迭代屏障">5.1 旋转存储等待（Rotated Store Wait）与隐式跨迭代屏障</a></li><li class="toc-h3"><a href="#52-228-kb-共享内存预算与实测带宽分析">5.2 228 KB 共享内存预算与实测带宽分析</a></li><li class="toc-h2"><a href="#六深度推导与工程自测题">六、深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

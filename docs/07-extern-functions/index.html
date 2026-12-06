@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 07：调用外部数学库函数（Libdevice External Functions） · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="tl.extra.cuda.libdevice 与自定义 LLVM Bitcode / Extern Elementwise 扩展机制" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/07-extern-functions/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link active" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T07 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 07：调用外部数学库函数（Libdevice External Functions）</h1>
+        <p class="chapter-subtitle">tl.extra.cuda.libdevice 与自定义 LLVM Bitcode / Extern Elementwise 扩展机制</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/07-extern-functions/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本教程来自 Triton 官方示例 <code>07-extern-functions.py</code>，演示如何通过 <code>tl.extra.libdevice</code> 在 Triton GPU 内核中调用外部设备数学库函数（以张量逐元素反正弦 <code>asin</code> 为例），以及如何在默认库路径与自定义 LLVM Bitcode（<code>.bc</code>）路径之间切换，并覆盖 NVIDIA CUDA 与 AMD HIP/ROCm 两种后端配置。</p>
+<h2 id="概述libdevicetlextralibdevice外部函数机制">概述：Libdevice（<code>tl.extra.libdevice</code>）外部函数机制</h2>
+<p>Triton 支持在内核中直接调用来自外部设备库的自定义函数。在本示例中，我们将使用 <code>libdevice</code> 数学库对输入张量执行逐元素的反正弦运算 <code>asin</code>。</p>
+<p>关于全部可用 <code>libdevice</code> 函数的精确数学语义、定义域与误差界，请查阅官方参考文档：</p>
+<ul>
+<li><strong>NVIDIA CUDA 后端</strong>：<a href="https://docs.nvidia.com/cuda/libdevice-users-guide/index.html">CUDA libdevice-users-guide</a></li>
+<li><strong>AMD HIP / ROCm 后端</strong>：<a href="https://github.com/ROCm/llvm-project/tree/amd-staging/amd/device-libs/ocml/src">HIP device-lib source code（OCML 源码）</a></li>
+</ul>
+<p>在 Triton 的 <code>libdevice.py</code> 封装层中，官方将<strong>执行相同数学计算但作用于不同数据类型的底层设备函数</strong>聚合在了统一的 Python 接口下。例如，<code>__nv_asin</code> 与 <code>__nv_asinf</code> 都用于计算输入值的反正弦主值（principal value of the arc sine），其中：</p>
+<ul>
+<li><code>__nv_asin</code> 作用于双精度浮点数 <code>double</code>（<code>float64</code>）；</li>
+<li><code>__nv_asinf</code> 作用于单精度浮点数 <code>float</code>（<code>float32</code>）。</li>
+</ul>
+<p>在编译期间，Triton 会根据输入和输出张量的元素数据类型，自动分派并选中对应的底层设备函数符号，无需用户在内核代码中手动区分精度后缀。</p>
+<h2 id="第一部分asin-内核实现asin-kernel">第一部分：<code>asin</code> 内核实现（<code>asin Kernel</code>）</h2>
+<p>下面给出完整的内核定义与依赖导入。我们从 <code>triton.language.extra</code> 导入 <code>libdevice</code>，并在标准的 1D 分块逐元素内核中对加载到片上寄存器的张量块 <code>x</code> 调用 <code>libdevice.asin(x)</code>，最后带越界掩码写回全局显存：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+<span class="hljs-keyword">import</span> inspect
+<span class="hljs-keyword">import</span> os
+<span class="hljs-keyword">from</span> triton.language.extra <span class="hljs-keyword">import</span> libdevice
+
+<span class="hljs-keyword">from</span> pathlib <span class="hljs-keyword">import</span> Path
+
+DEVICE = triton.runtime.driver.active.get_active_torch_device()
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">asin_kernel</span>(<span class="hljs-params">
+    x_ptr,
+    y_ptr,
+    n_elements,
+    BLOCK_SIZE: tl.constexpr,
+</span>):
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    mask = offsets &lt; n_elements
+    x = tl.load(x_ptr + offsets, mask=mask)
+    x = libdevice.asin(x)
+    tl.store(y_ptr + offsets, x, mask=mask)
+</code></pre>
+<p>关键结构说明：</p>
+<ul>
+<li><code>DEVICE = triton.runtime.driver.active.get_active_torch_device()</code>：通过 Triton 运行时驱动查询当前激活的 GPU 设备，使同一份脚本可无缝运行于 NVIDIA CUDA 与 AMD ROCm 平台。</li>
+<li><code>offsets = block_start + tl.arange(0, BLOCK_SIZE)</code> 与 <code>mask = offsets &lt; n_elements</code>：标准一维块级索引与尾部越界保护掩码，确保当总元素数 <code>n_elements</code>（本例为 <code>98432</code>）不是 <code>BLOCK_SIZE</code>（<code>1024</code>）的整数倍时，末尾 Program 实例不会发生非法显存读写。</li>
+<li><code>x = libdevice.asin(x)</code>：对当前 Program 块内的全部元素执行逐元素外部数学函数调用。由于 <code>x</code> 为 <code>torch.rand</code> 默认生成的 <code>float32</code> 张量，在 NVIDIA CUDA 后端会自动解析为 <code>__nv_asinf</code>，在 AMD HIP 后端则自动解析为 <code>__ocml_asin_f32</code>。</li>
+</ul>
+<h2 id="第二部分使用默认的-libdevice-库路径">第二部分：使用默认的 <code>libdevice</code> 库路径</h2>
+<p>最简便的用法是直接启动内核，复用编码在 <code>triton/language/math.py</code>（以及对应后端驱动配置）中的默认 <code>libdevice</code> 库路径，无需显式传递 <code>extern_libs</code> 参数：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># We can use the default libdevice library path encoded in `triton/language/math.py`</span>
+
+torch.manual_seed(<span class="hljs-number">0</span>)
+size = <span class="hljs-number">98432</span>
+x = torch.rand(size, device=DEVICE)
+output_triton = torch.zeros(size, device=DEVICE)
+output_torch = torch.asin(x)
+<span class="hljs-keyword">assert</span> x.is_cuda <span class="hljs-keyword">and</span> output_triton.is_cuda
+n_elements = output_torch.numel()
+grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(n_elements, meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]), )
+asin_kernel[grid](x, output_triton, n_elements, BLOCK_SIZE=<span class="hljs-number">1024</span>)
+<span class="hljs-built_in">print</span>(output_torch)
+<span class="hljs-built_in">print</span>(output_triton)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&#x27;The maximum difference between torch and triton is &#x27;</span>
+      <span class="hljs-string">f&#x27;<span class="hljs-subst">{torch.<span class="hljs-built_in">max</span>(torch.<span class="hljs-built_in">abs</span>(output_torch - output_triton))}</span>&#x27;</span>)
+</code></pre>
+<p>说明：</p>
+<ul>
+<li><code>torch.rand(size, device=DEVICE)</code> 生成区间 $[0, 1)$ 上均匀分布的单精度随机张量，完全落入反正弦函数 $\arcsin(x)$ 的有效实数定义域 $[-1, 1]$ 内。</li>
+<li><code>output_torch = torch.asin(x)</code> 作为 PyTorch 参考真值；由于 PyTorch CUDA 的 <code>asin</code> 同样基于 CUDA 数学库实现，两者逐元素最大绝对误差 <code>torch.max(torch.abs(output_torch - output_triton))</code> 通常为 <code>0.0</code>（或至多 1 ULP 级别的浮点舍入差异）。</li>
+</ul>
+<h2 id="第三部分自定义-libdevice-库路径cuda-与-hiprocm-适配">第三部分：自定义 <code>libdevice</code> 库路径（CUDA 与 HIP/ROCm 适配）</h2>
+<p>除了默认路径之外，我们还可以在启动内核时通过关键字参数 <code>extern_libs</code> 显式传入外部 LLVM Bitcode 库文件路径，覆盖默认绑定。由于 NVIDIA CUDA 与 AMD HIP 后端所使用的设备数学库文件名及依赖结构不同，代码通过 <code>is_cuda()</code> 与 <code>is_hip()</code> 检测当前编译目标后端并分别构造 <code>extern_libs</code> 字典：</p>
+<ul>
+<li><strong>CUDA 后端（<code>backend == &quot;cuda&quot;</code>）</strong>：指向 Triton 仓库内置的 <code>third_party/nvidia/backend/lib/libdevice.10.bc</code>，字典键名为 <code>'libdevice'</code>。</li>
+<li><strong>HIP / ROCm 后端（<code>backend == &quot;hip&quot;</code>）</strong>：指向 <code>third_party/amd/backend/lib/</code> 目录下的两个核心 bitcode 库——<code>ocml.bc</code>（Open Compute Math Library，数学函数实现）与 <code>ockl.bc</code>（Open Compute Kernel Library，底层内核辅助原语），字典键名分别为 <code>'ocml'</code> 与 <code>'ockl'</code>。</li>
+<li><strong>未知后端</strong>：抛出 <code>RuntimeError('unknown backend')</code>。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-comment"># We can also customize the libdevice library path by passing the path to the `libdevice` library to the `asin` kernel.</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_cuda</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;cuda&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hip</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;hip&quot;</span>
+
+
+current_file = inspect.getfile(inspect.currentframe())
+current_dir = Path(os.path.dirname(os.path.abspath(current_file)))
+
+<span class="hljs-keyword">if</span> is_cuda():
+    libdir = current_dir.parent.parent / <span class="hljs-string">&#x27;third_party/nvidia/backend/lib&#x27;</span>
+    extern_libs = {<span class="hljs-string">&#x27;libdevice&#x27;</span>: <span class="hljs-built_in">str</span>(libdir / <span class="hljs-string">&#x27;libdevice.10.bc&#x27;</span>)}
+<span class="hljs-keyword">elif</span> is_hip():
+    libdir = current_dir.parent.parent / <span class="hljs-string">&#x27;third_party/amd/backend/lib&#x27;</span>
+    extern_libs = {}
+    libs = [<span class="hljs-string">&quot;ocml&quot;</span>, <span class="hljs-string">&quot;ockl&quot;</span>]
+    <span class="hljs-keyword">for</span> lib <span class="hljs-keyword">in</span> libs:
+        extern_libs[lib] = <span class="hljs-built_in">str</span>(libdir / <span class="hljs-string">f&#x27;<span class="hljs-subst">{lib}</span>.bc&#x27;</span>)
+<span class="hljs-keyword">else</span>:
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&#x27;unknown backend&#x27;</span>)
+
+output_triton = torch.empty_like(x)
+asin_kernel[grid](x, output_triton, n_elements, BLOCK_SIZE=<span class="hljs-number">1024</span>, extern_libs=extern_libs)
+<span class="hljs-built_in">print</span>(output_torch)
+<span class="hljs-built_in">print</span>(output_triton)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&#x27;The maximum difference between torch and triton is &#x27;</span>
+      <span class="hljs-string">f&#x27;<span class="hljs-subst">{torch.<span class="hljs-built_in">max</span>(torch.<span class="hljs-built_in">abs</span>(output_torch - output_triton))}</span>&#x27;</span>)
+</code></pre>
+<p>说明：</p>
+<ul>
+<li>在启动语句 <code>asin_kernel[grid](x, output_triton, n_elements, BLOCK_SIZE=1024, extern_libs=extern_libs)</code> 中，<code>extern_libs</code> 是 Triton JIT 编译器的保留启动配置参数（与 <code>num_warps</code>、<code>num_stages</code> 同级），不会作为 GPU 内核形参传入 <code>asin_kernel</code>，而是在编译期交由 LLVM Bitcode 链接阶段解析对应库路径。</li>
+<li>上述相对路径 <code>current_dir.parent.parent / 'third_party/...'</code> 对应 Triton 源码树中的目录布局（脚本位于 <code>python/tutorials/07-extern-functions.py</code>）；若在独立安装环境中自定义路径，可将 <code>extern_libs</code> 替换为系统 CUDA Toolkit（例如 <code>/usr/local/cuda/nvvm/libdevice/libdevice.10.bc</code>）或用户自行编译生成的自定义 <code>.bc</code> 文件绝对路径。</li>
+</ul>
+<h2 id="完整官方源码归档07-extern-functionspy">完整官方源码归档（<code>07-extern-functions.py</code>）</h2>
+<details class="problem-details"><summary>展开查看官方完整单文件源码（100% 逐字保留，共 99 行）</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-string">&quot;&quot;&quot;
+Libdevice (`tl.extra.libdevice`) function
+==============================
+Triton can invoke a custom function from an external library.
+In this example, we will use the `libdevice` library to apply `asin` on a tensor.
+
+Please refer to `CUDA libdevice-users-guide &lt;https://docs.nvidia.com/cuda/libdevice-users-guide/index.html&gt;`_ and/or `HIP device-lib source code &lt;https://github.com/ROCm/llvm-project/tree/amd-staging/amd/device-libs/ocml/src&gt;`_ regarding the semantics of all available libdevice functions.
+
+In `libdevice.py`, we try to aggregate functions with the same computation but different data types together.
+For example, both `__nv_asin` and `__nv_asinf` calculate the principal value of the arc sine of the input, but `__nv_asin` operates on `double` and `__nv_asinf` operates on `float`.
+Triton automatically selects the correct underlying device function to invoke based on input and output types.
+&quot;&quot;&quot;</span>
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment">#  asin Kernel</span>
+<span class="hljs-comment"># ------------</span>
+
+<span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+<span class="hljs-keyword">import</span> inspect
+<span class="hljs-keyword">import</span> os
+<span class="hljs-keyword">from</span> triton.language.extra <span class="hljs-keyword">import</span> libdevice
+
+<span class="hljs-keyword">from</span> pathlib <span class="hljs-keyword">import</span> Path
+
+DEVICE = triton.runtime.driver.active.get_active_torch_device()
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">asin_kernel</span>(<span class="hljs-params">
+    x_ptr,
+    y_ptr,
+    n_elements,
+    BLOCK_SIZE: tl.constexpr,
+</span>):
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    mask = offsets &lt; n_elements
+    x = tl.load(x_ptr + offsets, mask=mask)
+    x = libdevice.asin(x)
+    tl.store(y_ptr + offsets, x, mask=mask)
+
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment">#  Using the default libdevice library path</span>
+<span class="hljs-comment"># -----------------------------------------</span>
+<span class="hljs-comment"># We can use the default libdevice library path encoded in `triton/language/math.py`</span>
+
+torch.manual_seed(<span class="hljs-number">0</span>)
+size = <span class="hljs-number">98432</span>
+x = torch.rand(size, device=DEVICE)
+output_triton = torch.zeros(size, device=DEVICE)
+output_torch = torch.asin(x)
+<span class="hljs-keyword">assert</span> x.is_cuda <span class="hljs-keyword">and</span> output_triton.is_cuda
+n_elements = output_torch.numel()
+grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(n_elements, meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]), )
+asin_kernel[grid](x, output_triton, n_elements, BLOCK_SIZE=<span class="hljs-number">1024</span>)
+<span class="hljs-built_in">print</span>(output_torch)
+<span class="hljs-built_in">print</span>(output_triton)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&#x27;The maximum difference between torch and triton is &#x27;</span>
+      <span class="hljs-string">f&#x27;<span class="hljs-subst">{torch.<span class="hljs-built_in">max</span>(torch.<span class="hljs-built_in">abs</span>(output_torch - output_triton))}</span>&#x27;</span>)
+
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment">#  Customize the libdevice library path</span>
+<span class="hljs-comment"># -------------------------------------</span>
+<span class="hljs-comment"># We can also customize the libdevice library path by passing the path to the `libdevice` library to the `asin` kernel.</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_cuda</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;cuda&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hip</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;hip&quot;</span>
+
+
+current_file = inspect.getfile(inspect.currentframe())
+current_dir = Path(os.path.dirname(os.path.abspath(current_file)))
+
+<span class="hljs-keyword">if</span> is_cuda():
+    libdir = current_dir.parent.parent / <span class="hljs-string">&#x27;third_party/nvidia/backend/lib&#x27;</span>
+    extern_libs = {<span class="hljs-string">&#x27;libdevice&#x27;</span>: <span class="hljs-built_in">str</span>(libdir / <span class="hljs-string">&#x27;libdevice.10.bc&#x27;</span>)}
+<span class="hljs-keyword">elif</span> is_hip():
+    libdir = current_dir.parent.parent / <span class="hljs-string">&#x27;third_party/amd/backend/lib&#x27;</span>
+    extern_libs = {}
+    libs = [<span class="hljs-string">&quot;ocml&quot;</span>, <span class="hljs-string">&quot;ockl&quot;</span>]
+    <span class="hljs-keyword">for</span> lib <span class="hljs-keyword">in</span> libs:
+        extern_libs[lib] = <span class="hljs-built_in">str</span>(libdir / <span class="hljs-string">f&#x27;<span class="hljs-subst">{lib}</span>.bc&#x27;</span>)
+<span class="hljs-keyword">else</span>:
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&#x27;unknown backend&#x27;</span>)
+
+output_triton = torch.empty_like(x)
+asin_kernel[grid](x, output_triton, n_elements, BLOCK_SIZE=<span class="hljs-number">1024</span>, extern_libs=extern_libs)
+<span class="hljs-built_in">print</span>(output_torch)
+<span class="hljs-built_in">print</span>(output_triton)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&#x27;The maximum difference between torch and triton is &#x27;</span>
+      <span class="hljs-string">f&#x27;<span class="hljs-subst">{torch.<span class="hljs-built_in">max</span>(torch.<span class="hljs-built_in">abs</span>(output_torch - output_triton))}</span>&#x27;</span>)
+</code></pre>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../06-fused-attention/"><span class="pager-dir">← 上一节 (T06)</span><span class="pager-title">06 融合 FlashAttention</span></a>
+        <a class="pager-card next" href="../08-grouped-gemm/"><span class="pager-dir">下一节 (T08) →</span><span class="pager-title">08 分组矩阵乘 Grouped GEMM</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#概述libdevicetlextralibdevice外部函数机制">概述：Libdevice（tl.extra.libdevice）外部函数机制</a></li><li class="toc-h2"><a href="#第一部分asin-内核实现asin-kernel">第一部分：asin 内核实现（asin Kernel）</a></li><li class="toc-h2"><a href="#第二部分使用默认的-libdevice-库路径">第二部分：使用默认的 libdevice 库路径</a></li><li class="toc-h2"><a href="#第三部分自定义-libdevice-库路径cuda-与-hiprocm-适配">第三部分：自定义 libdevice 库路径（CUDA 与 HIP/ROCm 适配）</a></li><li class="toc-h2"><a href="#完整官方源码归档07-extern-functionspy">完整官方源码归档（07-extern-functions.py）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

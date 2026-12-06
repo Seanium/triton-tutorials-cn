@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 04：张量内存加速器（TMA）与异步内存屏障（mbarrier） · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="TensorDescriptor 硬件多维越界填充、expect_barrier 字节计数与零地址算术开销拷贝" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-04-tma/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link active" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G04 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 04：张量内存加速器（TMA）与异步内存屏障（mbarrier）</h1>
+        <p class="chapter-subtitle">TensorDescriptor 硬件多维越界填充、expect_barrier 字节计数与零地址算术开销拷贝</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-04-tma/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>全局内存访问面临的核心瓶颈在于<strong>寄存器压力（Register Pressure）</strong>。对于每一条常规的全局内存加载或存储指令（<code>LDG.E</code> 或 <code>STG.E</code>），线程都需要计算 64 位内存地址、按需计算越界掩码（Mask），并将加载结果保存在寄存器文件中。向量化（Vectorization）虽然能够缓解部分寄存器压力，但无法从根本上消除这一问题。</p>
+<p>在 NVIDIA Hopper 及更新一代 GPU 架构上，<strong>TMA（Tensor Memory Accelerator，张量内存加速器）</strong> 是一项专为全局内存中 $N$ 维数组寻址与搬运设计的硬件特性。TMA 以牺牲常规全局内存指令的任意寻址灵活性为代价，换取了更为紧凑的地址表达形式——<strong>张量描述符（Tensor Descriptor）</strong>。</p>
+<p>同时，TMA 的内存事务由一条独立的硬件通路处理，称为<strong>异步代理（Async Proxy）</strong>。这种设计大幅提升了全局内存访问的吞吐性能，但也引入了额外一层的内存同步需求。</p>
+<p>在本教程中，我们将系统学习如何在 Gluon 中使用 TMA、理解其带来显著性能提升的机制，并掌握如何基于 TMA 构建多级软件流水线（Pipelining）。</p>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/gluon/04-tma.py</code>，完整保留全部可运行 Python/Gluon 代码，并对全部文档字符串、技术说明与源码注释进行逐段中文精译与结构化整理。</p>
+</blockquote>
+<hr>
+<h2 id="环境导入与架构检查">环境导入与架构检查</h2>
+<p>首先导入运行本教程所需的 PyTorch、Triton、Gluon 核心语言模块以及 Hopper 专用的 TMA 与 <code>mbarrier</code> 原语，同时通过 <code>importlib</code> 复用上一讲（<code>03-async-copy</code>）中的基准测试与吞吐率计算辅助函数。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> importlib
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> gl
+
+<span class="hljs-keyword">from</span> triton.experimental.gluon.nvidia.hopper <span class="hljs-keyword">import</span> TensorDescriptor
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.hopper <span class="hljs-keyword">import</span> tma, mbarrier, fence_async_shared
+
+<span class="hljs-comment"># Re-use utilities from the previous tutorial.</span>
+t3 = importlib.import_module(<span class="hljs-string">&quot;03-async-copy&quot;</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hopper_or_newer</span>():
+    target = triton.runtime.driver.active.get_current_target()
+    <span class="hljs-keyword">return</span> target.backend == <span class="hljs-string">&quot;cuda&quot;</span> <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">9</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> is_hopper_or_newer():
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This tutorial requires Hopper or newer NVIDIA GPU&quot;</span>)
+</code></pre>
+<h3 id="关键导入与环境校验说明">关键导入与环境校验说明</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">符号 / 语句</th>
+<th style="text-align:left">原文注释中文精译与作用说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>TensorDescriptor</code></td>
+<td style="text-align:left">宿主机端（Host-side）张量描述符封装类，用于描述全局内存中 $N$ 维张量的基地址、形状、步长与共享内存布局。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tma</code></td>
+<td style="text-align:left">Gluon Hopper 设备端 TMA 异步搬运原语命名空间，提供全局到共享内存异步加载（<code>tma.async_load</code>，对应 PTX 全局至共享内存张量异步拷贝）与共享到全局内存异步存储（<code>tma.async_store</code>，对应 PTX 共享至全局内存张量异步拷贝）以及存储等待 <code>tma.store_wait</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mbarrier</code></td>
+<td style="text-align:left">Gluon 设备端异步内存屏障原语命名空间，提供 <code>MBarrierLayout</code>、<code>init</code>、<code>expect</code>、<code>wait</code>、<code>arrive</code>、<code>invalidate</code> 等同步操作。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>fence_async_shared</code></td>
+<td style="text-align:left">共享内存跨代理内存屏障，用于在通用代理（Generic Proxy）与异步代理（Async Proxy）之间建立严格的访存顺序。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>t3 = importlib.import_module(&quot;03-async-copy&quot;)</code></td>
+<td style="text-align:left">复用上一篇教程 <code>03-async-copy</code> 中的辅助工具函数（如 <code>elementwise_add_pipelined</code> 与 <code>get_throughput</code>）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>is_hopper_or_newer()</code></td>
+<td style="text-align:left">检查当前激活后端是否为 CUDA 且计算能力主版本号 $\ge 9$（即 Hopper SM90 及更新架构）；若不满足则在主程序入口抛出 <code>RuntimeError</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="张量描述符与-1d-tma-异步拷贝">张量描述符与 1D TMA 异步拷贝</h2>
+<p>TMA 通过称为<strong>张量描述符（Tensor Descriptor）</strong>的对象来使用。张量描述符驻留在全局内存中，包含张量的形状（Shape）、步长（Strides）、基指针（Base Pointer）、共享内存布局（Layout）以及其他元数据信息。TMA 的读写本质上是异步的，因此我们需要使用 <strong><code>mbarrier</code></strong> 对象来对其进行同步。</p>
+<p>使用 TMA 的内核以张量描述符作为内核参数，从而在设备端直接发起异步数据传输：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_1d_tma_kernel</span>(<span class="hljs-params">in_desc, out_desc, XBLOCK: gl.constexpr</span>):
+    <span class="hljs-comment"># We don&#x27;t need to pass the tensor strides because they are stored in the</span>
+    <span class="hljs-comment"># tensor descriptors</span>
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+
+    <span class="hljs-comment"># Each tensor descriptor contains a shared memory layout. Data is</span>
+    <span class="hljs-comment"># transferred between global and shared memory according to that layout.</span>
+    smem_layout: gl.constexpr = in_desc.layout
+    smem = gl.allocate_shared_memory(in_desc.dtype, [XBLOCK], smem_layout)
+
+    <span class="hljs-comment"># Completion of async TMA reads are tracked by mbarrier objects. These</span>
+    <span class="hljs-comment"># are 64-bit objects that live in shared memory.</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment"># An mbarrier is initialized with a count. Each time a mbarrier is</span>
+    <span class="hljs-comment"># &quot;arrived&quot; on, the count is decremented. When the count reaches 0, the</span>
+    <span class="hljs-comment"># current phase of the mbarrier is marked as complete and it moves to the</span>
+    <span class="hljs-comment"># next phase. The mbarrier only tracks the state of the current and</span>
+    <span class="hljs-comment"># previous phase. This is important, because if an mbarrier&#x27;s phase races</span>
+    <span class="hljs-comment"># too far ahead, its waiter will become out of sync.</span>
+    bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+
+    <span class="hljs-comment"># Completion of an async TMA arrives on an mbarrier once. Thus, initialize</span>
+    <span class="hljs-comment"># the mbarrier with a count of 1 so its phase will complete when the TMA is</span>
+    <span class="hljs-comment"># complete.</span>
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+
+    <span class="hljs-comment"># Tensor descriptors have an associated block shape. Each TMA request will</span>
+    <span class="hljs-comment"># copy one block of the tensor descriptor. The coordinates of the TMA</span>
+    <span class="hljs-comment"># request are specified as offsets to the beginning of the block. Masking</span>
+    <span class="hljs-comment"># of out-of-bounds reads and writes is handled automatically by TMAs, using</span>
+    <span class="hljs-comment"># the shape specified on the tensor descriptor.</span>
+    gl.static_assert(in_desc.block_type == out_desc.block_type)
+    gl.static_assert(in_desc.layout == out_desc.layout)
+
+    <span class="hljs-comment"># Track completion of the TMA read based on the number of bytes copied.</span>
+    <span class="hljs-comment"># mbarrier.expect sets the number of outstanding bytes tracked by the</span>
+    <span class="hljs-comment"># mbarrier. If we pass the barrier to the TMA copy, it will atomically</span>
+    <span class="hljs-comment"># decrement the number of outstanding bytes as transactions complete. When</span>
+    <span class="hljs-comment"># it reaches 0, the mbarrier is arrived on once.</span>
+    mbarrier.expect(bar, in_desc.block_type.nbytes)
+    tma.async_load(in_desc, [pid * XBLOCK], bar, smem)
+
+    <span class="hljs-comment"># Wait for completion of the read. We query the completion state of the</span>
+    <span class="hljs-comment"># mbarrier using the parity of the phase, i.e. either 0 or 1. mbarriers are</span>
+    <span class="hljs-comment"># initialized to parity 1 complete, so we wait for parity 0.</span>
+    mbarrier.wait(bar, phase=<span class="hljs-number">0</span>)
+
+    <span class="hljs-comment"># When we are done using the mbarrier, we need to invalidate it.</span>
+    mbarrier.invalidate(bar)
+
+    <span class="hljs-comment"># Since the TMA store reads from shared memory, we don&#x27;t even need to load</span>
+    <span class="hljs-comment"># the result into registers. We can just store the result directly.</span>
+    tma.async_store(out_desc, [pid * XBLOCK], smem)
+
+    <span class="hljs-comment"># Unlike TMA reads, the completion of TMA stores is tracked by commit</span>
+    <span class="hljs-comment"># groups, just like async copies. Each async TMA store is implicitly</span>
+    <span class="hljs-comment"># committed to an async store group. We can wait until there are at most</span>
+    <span class="hljs-comment"># `pendings` outstanding TMA stores using `store_wait`. Note that the commit</span>
+    <span class="hljs-comment"># groups for async copy and async TMA stores are separate.</span>
+    <span class="hljs-comment"># Pass the shared source in `deps` to keep its storage live through the wait.</span>
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[smem])
+</code></pre>
+<h3 id="memcpy1dtmakernel-逐段注释精译"><code>memcpy_1d_tma_kernel</code> 逐段注释精译</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">代码位置</th>
+<th style="text-align:left">原文注释中文精译与语义解析</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>pid = gl.program_id(0)</code></td>
+<td style="text-align:left">我们无需显式传递张量的步长（Strides），因为这些步长信息已经存储在张量描述符中。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>smem_layout: gl.constexpr = in_desc.layout</code><br><code>smem = gl.allocate_shared_memory(...)</code></td>
+<td style="text-align:left">每个张量描述符都包含一个共享内存布局（Shared Memory Layout）。全局内存与共享内存之间的数据搬运将严格按照该布局执行。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>bar = gl.allocate_shared_memory(gl.int64, [1], mbarrier.MBarrierLayout())</code></td>
+<td style="text-align:left">异步 TMA 读取的完成状态通过 <code>mbarrier</code> 对象追踪，它是一个驻留在共享内存中的 64 位对象。<code>mbarrier</code> 初始化时设有一个到达计数（Count）；每次被“到达（Arrive）”时计数减 1；当计数归零时，当前阶段（Phase）被标记为完成并推进到下一阶段。<code>mbarrier</code> <strong>仅追踪当前阶段与上一阶段的状态</strong>——这一点至关重要，因为如果 <code>mbarrier</code> 的阶段超前太多，等待方（Waiter）将会与之失步。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mbarrier.init(bar, count=1)</code></td>
+<td style="text-align:left">一次异步 TMA 完成时会向 <code>mbarrier</code> 触发一次到达（Arrive）。因此将 <code>mbarrier</code> 的初始计数设为 <code>1</code>，使其在 TMA 拷贝完成时即可完成当前阶段。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>gl.static_assert(in_desc.block_type == out_desc.block_type)</code><br><code>gl.static_assert(in_desc.layout == out_desc.layout)</code></td>
+<td style="text-align:left">张量描述符关联有固定的分块形状（Block Shape），每次 TMA 请求拷贝描述符对应的一个分块。TMA 请求的坐标以分块起始位置的偏移量指定。越界读写的掩码保护由 TMA 硬件依据描述符中指定的张量形状自动处理。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mbarrier.expect(bar, in_desc.block_type.nbytes)</code><br><code>tma.async_load(in_desc, [pid * XBLOCK], bar, smem)</code></td>
+<td style="text-align:left">基于拷贝字节数追踪 TMA 读取的完成情况：<code>mbarrier.expect</code> 设置 <code>mbarrier</code> 所追踪的未完成字节数；将该屏障传入 TMA 异步加载后，随着硬件内存事务逐批完成，TMA 会原子地递减未完成字节数；当未完成字节数归零时，<code>mbarrier</code> 自动完成一次到达。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mbarrier.wait(bar, phase=0)</code></td>
+<td style="text-align:left">等待读取完成。我们通过阶段的<strong>奇偶性（Parity）</strong>——即 <code>0</code> 或 <code>1</code>——来查询 <code>mbarrier</code> 的完成状态。<code>mbarrier</code> 在初始化时默认处于“奇偶性 <code>1</code> 已完成”的状态，因此首次等待时我们等待 <code>phase=0</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mbarrier.invalidate(bar)</code></td>
+<td style="text-align:left">使用完毕后，必须调用 <code>mbarrier.invalidate</code> 使该 <code>mbarrier</code> 失效。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tma.async_store(out_desc, [pid * XBLOCK], smem)</code></td>
+<td style="text-align:left">由于 TMA 存储（Store）直接从共享内存读取数据，我们甚至不需要把数据加载到寄存器中，可以直接将共享内存中的结果写回全局内存。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tma.store_wait(pendings=0, deps=[smem])</code></td>
+<td style="text-align:left">与 TMA 读取不同，TMA 存储的完成状态是通过<strong>提交组（Commit Groups）</strong>追踪的，这一点与 <code>cp.async</code> 异步拷贝类似。每次异步 TMA 存储都会被隐式提交到一个异步存储组中，我们可以通过 <code>store_wait</code> 等待，直到未完成的 TMA 存储数量不超过 <code>pendings</code> 个。注意：普通异步拷贝（<code>cp.async</code>）与异步 TMA 存储的提交组彼此<strong>相互独立</strong>。将共享内存源缓冲区传入 <code>deps=[smem]</code> 是为了确保在等待结束之前其底层共享内存存储区间保持活跃（不被编译器提前复用释放）。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="tma-写入等待语义tma-store-waits">TMA 写入等待语义（TMA Store Waits）</h2>
+<p>TMA 存储操作存在两个关键的完成时间点：</p>
+<ol>
+<li><strong>共享内存读取完成点</strong>：TMA 引擎从共享内存中读完源分块数据；</li>
+<li><strong>全局内存落盘完成点</strong>：随后 TMA 引擎将该分块完整写入全局内存（HBM）。</li>
+</ol>
+<p>默认情况下，<code>tma.store_wait(...)</code> <strong>仅等待第一个完成点</strong>。这意味着等待返回后，共享内存缓冲区可以被安全复用，但如果此时其他 CTA 尝试读取对应的全局内存位置，仍会产生<strong>数据竞争（Data Race）</strong>。</p>
+<p>如果你确实需要等待数据分块彻底刷新至全局内存可见，则必须使用 <code>read_only=False</code> 变体。</p>
+<p>下面的跨 CTA 消息传递示例展示了 <code>read_only=False</code> 与 <code>fence_async_shared()</code>、设备级释放-获取原子同步（Release-Acquire）协同工作的完整流程，同时附带了前文 1D TMA 拷贝的宿主机封装与单元测试：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">tma_message_passing_kernel</span>(<span class="hljs-params">message_desc, ready, output, MESSAGE_SIZE: gl.constexpr</span>):
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+    layout: gl.constexpr = gl.BlockedLayout([<span class="hljs-number">1</span>], [<span class="hljs-number">32</span>], [<span class="hljs-number">1</span>], [<span class="hljs-number">0</span>])
+    offsets = gl.arange(<span class="hljs-number">0</span>, MESSAGE_SIZE, layout)
+    smem = gl.allocate_shared_memory(message_desc.dtype, message_desc.block_shape, message_desc.layout)
+
+    <span class="hljs-keyword">if</span> pid == <span class="hljs-number">0</span>:
+        <span class="hljs-comment"># CTA 0 sends a message by staging it in shared memory and then using</span>
+        <span class="hljs-comment"># TMA to write it to HBM.</span>
+        smem.store(offsets + <span class="hljs-number">1000</span>)
+        fence_async_shared()
+        tma.async_store(message_desc, [<span class="hljs-number">0</span>], smem)
+
+        <span class="hljs-comment"># Before signaling CTA 1, wait for the TMA write to become visible in HBM.</span>
+        tma.store_wait(pendings=<span class="hljs-number">0</span>, read_only=<span class="hljs-literal">False</span>, deps=[smem])
+        gl.atomic_xchg(ready, <span class="hljs-number">1</span>, sem=<span class="hljs-string">&quot;release&quot;</span>, scope=<span class="hljs-string">&quot;gpu&quot;</span>)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-comment"># CTA 1 waits until the TMA message has been published, then reads it</span>
+        <span class="hljs-comment"># back through TMA.</span>
+        ready_value = <span class="hljs-number">0</span>
+        <span class="hljs-keyword">while</span> ready_value != <span class="hljs-number">1</span>:
+            ready_value = gl.atomic_add(ready, <span class="hljs-number">0</span>, sem=<span class="hljs-string">&quot;acquire&quot;</span>, scope=<span class="hljs-string">&quot;gpu&quot;</span>)
+
+        bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+        mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+        mbarrier.expect(bar, message_desc.block_type.nbytes)
+        tma.async_load(message_desc, [<span class="hljs-number">0</span>], bar, smem)
+        mbarrier.wait(bar, phase=<span class="hljs-number">0</span>, deps=[smem])
+        mbarrier.invalidate(bar)
+        gl.store(output + offsets, smem.load(layout))
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">tma_message_passing</span>(<span class="hljs-params">MESSAGE_SIZE</span>):
+    message = torch.full((MESSAGE_SIZE, ), -<span class="hljs-number">1</span>, dtype=torch.int32, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    ready = torch.zeros(<span class="hljs-number">1</span>, dtype=torch.int32, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.full((MESSAGE_SIZE, ), -<span class="hljs-number">1</span>, dtype=torch.int32, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+    block_shape = [MESSAGE_SIZE]
+    layout = gl.NVMMASharedLayout.get_default_for(block_shape, gl.int32)
+    message_desc = TensorDescriptor.from_tensor(message, block_shape, layout)
+    tma_message_passing_kernel[(<span class="hljs-number">2</span>, )](message_desc, ready, output, MESSAGE_SIZE, num_warps=<span class="hljs-number">1</span>)
+    <span class="hljs-keyword">return</span> output
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;MESSAGE_SIZE&quot;</span>, [<span class="hljs-number">16</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_tma_message_passing</span>(<span class="hljs-params">MESSAGE_SIZE</span>):
+    output = tma_message_passing(MESSAGE_SIZE)
+    expected = torch.arange(MESSAGE_SIZE, dtype=torch.int32, device=<span class="hljs-string">&quot;cuda&quot;</span>) + <span class="hljs-number">1000</span>
+    torch.testing.assert_close(expected, output, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_1d_tma</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output, XBLOCK=<span class="hljs-number">8192</span></span>):
+    <span class="hljs-keyword">assert</span> <span class="hljs-built_in">input</span>.shape == output.shape
+
+    <span class="hljs-comment"># The layout for a tensor descriptor is always an NVMMASharedLayout. We can</span>
+    <span class="hljs-comment"># use this helper to grab the default NVMMASharedLayout, but sometimes you</span>
+    <span class="hljs-comment"># might need a different layout.</span>
+    block_shape = [XBLOCK]
+    layout = gl.NVMMASharedLayout.get_default_for(block_shape, gl.float32)
+
+    <span class="hljs-comment"># Wrap the tensors in tensor descriptors.</span>
+    in_desc = TensorDescriptor.from_tensor(<span class="hljs-built_in">input</span>, block_shape, layout)
+    out_desc = TensorDescriptor.from_tensor(output, block_shape, layout)
+
+    grid = (triton.cdiv(<span class="hljs-built_in">input</span>.numel(), XBLOCK), )
+    <span class="hljs-comment"># Our kernel only uses scalars, so just a single warp is enough.</span>
+    memcpy_1d_tma_kernel[grid](in_desc, out_desc, XBLOCK, num_warps=<span class="hljs-number">1</span>)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;XBLOCK&quot;</span>, [<span class="hljs-number">64</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel&quot;</span>, [<span class="hljs-number">40</span>, <span class="hljs-number">500</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_memcpy_1d_tma</span>(<span class="hljs-params">XBLOCK, xnumel</span>):
+    <span class="hljs-built_in">input</span> = torch.randn(xnumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+    memcpy_1d_tma(<span class="hljs-built_in">input</span>, output, XBLOCK)
+    torch.testing.assert_close(<span class="hljs-built_in">input</span>, output, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<h3 id="消息传递与-1d-拷贝封装函数注释精译">消息传递与 1D 拷贝封装函数注释精译</h3>
+<ol>
+<li><strong>发送端（<code>pid == 0</code>）</strong>：CTA 0 先将消息 <code>offsets + 1000</code> 暂存到共享内存 <code>smem</code>，调用 <code>fence_async_shared()</code> 确保通用代理的共享内存写入对异步代理可见，再通过 <code>tma.async_store</code> 写入 HBM。在向 CTA 1 发送就绪信号前，必须调用 <code>tma.store_wait(pendings=0, read_only=False, deps=[smem])</code> 等待 TMA 写入在 HBM 中全局可见，随后以 GPU 作用域的 <code>release</code> 语义执行 <code>gl.atomic_xchg(ready, 1, sem=&quot;release&quot;, scope=&quot;gpu&quot;)</code>。</li>
+<li><strong>接收端（<code>pid == 1</code>）</strong>：CTA 1 通过 GPU 作用域的 <code>acquire</code> 语义轮询 <code>ready</code> 标志直到消息已发布，然后分配并初始化 <code>mbarrier</code>，借助 <code>tma.async_load</code> 从 HBM 将消息读回共享内存，调用 <code>mbarrier.wait(bar, phase=0, deps=[smem])</code> 等待加载完成并失效屏障，最后将数据从共享内存读入寄存器并写回 <code>output</code>。</li>
+<li><strong>描述符布局与单 Warp 启动（<code>memcpy_1d_tma</code>）</strong>：张量描述符关联的共享内存布局<strong>始终</strong>是 <code>NVMMASharedLayout</code>。通常可以调用 <code>gl.NVMMASharedLayout.get_default_for(block_shape, dtype)</code> 获取默认布局（但在某些特定场景下可能需要手动定制不同布局）。通过 <code>TensorDescriptor.from_tensor</code> 将 PyTorch 张量包装为张量描述符。由于 <code>memcpy_1d_tma_kernel</code> 仅使用标量指令发起 TMA 事务，因此启动网格时只需设置 <code>num_warps=1</code> 即可。</li>
+</ol>
+<hr>
+<h2 id="异步代理与通用代理的同步规则proxy-ordering">异步代理与通用代理的同步规则（Proxy Ordering）</h2>
+<p>接下来，我们将使用 TMA 重写上一篇教程中的多级流水线逐元素加法内核。内核的整体结构几乎保持不变，但现在我们需要为每个输入缓冲区分配一个独立的 <code>mbarrier</code> 来追踪读取完成状态；同时由于输出写回也改用 TMA，我们还需要为输出分块额外分配共享内存。</p>
+<p>TMA 通过一条独立的硬件通路——<strong>异步代理（Async Proxy）</strong>——访问共享内存；而从寄存器读写共享内存（如 <code>smem.load()</code> / <code>smem.store()</code>）则经过<strong>通用代理（Generic Proxy）</strong>。跨代理的内存操作之间<strong>默认不保证顺序</strong>，因此必须显式使用 <code>fence_async_shared()</code> 建立内存排序。以下是几种典型的数据冒险（Hazard）及是否需要屏障的规则对比：</p>
+<h3 id="场景一通用代理读共享内存后紧跟-tma-异步加载需要-fenceasyncshared">场景一：通用代理读共享内存后紧跟 TMA 异步加载（需要 <code>fence_async_shared</code>）</h3>
+<pre><code class="hljs language-python">value = smem.load()
+fence_async_shared()
+tma.async_load(desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, smem)
+</code></pre>
+<p>如果没有 <code>fence_async_shared()</code>，在共享内存读取（通用代理）尚未完成时，<code>async_load</code>（异步代理）就可能已经开始覆写 <code>smem</code>（读后写 WAR 冒险）。</p>
+<h3 id="场景二通用代理写共享内存后紧跟-tma-异步存储需要-fenceasyncshared">场景二：通用代理写共享内存后紧跟 TMA 异步存储（需要 <code>fence_async_shared</code>）</h3>
+<pre><code class="hljs language-python">smem.store(value)
+fence_async_shared()
+tma.async_store(desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], smem)
+</code></pre>
+<p>如果没有 <code>fence_async_shared()</code>，在共享内存写入（通用代理）尚未完成时，<code>async_store</code>（异步代理）就可能已经开始从 <code>smem</code> 读取旧数据（写后读 RAW 冒险）。</p>
+<h3 id="场景三等待-tma-异步加载的-mbarrier-后执行通用代理读取无需-fenceasyncshared">场景三：等待 TMA 异步加载的 <code>mbarrier</code> 后执行通用代理读取（无需 <code>fence_async_shared</code>）</h3>
+<p>需要注意的是，某些特定操作本身即隐含了某次内存事务的彻底完成，因此<strong>不需要</strong>额外插入 <code>fence_async_shared()</code>。例如等待 TMA 加载结果：</p>
+<pre><code class="hljs language-python">tma.async_load(desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, smem)
+mbarrier.wait(bar, phase=<span class="hljs-number">0</span>)
+value = smem.load()
+</code></pre>
+<p>此处不需要 <code>fence_async_shared()</code>，因为在针对 TMA 读取屏障的 <code>mbarrier.wait</code> 返回之后，硬件已经保证异步代理对共享内存的写入彻底完成，随后的通用代理读取自然排序在其之后。</p>
+<h3 id="场景四通过普通-mbarrierarrive-同步后的跨代理写入仍然需要-fenceasyncshared">场景四：通过普通 <code>mbarrier.arrive</code> 同步后的跨代理写入（仍然需要 <code>fence_async_shared</code>）</h3>
+<p>上述“免屏障”特性<strong>仅专用于 TMA 读取屏障</strong>；在下面这种通过普通 <code>mbarrier.arrive</code> 触发到达的情况下，跨代理屏障仍然是必需的：</p>
+<pre><code class="hljs language-python">smem.store(value)
+mbarrier.arrive(bar, count=<span class="hljs-number">1</span>)
+mbarrier.wait(bar, phase=<span class="hljs-number">0</span>)
+fence_async_shared()
+tma.async_store(desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], smem)
+</code></pre>
+<hr>
+<h2 id="基于-tma-的流水线逐元素加法内核">基于 TMA 的流水线逐元素加法内核</h2>
+<p>下面给出完整的多级缓冲 TMA 流水线逐元素加法实现，包括辅助设备函数 <code>issue_loads</code>、<code>perform_add</code>、主内核 <code>elementwise_add_tma_kernel</code>、宿主机启动函数 <code>elementwise_add_tma</code> 及参数化测试：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">issue_loads</span>(<span class="hljs-params">copy_index, a_desc, b_desc, a_smem, b_smem, bars, xoff, YBLOCK: gl.constexpr,
+                num_buffers: gl.constexpr</span>):
+    <span class="hljs-comment"># Track completion of both TMA reads with the same mbarrier.</span>
+    yoff = copy_index * YBLOCK
+    bar = bars.index(copy_index % num_buffers)
+    mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+    tma.async_load(a_desc, [xoff, yoff], bar, a_smem.index(copy_index % num_buffers))
+    tma.async_load(b_desc, [xoff, yoff], bar, b_smem.index(copy_index % num_buffers))
+    <span class="hljs-keyword">return</span> copy_index + <span class="hljs-number">1</span>
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">perform_add</span>(<span class="hljs-params">read_index, bars, a_smem, b_smem, c_smem, c_desc, xoff, layout: gl.constexpr, YBLOCK: gl.constexpr,
+                num_buffers: gl.constexpr</span>):
+    <span class="hljs-comment"># Wait for the copy from num_buffers-1 iterations ago to complete.</span>
+    read_phase = read_index // num_buffers &amp; <span class="hljs-number">1</span>
+    mbarrier.wait(bars.index(read_index % num_buffers), read_phase)
+    a_val = a_smem.index(read_index % num_buffers).load(layout)
+    b_val = b_smem.index(read_index % num_buffers).load(layout)
+    c_val = a_val + b_val
+    yoff = read_index * YBLOCK
+    <span class="hljs-comment"># Pipeline the store by rotating the store wait.</span>
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+    c_smem.store(c_val)
+    fence_async_shared()
+    <span class="hljs-comment"># Issue the store without waiting for it.</span>
+    tma.async_store(c_desc, [xoff, yoff], c_smem)
+    <span class="hljs-keyword">return</span> read_index + <span class="hljs-number">1</span>
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elementwise_add_tma_kernel</span>(<span class="hljs-params">  <span class="hljs-comment">#</span>
+        a_desc, b_desc, c_desc, xnumel, ynumel,  <span class="hljs-comment">#</span>
+        XBLOCK: gl.constexpr, YBLOCK: gl.constexpr, num_buffers: gl.constexpr</span>):
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+    layout: gl.constexpr = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    xoff = pid * XBLOCK
+
+    dtype: gl.constexpr = a_desc.<span class="hljs-built_in">type</span>.block_type.element_ty
+    <span class="hljs-comment"># Allocate multibuffered shared memory for the input buffers.</span>
+    a_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], a_desc.layout)
+    b_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], b_desc.layout)
+
+    <span class="hljs-comment"># Allocate shared memory for the TMA store.</span>
+    c_smem = gl.allocate_shared_memory(dtype, [XBLOCK, YBLOCK], c_desc.layout)
+
+    <span class="hljs-comment"># Allocate mbarriers to track completion of the TMA reads.</span>
+    bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.init(bars.index(i), count=<span class="hljs-number">1</span>)
+
+    copy_index = <span class="hljs-number">0</span>
+    read_index = <span class="hljs-number">0</span>
+
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> gl.static_range(num_buffers - <span class="hljs-number">1</span>):
+        copy_index = issue_loads(copy_index, a_desc, b_desc, a_smem, b_smem, bars, xoff, YBLOCK, num_buffers)
+
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(gl.cdiv(ynumel, YBLOCK) - (num_buffers - <span class="hljs-number">1</span>)):
+        copy_index = issue_loads(copy_index, a_desc, b_desc, a_smem, b_smem, bars, xoff, YBLOCK, num_buffers)
+        read_index = perform_add(read_index, bars, a_smem, b_smem, c_smem, c_desc, xoff, layout, YBLOCK, num_buffers)
+
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> gl.static_range(num_buffers - <span class="hljs-number">1</span>):
+        read_index = perform_add(read_index, bars, a_smem, b_smem, c_smem, c_desc, xoff, layout, YBLOCK, num_buffers)
+
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.invalidate(bars.index(i))
+
+    <span class="hljs-comment"># Wait for the last store to complete.</span>
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elementwise_add_tma</span>(<span class="hljs-params">a, b, c, XBLOCK=<span class="hljs-number">32</span>, YBLOCK=<span class="hljs-number">64</span>, num_buffers=<span class="hljs-number">2</span></span>):
+    <span class="hljs-keyword">assert</span> a.shape == b.shape == c.shape
+    xnumel, ynumel = a.shape
+    grid = (triton.cdiv(xnumel, XBLOCK), )
+
+    block_shape = [XBLOCK, YBLOCK]
+    <span class="hljs-comment"># TMA descriptors require NVMMASharedLayout.</span>
+    layout = gl.NVMMASharedLayout.get_default_for(block_shape, gl.float32)
+
+    <span class="hljs-comment"># The strides of TMA descriptors must be 16-byte aligned.</span>
+    a_desc = TensorDescriptor.from_tensor(a, block_shape, layout)
+    b_desc = TensorDescriptor.from_tensor(b, block_shape, layout)
+    c_desc = TensorDescriptor.from_tensor(c, block_shape, layout)
+    elementwise_add_tma_kernel[grid](a_desc, b_desc, c_desc, xnumel, ynumel, XBLOCK, YBLOCK, num_buffers)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel, ynumel&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>), (<span class="hljs-params"><span class="hljs-number">4000</span>, <span class="hljs-number">120</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;XBLOCK, YBLOCK&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">32</span>, <span class="hljs-number">64</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_buffers&quot;</span>, [<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper_or_newer(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper or newer&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_elementwise_add_pipelined</span>(<span class="hljs-params">xnumel, ynumel, XBLOCK, YBLOCK, num_buffers</span>):
+    a = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    b = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    c = torch.empty_like(a, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    elementwise_add_tma(a, b, c, XBLOCK, YBLOCK, num_buffers)
+    torch.testing.assert_close(a + b, c, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<h3 id="流水线内核关键注释精译">流水线内核关键注释精译</h3>
+<ul>
+<li><strong>单屏障合并追踪双输入（<code>issue_loads</code>）</strong>：使用同一个 <code>mbarrier</code>（<code>bars.index(copy_index % num_buffers)</code>）同时追踪 <code>a_desc</code> 与 <code>b_desc</code> 两次 TMA 异步加载，只需将期望字节数设为二者分块字节数之和 <code>a_desc.block_type.nbytes + b_desc.block_type.nbytes</code>。</li>
+<li><strong>相位奇偶翻转与存储流水化（<code>perform_add</code>）</strong>：
+<ul>
+<li>通过 <code>read_phase = read_index // num_buffers &amp; 1</code> 计算当前缓冲槽对应的预期阶段奇偶性，等待 <code>num_buffers - 1</code> 轮之前发起的异步加载完成。</li>
+<li>通过“<strong>旋转存储等待（Rotating the Store Wait）</strong>”实现 TMA 存储流水化：在向 <code>c_smem</code> 写入本轮计算结果之前先调用 <code>tma.store_wait(pendings=0, deps=[c_smem])</code> 等待<strong>上一轮</strong>存储读完 <code>c_smem</code>；随后写入 <code>c_smem</code>、插入 <code>fence_async_shared()</code>、发起本轮 <code>tma.async_store</code> 而不立即等待其完成，使其与下一轮循环的计算及加载重叠。</li>
+</ul>
+</li>
+<li><strong>主内核生命周期管理（<code>elementwise_add_tma_kernel</code>）</strong>：为输入 <code>a_smem</code>/<code>b_smem</code> 分配 <code>num_buffers</code> 级多缓冲共享内存，为输出 <code>c_smem</code> 分配单缓冲共享内存，为 <code>bars</code> 分配 <code>num_buffers</code> 个 <code>mbarrier</code> 并逐一初始化；按序执行序言（Prologue，预填 <code>num_buffers - 1</code> 轮加载）、稳态主循环（Steady-State Loop）与尾声（Epilogue，排空剩余 <code>num_buffers - 1</code> 轮计算与存储）；最后逐一失效全部 <code>mbarrier</code>，并在退出前调用 <code>tma.store_wait(pendings=0, deps=[c_smem])</code> 等待最后一次 TMA 存储完成。</li>
+<li><strong>描述符要求（<code>elementwise_add_tma</code>）</strong>：TMA 张量描述符强制要求使用 <code>NVMMASharedLayout</code>，并且张量的步长（Strides）必须满足 <strong>16 字节对齐</strong>。</li>
+</ul>
+<hr>
+<h2 id="性能基准测试与共享内存容量分析">性能基准测试与共享内存容量分析</h2>
+<p>下面将基于 TMA 的流水线内核与上一篇教程中基于 <code>cp.async</code> 的流水线内核（<code>t3.elementwise_add_pipelined</code>）在 $32768 \times 32768$ 的 <code>float32</code> 张量上进行吞吐率对比测试：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking elementwise_add&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;============================&quot;</span>)
+    xnumel, ynumel = <span class="hljs-number">32</span> * <span class="hljs-number">1024</span>, <span class="hljs-number">32</span> * <span class="hljs-number">1024</span>
+    A = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    B = torch.randn(xnumel, ynumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    C = torch.empty_like(A, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+    XBLOCK = <span class="hljs-number">32</span>
+    YBLOCK = <span class="hljs-number">64</span>
+    num_buffers = <span class="hljs-number">2</span>
+
+    ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: t3.elementwise_add_pipelined(A, B, C, XBLOCK, YBLOCK, num_buffers))
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;elementwise_add_pipelined: <span class="hljs-subst">{t3.get_throughput(ms, C):<span class="hljs-number">.2</span>f}</span> TB/s&quot;</span>)
+
+    ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: elementwise_add_tma(A, B, C, XBLOCK, YBLOCK, num_buffers))
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;elementwise_add_tma: <span class="hljs-subst">{t3.get_throughput(ms, C):<span class="hljs-number">.2</span>f}</span> TB/s&quot;</span>)
+</code></pre>
+<p>官方基准实测输出：</p>
+<pre><code class="hljs language-text">elementwise_add_pipelined: 4.20 TB/s
+elementwise_add_tma: 5.50 TB/s
+</code></pre>
+<p>仅仅切换到 TMA 就已经带来了显著的性能飞跃（从 <code>4.20 TB/s</code> 提升至 <code>5.50 TB/s</code>）。</p>
+<p>由于内核现在拥有更充裕的寄存器余量（Register Room），我们可以进一步增大单次处理的分块尺寸。在实际编译执行中，峰值寄存器占用仍会保持在较低水平，因为编译器会自动在内层循环中交错调度共享内存加载、加法运算与共享内存写回指令。此时，限制分块尺寸继续增大的主要因素变成了<strong>共享内存容量</strong>。</p>
+<p>每个 SM 拥有 <strong>228 KB</strong> 共享内存：</p>
+<ul>
+<li>如果采用 <code>128x128xf32</code> 分块（单块 $64\text{ KB}$），共享内存容量不足以支撑两个输入张量的双缓冲（仅输入双缓冲即需 $2 \times 2 \times 64\text{ KB} = 256\text{ KB} > 228\text{ KB}$）；</li>
+<li>如果采用 <code>64x128xf32</code> 分块（单块 $32\text{ KB}$）配合三缓冲（<code>num_buffers = 3</code>），总共享内存占用为 $(3 + 3 + 1) \times 32\text{ KB} = 224\text{ KB}$，恰好能够装入 228 KB 的 SM 共享内存上限内。</li>
+</ul>
+<p>下面测试增大分块尺寸与流水线深度后的性能表现：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    XBLOCK = <span class="hljs-number">64</span>
+    YBLOCK = <span class="hljs-number">128</span>
+    num_buffers = <span class="hljs-number">3</span>
+    ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: elementwise_add_tma(A, B, C, XBLOCK, YBLOCK, num_buffers))
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;elementwise_add_tma (64x128x3): <span class="hljs-subst">{t3.get_throughput(ms, C):<span class="hljs-number">.2</span>f}</span> TB/s&quot;</span>)
+</code></pre>
+<p>官方基准实测输出：</p>
+<pre><code class="hljs language-text">elementwise_add_tma (64x128x3): 5.90 TB/s
+</code></pre>
+<p>通过增大分块尺寸并加深流水线级数，我们获得了进一步的吞吐率提升（<code>5.50 TB/s</code> $\to$ <code>5.90 TB/s</code>）。</p>
+<hr>
+<h2 id="tma-对齐限制与核心要点总结">TMA 对齐限制与核心要点总结</h2>
+<h3 id="tma-操作的硬件对齐限制">TMA 操作的硬件对齐限制</h3>
+<p>在使用 TMA 时必须严格遵守以下两项坐标对齐约束：</p>
+<ul>
+<li><strong>最内维坐标必须满足 16 字节对齐</strong>：例如对于 <code>float16</code>（单元素 2 字节）张量，以坐标 <code>[8, 4]</code> 发起 <code>async_load</code> 是<strong>非法的</strong>（最内维偏移 $4 \times 2 = 8\text{ B} \not\equiv 0 \pmod{16}$），而坐标 <code>[4, 8]</code> 则是<strong>合法的</strong>（最内维偏移 $8 \times 2 = 16\text{ B} \equiv 0 \pmod{16}$）。</li>
+<li><strong><code>fp4_padded</code> 布局的特殊对齐要求</strong>：如果共享内存布局为 <code>fp4_padded</code>，最内维坐标必须满足 <strong>128 字节对齐</strong>。</li>
+</ul>
+<h3 id="核心要点main-takeaways">核心要点（Main Takeaways）</h3>
+<ol>
+<li><strong>独立的异步硬件数据通路</strong>：TMA 通过独立且通常更快的硬件通路（Async Proxy）在共享内存与全局内存之间搬运数据。</li>
+<li><strong>读写分离的异步完成追踪机制</strong>：TMA 指令完全异步执行；我们使用 <strong><code>mbarrier</code></strong> 追踪异步读取的完成状态，使用<strong>提交组（Commit Groups / <code>tma.store_wait</code>）</strong>追踪异步存储的完成状态。</li>
+<li><strong>寄存器压力与寻址灵活性的权衡</strong>：TMA 显著降低了寄存器压力，但限制了寻址灵活性；取决于全局张量的内存布局与对齐条件，并非所有场景都能够直接使用 TMA。</li>
+<li><strong>跨代理显式同步要求</strong>：TMA 指令可以高效地组织为多级软件流水线，但在异步代理（Async Proxy）与通用代理（Generic Proxy）交互时，必须通过显式内存屏障（如 <code>fence_async_shared()</code>）保证访存顺序。</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-03-async-copy/"><span class="pager-dir">← 上一节 (G03)</span><span class="pager-title">G03 cp.async 异步拷贝流水线</span></a>
+        <a class="pager-card next" href="../gluon-05-wgmma/"><span class="pager-dir">下一节 (G05) →</span><span class="pager-title">G05 Hopper WGMMA 异步矩阵乘</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#环境导入与架构检查">环境导入与架构检查</a></li><li class="toc-h3"><a href="#关键导入与环境校验说明">关键导入与环境校验说明</a></li><li class="toc-h2"><a href="#张量描述符与-1d-tma-异步拷贝">张量描述符与 1D TMA 异步拷贝</a></li><li class="toc-h3"><a href="#memcpy1dtmakernel-逐段注释精译">memcpy_1d_tma_kernel 逐段注释精译</a></li><li class="toc-h2"><a href="#tma-写入等待语义tma-store-waits">TMA 写入等待语义（TMA Store Waits）</a></li><li class="toc-h3"><a href="#消息传递与-1d-拷贝封装函数注释精译">消息传递与 1D 拷贝封装函数注释精译</a></li><li class="toc-h2"><a href="#异步代理与通用代理的同步规则proxy-ordering">异步代理与通用代理的同步规则（Proxy Ordering）</a></li><li class="toc-h3"><a href="#场景一通用代理读共享内存后紧跟-tma-异步加载需要-fenceasyncshared">场景一：通用代理读共享内存后紧跟 TMA 异步加载（需要 fence_async_shared）</a></li><li class="toc-h3"><a href="#场景二通用代理写共享内存后紧跟-tma-异步存储需要-fenceasyncshared">场景二：通用代理写共享内存后紧跟 TMA 异步存储（需要 fence_async_shared）</a></li><li class="toc-h3"><a href="#场景三等待-tma-异步加载的-mbarrier-后执行通用代理读取无需-fenceasyncshared">场景三：等待 TMA 异步加载的 mbarrier 后执行通用代理读取（无需 fence_async_shared）</a></li><li class="toc-h3"><a href="#场景四通过普通-mbarrierarrive-同步后的跨代理写入仍然需要-fenceasyncshared">场景四：通过普通 mbarrier.arrive 同步后的跨代理写入（仍然需要 fence_async_shared）</a></li><li class="toc-h2"><a href="#基于-tma-的流水线逐元素加法内核">基于 TMA 的流水线逐元素加法内核</a></li><li class="toc-h3"><a href="#流水线内核关键注释精译">流水线内核关键注释精译</a></li><li class="toc-h2"><a href="#性能基准测试与共享内存容量分析">性能基准测试与共享内存容量分析</a></li><li class="toc-h2"><a href="#tma-对齐限制与核心要点总结">TMA 对齐限制与核心要点总结</a></li><li class="toc-h3"><a href="#tma-操作的硬件对齐限制">TMA 操作的硬件对齐限制</a></li><li class="toc-h3"><a href="#核心要点main-takeaways">核心要点（Main Takeaways）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

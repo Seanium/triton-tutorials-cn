@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 05：Hopper Warpgroup 矩阵乘（WGMMA）与深度流水线编排 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="4-Warp 协同异步 MMA、NVMMASharedLayout 描述符、wait_group 重叠与寄存器累加布局" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-05-wgmma/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link active" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G05 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 05：Hopper Warpgroup 矩阵乘（WGMMA）与深度流水线编排</h1>
+        <p class="chapter-subtitle">4-Warp 协同异步 MMA、NVMMASharedLayout 描述符、wait_group 重叠与寄存器累加布局</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-05-wgmma/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>Warpgroup 矩阵乘累加（Warp-Group MMA，亦称 <strong>WGMMA</strong> 或 <strong>MMAv3</strong>）是 NVIDIA Hopper 架构（SM90）专属的张量核（Tensor Core）矩阵乘累加指令。与早期的同步指令不同，WGMMA 指令具有<strong>异步（Asynchronous）</strong>执行语义，这意味着它能够与其他指令（如 TMA 数据搬运或寄存器计算）进行流水线重叠执行。</p>
+<p>在本教程中，我们将系统介绍如何在 Gluon 中使用 WGMMA：首先通过一个单块（Single-Tile）最小内核剖析 WGMMA 的指令形状、布局约束与异步代理（Async Proxy）内存序规则；随后构建一个支持转置视图的分块矩阵乘法（Blocked Matmul）内核，并基于 SM 资源约束筛选配置进行基准测试；最后利用双缓冲（Double Buffering）将 WGMMA 流水线化，直观展示异步重叠执行与超参数重调对实际吞吐量（TFLOPS）的影响。</p>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/gluon/05-wgmma.py</code>，完整保留 100% 可运行的 Python/Gluon 源码，并对全部文档字符串、单元说明、代码注释及实测数据表进行逐段中文精译。</p>
+</blockquote>
+<hr>
+<h2 id="环境依赖与-hopper-架构检测">环境依赖与 Hopper 架构检测</h2>
+<p>首先导入测试与内核开发所需的模块，包括 Gluon 核心语言接口 <code>gl</code> 以及 Hopper 专属原语：<code>TensorDescriptor</code>、<code>tma</code>、<code>mbarrier</code>、<code>fence_async_shared</code>、<code>warpgroup_mma_init</code>、<code>warpgroup_mma</code> 与 <code>warpgroup_mma_wait</code>。同时定义 <code>is_hopper()</code> 检查当前 CUDA 设备的计算能力主版本号是否为 <code>9</code>（SM90）。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> itertools
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> gl
+
+<span class="hljs-keyword">from</span> triton.experimental.gluon.nvidia.hopper <span class="hljs-keyword">import</span> TensorDescriptor
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.hopper <span class="hljs-keyword">import</span> (
+    tma,
+    mbarrier,
+    fence_async_shared,
+    warpgroup_mma_init,
+    warpgroup_mma,
+    warpgroup_mma_wait,
+)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hopper</span>():
+    target = triton.runtime.driver.active.get_current_target()
+    <span class="hljs-keyword">return</span> target.backend == <span class="hljs-string">&quot;cuda&quot;</span> <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">9</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> is_hopper():
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This tutorial requires a Hopper NVIDIA GPU&quot;</span>)
+</code></pre>
+<hr>
+<h2 id="wgmma-核心语义指令形状与内存序规则">WGMMA 核心语义、指令形状与内存序规则</h2>
+<p>下面我们先通过一个以 <code>grid = (1, )</code> 启动的极简内核来说明 WGMMA 的用法，该内核仅对一个小张量执行单次矩阵乘累加。</p>
+<h3 id="1-操作数驻留位置与指令形状-m-n-k">1. 操作数驻留位置与指令形状 <code>[m, n, k]</code></h3>
+<p><code>warpgroup_mma</code> 执行矩阵乘累加运算：</p>
+<p>\[D = A \cdot B + C\]</p>
+<p>各操作数的存储位置要求如下：</p>
+<ul>
+<li><strong>左操作数 $A$</strong>：可以通过<strong>寄存器（Registers）</strong>传入，也可以直接通过<strong>共享内存（Shared Memory）</strong>传入；</li>
+<li><strong>右操作数 $B$</strong>：<strong>必须</strong>通过共享内存传入；</li>
+<li><strong>累加器输入 $C$</strong>：<strong>必须</strong>通过寄存器传入。</li>
+</ul>
+<p><code>warpgroup_mma</code> 本身在底层会被分解为多条更小的 <code>wgmma.mma_async</code> PTX 指令，而硬件仅支持有限集合的指令形状（Instruction Shape），记为 <code>[m, n, k]</code>：</p>
+<ul>
+<li><strong><code>k</code></strong>：恒等于 $\dfrac{256}{\text{A.dtype.primitive\_bitwidth}}$（例如 FP16/BF16 时 $k = 256 / 16 = 16$，FP8/INT8 时 $k = 256 / 8 = 32$）；</li>
+<li><strong><code>m</code></strong>：恒等于 $16$；</li>
+<li><strong><code>n</code></strong>：按数据类型遵循以下约束：
+<ul>
+<li>对于浮点数据类型（Floating Point），<code>n</code> 必须是 $8$ 的正整数倍，且最大不超过 $256$（即 $n \in \{8, 16, 24, \dots, 256\}$）；</li>
+<li>WGMMA 同样支持 8 位整型（8-bit Integers），但 <code>n</code> 必须从以下集合中选取：</li>
+</ul>
+</li>
+</ul>
+<pre><code class="hljs language-text">224, 208, 192, 176, 160, 144, 128, 112, 96, 80, 64, 48, 32, 24, 16, 8
+</code></pre>
+<p>此外，<code>n</code> 的取值还必须同时满足两个分块约束：（1）<code>n</code> 必须能整除 MMA 分块的内维 <code>BLOCK_N</code>；（2）$n \le \text{maxN}$，其中 $\text{maxN}$ 按如下公式计算：</p>
+<pre><code class="hljs language-python">mReps = ceildiv(M, m)
+nReps = ceildiv(num_warps, mReps)
+maxN = <span class="hljs-built_in">max</span>(N // nReps, <span class="hljs-number">8</span>)
+</code></pre>
+<h3 id="2-warpgroup-划分warpspercta">2. Warpgroup 划分（<code>warps_per_cta</code>）</h3>
+<p><code>warpgroup_mma</code> 使用 <code>warps_per_cta</code> 在多个 Warp 之间切分矩阵乘任务，其切分方式与 <code>BlockedLayout.warps_per_cta</code> 在 Warp 维度平铺张量完全一致。<code>warps_per_cta</code> 最小不可分割的原子单元（Atom）是 <code>[4, 1]</code>。这意味着：</p>
+<ul>
+<li>WGMMA <strong>至少需要 4 个 Warp</strong>，这 4 个 Warp（共 128 个线程）共同组成一个 <strong>Warp Group（线程束组）</strong>；</li>
+<li>要选择合法的 <code>warps_per_cta</code>，只需从原子 <code>[4, 1]</code> 出发，沿任意维度不断翻倍，直到乘积等于 <code>num_warps</code>；</li>
+<li>由于单条指令沿 $M$ 维的原子大小 $m = 16$，且 $M$ 方向至少需要 4 个 Warp，因此 $M$ 维度尺寸<strong>至少为 $64$</strong>（$16 \times 4 = 64$）。</li>
+</ul>
+<p>需要留意的是：当 <code>num_warps = 8</code> 时，我们既可以选择 <code>[4, 2]</code>，也可以选择 <code>[8, 1]</code>；回顾 <code>02-layouts</code> 中的内容，这种选择会影响后续归约（Reduction）等操作的性能。</p>
+<h3 id="3-异步提交组与-async-proxy-内存序fence-规则">3. 异步提交组与 Async Proxy 内存序（Fence 规则）</h3>
+<p><code>warpgroup_mma</code> 是一项<strong>异步操作</strong>，其完成状态通过<strong>提交组（Commit Groups）</strong>追踪，机制类似于异步拷贝（<code>cp.async</code>）和 TMA 存储（<code>tma.async_store</code>）。每次发射一个 <code>warpgroup_mma</code> 操作时，它会自动隐式提交到一个 WGMMA 组中，随后我们可以调用 <code>warpgroup_mma_wait</code> 等待，直到未完成的在途（Outstanding）操作数降至指定阈值 <code>N</code>。</p>
+<p>正因为 <code>warpgroup_mma</code> 是异步执行的，在该操作真正完成之前：</p>
+<ol>
+<li>即使结果位于寄存器中，我们也<strong>不能读取</strong>它；</li>
+<li>我们也<strong>不能覆写</strong>任何位于共享内存中的输入操作数。</li>
+</ol>
+<p>关于共享内存访问代理（Proxy）与屏障（Fence）的三条核心规则如下：</p>
+<ol>
+<li><strong>TMA 与 WGMMA 之间无需 Fence</strong>：WGMMA 通过<strong>异步代理（Async Proxy）</strong>访问共享内存，而 TMA 同样通过异步代理访问共享内存，因此 TMA 加载与 WGMMA 指令之间<strong>不需要</strong>插入 <code>fence_async_shared()</code>。</li>
+<li><strong>通用共享内存写（Generic Store）与 WGMMA 之间必须插入 Fence</strong>：若通过常规线程存储（Generic Proxy）向共享内存写入操作数，则必须在写入与 <code>warpgroup_mma</code> 之间调用 <code>fence_async_shared()</code> 以确保访存顺序：</li>
+</ol>
+<pre><code class="hljs language-python">b_smem.store(b)
+fence_async_shared()
+warpgroup_mma(a, b_smem, c, is_async=<span class="hljs-literal">True</span>)
+</code></pre>
+<ol start="3">
+<li><strong>等待 WGMMA 完成后覆写共享内存的规则</strong>：
+<ul>
+<li>WGMMA 的完成意味着它对共享内存的读取已全部结束，因此在 <code>warpgroup_mma_wait(num_outstanding=0, ...)</code> 之后，向共享内存输入缓冲区执行常规写入是安全的：</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-python">d = warpgroup_mma(a, b_smem, c, is_async=<span class="hljs-literal">True</span>)
+d = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(d, ))
+b_smem.store(b)
+</code></pre>
+<ul>
+<li>如果左操作数 $A$ 是先经由共享内存加载（Shared Load）读入寄存器后再传入 WGMMA 的，那么 WGMMA 的完成同样隐含了该共享内存加载已完成，因此后续通过异步代理（如 TMA）覆写 <code>a_smem</code> 也<strong>无需</strong>额外 Fence：</li>
+</ul>
+<pre><code class="hljs language-python">a = a_smem.load(dot_operand_layout)
+d = warpgroup_mma(a, b_smem, c, is_async=<span class="hljs-literal">True</span>)
+d = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(d, ))
+tma.async_load(a_desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, a_smem)
+</code></pre>
+<hr>
+<h2 id="极简单块-wgmma-内核smallmmakernel与正确性测试">极简单块 WGMMA 内核（<code>small_mma_kernel</code>）与正确性测试</h2>
+<p>接下来我们实现一个简单的基于 WGMMA 的单块矩阵乘内核，并对 <code>LHS_IN_REG</code>（左操作数是否经寄存器传入）与 <code>INSTR_SHAPE_N</code>（指令 $N$ 维尺寸）进行参数化，以观察它们对性能的影响。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">small_mma_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, d_desc,  <span class="hljs-comment">#</span>
+                     LHS_IN_REG: gl.constexpr, INSTR_SHAPE_N: gl.constexpr, num_warps: gl.constexpr</span>):
+    <span class="hljs-comment"># Load A, B, and C tiles.</span>
+    bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+
+    <span class="hljs-comment"># A has shape [M, K].</span>
+    a_smem = gl.allocate_shared_memory(a_desc.dtype, a_desc.block_type.shape, a_desc.layout)
+    <span class="hljs-comment"># B has shape [K, N].</span>
+    b_smem = gl.allocate_shared_memory(b_desc.dtype, b_desc.block_type.shape, b_desc.layout)
+    <span class="hljs-comment"># C has shape [M, N].</span>
+    c_smem = gl.allocate_shared_memory(c_desc.dtype, c_desc.block_type.shape, c_desc.layout)
+
+    mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes + c_desc.block_type.nbytes)
+    tma.async_load(a_desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, a_smem)
+    tma.async_load(b_desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, b_smem)
+    tma.async_load(c_desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], bar, c_smem)
+    mbarrier.wait(bar, phase=<span class="hljs-number">0</span>)
+    mbarrier.invalidate(bar)
+
+    <span class="hljs-comment"># Let&#x27;s parameterize the kernel over LHS_IN_REG and INSTR_SHAPE_N to see how</span>
+    <span class="hljs-comment"># it can affect performance.</span>
+    m: gl.constexpr = <span class="hljs-number">16</span>
+    k: gl.constexpr = <span class="hljs-number">256</span> // a_desc.dtype.primitive_bitwidth
+    n: gl.constexpr = INSTR_SHAPE_N
+    warps_per_cta: gl.constexpr = [num_warps, <span class="hljs-number">1</span>]
+
+    <span class="hljs-comment"># The MMA shape is passed through the layout of `c`, which must always have</span>
+    <span class="hljs-comment"># an NVMMADistributedLayout.</span>
+    c_layout: gl.constexpr = gl.NVMMADistributedLayout(
+        version=[<span class="hljs-number">3</span>, <span class="hljs-number">0</span>],
+        warps_per_cta=warps_per_cta,
+        instr_shape=[m, n, k],
+    )
+
+    <span class="hljs-comment"># When A is passed through registers, it must have the following layout:</span>
+    a_reg_layout: gl.constexpr = gl.DotOperandLayout(
+        operand_index=<span class="hljs-number">0</span>,
+        parent=c_layout,
+        k_width=<span class="hljs-number">32</span> // a_desc.dtype.primitive_bitwidth,
+    )
+
+    <span class="hljs-comment"># When an operand is passed through shared memory, it must have an</span>
+    <span class="hljs-comment"># NVMMASharedLayout. TMA requires using an NVMMASharedLayout.</span>
+    gl.static_assert(<span class="hljs-built_in">isinstance</span>(a_smem.<span class="hljs-built_in">type</span>.layout, gl.NVMMASharedLayout))
+    gl.static_assert(<span class="hljs-built_in">isinstance</span>(b_smem.<span class="hljs-built_in">type</span>.layout, gl.NVMMASharedLayout))
+
+    <span class="hljs-keyword">if</span> LHS_IN_REG:
+        a = a_smem.load(a_reg_layout)
+    <span class="hljs-keyword">else</span>:
+        a = a_smem
+
+    c = c_smem.load(c_layout)
+    <span class="hljs-comment"># Issue the async WGMMA. Note that `is_async=False` is the default value,</span>
+    <span class="hljs-comment"># and all this does is immediately wait for 0 outstanding operations. In</span>
+    <span class="hljs-comment"># this tutorial, we will always use `is_async=True`.</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment"># Another important flag to consider is `use_acc`. When `use_acc=False`, the</span>
+    <span class="hljs-comment"># `c` input is ignored and the accumulator is zero-initialized. This can be</span>
+    <span class="hljs-comment"># an efficient way to zero the accumulator.</span>
+    d = warpgroup_mma(a, b_smem, c, is_async=<span class="hljs-literal">True</span>, use_acc=<span class="hljs-literal">True</span>)
+
+    <span class="hljs-comment"># To ensure correct ordering between `warpgroup_mma`, the wait, and uses of</span>
+    <span class="hljs-comment"># the result, you must thread the `warpgroup_mma` result through the wait</span>
+    <span class="hljs-comment"># via the `deps` argument and use the return value of the</span>
+    <span class="hljs-comment"># `warpgroup_mma_wait`.</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment"># Wait for 0 outstanding operations, so we know the WGMMA is complete.</span>
+    d = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(d, ))
+
+    d_smem = gl.allocate_shared_memory(d_desc.dtype, d_desc.block_type.shape, d_desc.layout)
+    d_smem.store(d)
+    fence_async_shared()
+    tma.async_store(d_desc, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>], d_smem)
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[d_smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">small_mma</span>(<span class="hljs-params">A, B, C, D, INSTR_SHAPE_N, LHS_IN_REG=<span class="hljs-literal">False</span>, num_warps=<span class="hljs-number">4</span></span>):
+    a_layout = gl.NVMMASharedLayout.get_default_for(A.shape, gl.float16)
+    b_layout = gl.NVMMASharedLayout.get_default_for(B.shape, gl.float16)
+    cd_layout = gl.NVMMASharedLayout.get_default_for(C.shape, gl.float32)
+
+    a_desc = TensorDescriptor.from_tensor(A, A.shape, a_layout)
+    b_desc = TensorDescriptor.from_tensor(B, B.shape, b_layout)
+    c_desc = TensorDescriptor.from_tensor(C, C.shape, cd_layout)
+    d_desc = TensorDescriptor.from_tensor(D, D.shape, cd_layout)
+
+    small_mma_kernel[(<span class="hljs-number">1</span>, )](
+        a_desc, b_desc, c_desc, d_desc,  <span class="hljs-comment">#</span>
+        LHS_IN_REG, INSTR_SHAPE_N, num_warps=num_warps)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">64</span>, <span class="hljs-number">32</span>, <span class="hljs-number">32</span></span>), (<span class="hljs-params"><span class="hljs-number">64</span>, <span class="hljs-number">256</span>, <span class="hljs-number">128</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;LHS_IN_REG&quot;</span>, [<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;INSTR_SHAPE_N&quot;</span>, [<span class="hljs-number">16</span>, <span class="hljs-number">64</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_warps&quot;</span>, [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_small_mma</span>(<span class="hljs-params">M, N, K, LHS_IN_REG, INSTR_SHAPE_N, num_warps</span>):
+    maxN = <span class="hljs-built_in">max</span>(N // triton.cdiv(num_warps, triton.cdiv(M, <span class="hljs-number">16</span>)), <span class="hljs-number">8</span>)
+    <span class="hljs-keyword">if</span> INSTR_SHAPE_N &gt; maxN:
+        pytest.skip(<span class="hljs-string">f&quot;INSTR_SHAPE_N=<span class="hljs-subst">{INSTR_SHAPE_N}</span> is too large for M=<span class="hljs-subst">{M}</span>, N=<span class="hljs-subst">{N}</span>, num_warps=<span class="hljs-subst">{num_warps}</span>&quot;</span>)
+
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.randn(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+    D = torch.empty_like(C)
+    small_mma(A, B, C, D, INSTR_SHAPE_N, LHS_IN_REG, num_warps)
+    torch.testing.assert_close(A @ B + C, D, atol=<span class="hljs-number">1e-3</span>, rtol=<span class="hljs-number">1e-1</span>)
+</code></pre>
+<h3 id="关键源码注释精译">关键源码注释精译</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">代码片段 / 参数</th>
+<th style="text-align:left">原文注释中文精译</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>a_smem</code> / <code>b_smem</code> / <code>c_smem</code></td>
+<td style="text-align:left">分别加载形状为 <code>[M, K]</code>、<code>[K, N]</code> 与 <code>[M, N]</code> 的 $A$、$B$、$C$ 分块，通过单屏障 <code>bar</code> 统一等待三路 TMA 异步加载完成并失效屏障。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>c_layout = gl.NVMMADistributedLayout(version=[3, 0], ...)</code></td>
+<td style="text-align:left">MMA 指令形状是通过累加器 <code>c</code> 的布局传递的，因此 <code>c</code> <strong>必须始终</strong>具有 <code>NVMMADistributedLayout</code>（版本号 <code>[3, 0]</code> 对应 MMAv3 / Hopper WGMMA）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>a_reg_layout = gl.DotOperandLayout(operand_index=0, parent=c_layout, k_width=32 // bitwidth)</code></td>
+<td style="text-align:left">当左操作数 $A$ 通过寄存器传入时，必须使用绑定到 <code>c_layout</code> 的 <code>DotOperandLayout</code>，且 <code>k_width</code> 为每个 32 位寄存器沿 $K$ 维打包的元素数（FP16 时为 $32 / 16 = 2$）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>gl.static_assert(isinstance(..., gl.NVMMASharedLayout))</code></td>
+<td style="text-align:left">当操作数通过共享内存传入 WGMMA 时，必须采用 <code>NVMMASharedLayout</code>；而 TMA 同样要求使用 <code>NVMMASharedLayout</code>，二者天然对齐。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>is_async=True</code></td>
+<td style="text-align:left">发射异步 WGMMA。注意 <code>is_async=False</code> 是默认值，它的全部作用只是在发射后立刻等待至 0 个未完成操作；本教程中我们始终显式使用 <code>is_async=True</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>use_acc=True</code></td>
+<td style="text-align:left">另一个重要标志位：当 <code>use_acc=False</code> 时，输入 <code>c</code> 会被忽略且累加器被隐式清零初始化，这是一种高效的累加器清零方式。</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>d = warpgroup_mma_wait(num_outstanding=0, deps=(d, ))</code></td>
+<td style="text-align:left">为确保编译器在 <code>warpgroup_mma</code>、等待操作以及后续使用结果之间维持正确的数据依赖顺序，必须将 <code>warpgroup_mma</code> 的返回值通过 <code>deps</code> 参数串接进 <code>warpgroup_mma_wait</code>，并继续使用 <code>warpgroup_mma_wait</code> 返回的新 SSA 值。此处等待未完成数为 0，表明 WGMMA 已彻底执行完毕。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="基准测试wgmma-控制旋钮的性能影响">基准测试：WGMMA 控制旋钮的性能影响</h2>
+<p>下面我们考察 <code>LHS_IN_REG</code> 与 <code>INSTR_SHAPE_N</code> 两个控制旋钮对单块 WGMMA（$M=64, N=128, K=128, \text{num\_warps}=4$）执行延迟的影响。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking WGMMA&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;==================&quot;</span>)
+    M, N, K = <span class="hljs-number">64</span>, <span class="hljs-number">128</span>, <span class="hljs-number">128</span>
+    num_warps = <span class="hljs-number">4</span>
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.randn(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float32)
+    D = torch.empty_like(C)
+
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;LHS_IN_REG INSTR_SHAPE_N time (us)&quot;</span>)
+    <span class="hljs-keyword">for</span> LHS_IN_REG, INSTR_SHAPE_N <span class="hljs-keyword">in</span> itertools.product([<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>], [<span class="hljs-number">16</span>, <span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>]):
+        fn = <span class="hljs-keyword">lambda</span>: small_mma(A, B, C, D, INSTR_SHAPE_N, LHS_IN_REG, num_warps)
+        ms = triton.testing.do_bench(fn)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{LHS_IN_REG!s:&gt;<span class="hljs-number">10</span>}</span> <span class="hljs-subst">{INSTR_SHAPE_N:&gt;<span class="hljs-number">13</span>}</span> <span class="hljs-subst">{ms*<span class="hljs-number">1000</span>:&gt;<span class="hljs-number">9.2</span>f}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<h3 id="官方实测结果">官方实测结果</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center"><code>LHS_IN_REG</code></th>
+<th style="text-align:center"><code>INSTR_SHAPE_N</code></th>
+<th style="text-align:center">耗时（$\mu\text{s}$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>False</code></td>
+<td style="text-align:center"><code>16</code></td>
+<td style="text-align:center"><code>9.47</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>False</code></td>
+<td style="text-align:center"><code>32</code></td>
+<td style="text-align:center"><code>8.48</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>False</code></td>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>8.32</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>False</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>8.32</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>True</code></td>
+<td style="text-align:center"><code>16</code></td>
+<td style="text-align:center"><code>9.32</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>True</code></td>
+<td style="text-align:center"><code>32</code></td>
+<td style="text-align:center"><code>8.60</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>True</code></td>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>8.37</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>True</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>8.36</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>结果分析</strong>：</p>
+<ul>
+<li>选取尽可能大的 <code>N</code>（<code>INSTR_SHAPE_N</code>）能获得最佳性能，因为单条 <code>wgmma.mma_async</code> 指令一次可处理更多数据，摊薄指令发射与同步开销；</li>
+<li>在本例中，将左操作数 $A$ 放入寄存器（<code>LHS_IN_REG=True</code>）略慢，是因为数据原本在共享内存中，我们不得不额外发起一次从共享内存到寄存器的加载；</li>
+<li><strong>反之</strong>，如果数据原本就已经计算好并驻留在寄存器中（例如融合算子前驱输出、FlashAttention 中的概率矩阵 $P = \text{softmax}(QK^\top)$），则直接以寄存器操作数传入 WGMMA 会比先写回共享内存再读取更快。</li>
+</ul>
+<hr>
+<h2 id="基于-wgmma-的分块矩阵乘法blocked-matmul">基于 WGMMA 的分块矩阵乘法（Blocked Matmul）</h2>
+<p>正如 <code>warpgroup_mma</code> 内部由多条 <code>wgmma.mma_async</code> 指令平铺覆盖整个 Block 尺寸一样，我们也可以在更高层级对 <code>warpgroup_mma</code> 进行分块平铺以完成大规模矩阵乘法：在每个内核实例（Program）内部沿 $K$ 维循环累加，并用二维网格的多个 Program 覆盖完整的 $(M, N)$ 输出矩阵。这就构成了经典的分块矩阵乘法（Blocked Matmul）实现。</p>
+<p>下面我们首先使用 <code>@gluon.constexpr_function</code> 定义三个编译期布局推导辅助函数（允许在 Gluon 的 <code>constexpr</code> 上下文中直接调用），随后实现 <code>blocked_matmul_kernel</code>（支持 <code>TRANSPOSE_B</code> 零拷贝转置视图）、宿主机封装 <code>blocked_matmul</code> 与单元测试 <code>test_blocked_matmul</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># This decorator allows us to invoke the function from a Gluon constexpr.</span>
+<span class="hljs-meta">@gluon.constexpr_function</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_warps_per_cta</span>(<span class="hljs-params">BLOCK_M, BLOCK_N, num_warps</span>):
+    warps_per_cta = [<span class="hljs-number">4</span>, <span class="hljs-number">1</span>]
+    m = <span class="hljs-number">16</span>
+    <span class="hljs-comment"># Tile the atom until we have enough warps.</span>
+    <span class="hljs-keyword">while</span> warps_per_cta[<span class="hljs-number">0</span>] * warps_per_cta[<span class="hljs-number">1</span>] != num_warps:
+        <span class="hljs-comment"># Tile along M only if it would not cause broadcasting.</span>
+        <span class="hljs-keyword">if</span> BLOCK_M &gt; m * warps_per_cta[<span class="hljs-number">0</span>]:
+            warps_per_cta[<span class="hljs-number">0</span>] *= <span class="hljs-number">2</span>
+        <span class="hljs-keyword">else</span>:
+            warps_per_cta[<span class="hljs-number">1</span>] *= <span class="hljs-number">2</span>
+    <span class="hljs-keyword">return</span> warps_per_cta
+
+
+<span class="hljs-meta">@gluon.constexpr_function</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_instr_shape_n</span>(<span class="hljs-params">BLOCK_M, BLOCK_N, num_warps</span>):
+    m = <span class="hljs-number">16</span>
+    mReps = triton.cdiv(BLOCK_M, m)
+    nReps = triton.cdiv(num_warps, mReps)
+    maxN = <span class="hljs-built_in">max</span>(BLOCK_N // nReps, <span class="hljs-number">8</span>)
+    n = <span class="hljs-number">256</span>
+    <span class="hljs-keyword">while</span> n &gt; maxN <span class="hljs-keyword">or</span> BLOCK_N % n != <span class="hljs-number">0</span>:
+        n -= <span class="hljs-number">8</span>
+    <span class="hljs-keyword">assert</span> n &gt;= <span class="hljs-number">8</span>, <span class="hljs-string">&quot;expected to find a valid n&quot;</span>
+    <span class="hljs-keyword">return</span> n
+
+
+<span class="hljs-meta">@gluon.constexpr_function</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">pick_wgmma_layout</span>(<span class="hljs-params">dtype, BLOCK_M, BLOCK_N, num_warps</span>):
+    m = <span class="hljs-number">16</span>
+    k = <span class="hljs-number">256</span> // dtype.primitive_bitwidth
+    n = get_instr_shape_n(BLOCK_M, BLOCK_N, num_warps)
+    warps_per_cta = get_warps_per_cta(BLOCK_M, BLOCK_N, num_warps)
+    <span class="hljs-keyword">return</span> gl.NVMMADistributedLayout(
+        version=[<span class="hljs-number">3</span>, <span class="hljs-number">0</span>],
+        warps_per_cta=warps_per_cta,
+        instr_shape=[m, n, k],
+    )
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">blocked_matmul_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc,  <span class="hljs-comment">#</span>
+                          TRANSPOSE_B: gl.constexpr, num_warps: gl.constexpr</span>):
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>]
+    dtype: gl.constexpr = a_desc.dtype
+    K = a_desc.shape[<span class="hljs-number">1</span>]
+
+    a_smem = gl.allocate_shared_memory(dtype, a_desc.block_type.shape, a_desc.layout)
+    b_smem = gl.allocate_shared_memory(dtype, b_desc.block_type.shape, b_desc.layout)
+
+    <span class="hljs-comment"># The block of C this program is processing is (pid_m, pid_n).</span>
+    pid_m = gl.program_id(axis=<span class="hljs-number">0</span>)
+    pid_n = gl.program_id(axis=<span class="hljs-number">1</span>)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+
+    <span class="hljs-comment"># Determine the WGMMA layout.</span>
+    mma_layout: gl.constexpr = pick_wgmma_layout(dtype, BLOCK_M, BLOCK_N, num_warps)
+    acc = gl.zeros((BLOCK_M, BLOCK_N), dtype=gl.float32, layout=mma_layout)
+
+    bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+    phase = <span class="hljs-number">0</span>
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, K, BLOCK_K):
+        <span class="hljs-comment"># Load tiles of A and B.</span>
+        mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+        tma.async_load(a_desc, [off_m, k], bar, a_smem)
+        <span class="hljs-keyword">if</span> TRANSPOSE_B:
+            tma.async_load(b_desc, [off_n, k], bar, b_smem)
+        <span class="hljs-keyword">else</span>:
+            tma.async_load(b_desc, [k, off_n], bar, b_smem)
+        mbarrier.wait(bar, phase=phase)
+        phase ^= <span class="hljs-number">1</span>  <span class="hljs-comment"># toggle the parity phase between 0 and 1</span>
+
+        <span class="hljs-comment"># We can transpose B by creating a transposed view over tile of B in</span>
+        <span class="hljs-comment"># shared memory. This forwards the transposition to WGMMA, which handles</span>
+        <span class="hljs-comment"># it for us.</span>
+        <span class="hljs-keyword">if</span> TRANSPOSE_B:
+            b = b_smem.permute((<span class="hljs-number">1</span>, <span class="hljs-number">0</span>))
+        <span class="hljs-keyword">else</span>:
+            b = b_smem
+
+        acc = warpgroup_mma(a_smem, b, acc, is_async=<span class="hljs-literal">True</span>)
+        acc = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(acc, ))
+
+    mbarrier.invalidate(bar)
+
+    <span class="hljs-comment"># Downcast accumulator and store tile of C.</span>
+    c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+    c_smem.store(acc.to(dtype))
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], c_smem)
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">blocked_matmul</span>(<span class="hljs-params">A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, TRANSPOSE_B, num_warps</span>):
+    M, N = C.shape
+
+    a_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_K], gl.float16)
+    a_desc = TensorDescriptor.from_tensor(A, [BLOCK_M, BLOCK_K], a_layout)
+
+    B_BLOCK_SHAPE = [BLOCK_N, BLOCK_K] <span class="hljs-keyword">if</span> TRANSPOSE_B <span class="hljs-keyword">else</span> [BLOCK_K, BLOCK_N]
+    b_layout = gl.NVMMASharedLayout.get_default_for(B_BLOCK_SHAPE, gl.float16)
+    b_desc = TensorDescriptor.from_tensor(B, B_BLOCK_SHAPE, b_layout)
+
+    c_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N], gl.float16)
+    c_desc = TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N], c_layout)
+
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    blocked_matmul_kernel[grid](a_desc, b_desc, c_desc, TRANSPOSE_B, num_warps=num_warps)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">208</span>, <span class="hljs-number">416</span>, <span class="hljs-number">304</span></span>), (<span class="hljs-params"><span class="hljs-number">2000</span>, <span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_M, BLOCK_N, BLOCK_K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">64</span>, <span class="hljs-number">64</span>, <span class="hljs-number">64</span></span>), (<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">128</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;TRANSPOSE_B&quot;</span>, [<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_warps&quot;</span>, [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_blocked_matmul</span>(<span class="hljs-params">M, N, K, BLOCK_M, BLOCK_N, BLOCK_K, TRANSPOSE_B, num_warps</span>):
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn((N, K) <span class="hljs-keyword">if</span> TRANSPOSE_B <span class="hljs-keyword">else</span> (K, N), device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+
+    blocked_matmul(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, TRANSPOSE_B, num_warps)
+
+    C_ref = A @ (B.T <span class="hljs-keyword">if</span> TRANSPOSE_B <span class="hljs-keyword">else</span> B)
+    torch.testing.assert_close(C_ref, C, rtol=<span class="hljs-number">1e-3</span>, atol=<span class="hljs-number">1e-1</span>)
+</code></pre>
+<h3 id="源码关键设计说明">源码关键设计说明</h3>
+<ol>
+<li><strong><code>get_warps_per_cta</code> 无广播扩充原则</strong>：从 <code>[4, 1]</code> 起步，仅在 <code>BLOCK_M &gt; m * warps_per_cta[0]</code>（即不会引发沿 $M$ 维的数据广播复制）时沿 $M$ 维翻倍，否则沿 $N$ 维翻倍。</li>
+<li><strong>奇偶相位翻转（<code>phase ^= 1</code>）</strong>：在主循环中复用同一个 <code>mbarrier</code>，每次 <code>mbarrier.wait</code> 完成后通过异或 <code>1</code> 在 <code>0</code> 和 <code>1</code> 之间交替切换校验相位。</li>
+<li><strong>零拷贝共享内存转置视图（<code>b_smem.permute((1, 0))</code>）</strong>：当 <code>TRANSPOSE_B=True</code> 时，只需对共享内存中的 $B$ 分块创建一个转置视图即可；该转置信息会被直接传递到 WGMMA 硬件指令描述符中由 Tensor Core 硬件透明完成，无需任何额外的共享内存数据重排或寄存器搬运。</li>
+</ol>
+<hr>
+<h2 id="基于占用率occupancy与资源约束的配置筛选及基线测试">基于占用率（Occupancy）与资源约束的配置筛选及基线测试</h2>
+<p>现在我们可以对上述分块内核进行基线性能测试，但在此之前需要选择合理的分块尺寸。与其盲目对所有可能组合执行自动调优（Autotuning），我们可以先运用硬件体系结构原理大幅收窄搜索空间：</p>
+<ul>
+<li><strong>最大化 WGMMA 指令宽度 <code>n</code></strong>：由 $\text{maxN}$ 公式可知，要达到最大 $n = 256$ 需要 <code>BLOCK_N &gt;= 256</code>；</li>
+<li><strong>利用多 CTA 占用率（Occupancy）隐藏停顿</strong>：由于当前基线内核<strong>尚未将 TMA 加载与 WGMMA 重叠执行</strong>，我们希望每个 SM 上同时驻留超过 1 个 Program（即 $\text{occupancy} \ge 2$），这样当其中一个 Program 因等待 TMA 或 WGMMA 停顿时，SM 可以迅速切换执行另一个 Program。具体而言，每个 SM 的硬件资源（共享内存 228 KB、寄存器堆 64K 个 32 位寄存器）是有限的，内核的资源消耗决定了最大占用率；SM 通过其 Warp 调度器以 Warp 为粒度调度工作，能够在可运行 Warp 之间高效切换（机制类似于 CPU 的超线程技术）。</li>
+</ul>
+<p>根据共享内存与寄存器上限，我们可以编写启发式函数 <code>find_configs</code> 来筛选满足目标占用率的配置（需注意这些属于经验法则，并不绝对保证总是命中全局最优分块尺寸）。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">find_configs</span>(<span class="hljs-params">occupancy, dtype, num_buffers=<span class="hljs-number">1</span></span>):
+    dtype_bytes = torch.tensor([], dtype=dtype).element_size()
+
+    <span class="hljs-comment"># Assume ~1 KB of smem used by mbarriers, compiler-generated code, etc.</span>
+    smem = <span class="hljs-number">228</span> * <span class="hljs-number">1024</span> // occupancy - <span class="hljs-number">1024</span>
+
+    configs = []
+    BLOCK_MNK = [<span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>]
+    <span class="hljs-keyword">for</span> BLOCK_M, BLOCK_N, BLOCK_K, num_warps <span class="hljs-keyword">in</span> itertools.product(BLOCK_MNK, BLOCK_MNK, BLOCK_MNK, [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]):
+        <span class="hljs-comment"># Assume ~16 regs per thread of baseline usage.</span>
+        regs = <span class="hljs-number">64</span> * <span class="hljs-number">1024</span> // occupancy - <span class="hljs-number">16</span> * num_warps * <span class="hljs-number">32</span>
+
+        a_smem = BLOCK_M * BLOCK_K * dtype_bytes
+        b_smem = BLOCK_N * BLOCK_K * dtype_bytes
+        acc_smem = BLOCK_M * BLOCK_N * dtype_bytes
+        <span class="hljs-comment"># SMEM for A and B does not coexist with C.</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">max</span>((a_smem + b_smem) * num_buffers, acc_smem) &gt; smem:
+            <span class="hljs-keyword">continue</span>
+
+        <span class="hljs-comment"># The accumulator is the only in-memory tensor in f32.</span>
+        acc_regs = BLOCK_M * BLOCK_N
+        <span class="hljs-comment"># Max regs per thread is 256. Being near this can also cause spills.</span>
+        <span class="hljs-keyword">if</span> acc_regs // num_warps // <span class="hljs-number">32</span> &gt;= <span class="hljs-number">256</span>:
+            <span class="hljs-keyword">continue</span>
+        <span class="hljs-keyword">if</span> acc_regs &gt; regs:
+            <span class="hljs-keyword">continue</span>
+
+        instr_shape_n = get_instr_shape_n(BLOCK_M, BLOCK_N, num_warps)
+        configs.append((BLOCK_M, BLOCK_N, BLOCK_K, num_warps, instr_shape_n, occupancy))
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">filter_configs</span>(<span class="hljs-params">configs, instr_shape_n</span>):
+        max_n_configs = [cfg <span class="hljs-keyword">for</span> cfg <span class="hljs-keyword">in</span> configs <span class="hljs-keyword">if</span> cfg[<span class="hljs-number">4</span>] == instr_shape_n]
+        <span class="hljs-comment"># Filter for configs with the largest BLOCK_M * BLOCK_K.</span>
+        max_block_mk = <span class="hljs-built_in">max</span>(cfg[<span class="hljs-number">0</span>] * cfg[<span class="hljs-number">2</span>] <span class="hljs-keyword">for</span> cfg <span class="hljs-keyword">in</span> max_n_configs)
+        <span class="hljs-keyword">return</span> [cfg <span class="hljs-keyword">for</span> cfg <span class="hljs-keyword">in</span> max_n_configs <span class="hljs-keyword">if</span> cfg[<span class="hljs-number">0</span>] * cfg[<span class="hljs-number">2</span>] == max_block_mk]
+
+    top_instr_shape_n = <span class="hljs-built_in">sorted</span>({cfg[<span class="hljs-number">4</span>] <span class="hljs-keyword">for</span> cfg <span class="hljs-keyword">in</span> configs}, reverse=<span class="hljs-literal">True</span>)
+    result_configs = filter_configs(configs, top_instr_shape_n[<span class="hljs-number">0</span>])
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(top_instr_shape_n) &gt; <span class="hljs-number">1</span>:
+        result_configs += filter_configs(configs, top_instr_shape_n[<span class="hljs-number">1</span>])
+    <span class="hljs-keyword">return</span> result_configs
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking selected configs&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============================&quot;</span>)
+    <span class="hljs-comment"># Just in case, check occupancy 1 configs.</span>
+    configs = find_configs(occupancy=<span class="hljs-number">1</span>, dtype=torch.float16)
+    configs += find_configs(occupancy=<span class="hljs-number">2</span>, dtype=torch.float16)
+    <span class="hljs-comment"># Benchmark the configs over a large matmul. Keep in mind that the best</span>
+    <span class="hljs-comment"># hyperparameters can depend on the matmul shapes.</span>
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">16</span> * <span class="hljs-number">1024</span>
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;BLOCK_M BLOCK_N BLOCK_K num_warps instr_shape_n occupancy time (ms) tflops/s&quot;</span>)
+    <span class="hljs-keyword">for</span> BLOCK_M, BLOCK_N, BLOCK_K, num_warps, instr_shape_n, occupancy <span class="hljs-keyword">in</span> configs:
+        fn = <span class="hljs-keyword">lambda</span>: blocked_matmul(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, <span class="hljs-literal">False</span>, num_warps)
+        ms = triton.testing.do_bench(fn)
+        flops = <span class="hljs-number">2</span> * M * N * K
+        tflops_per_sec = flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{BLOCK_M:&gt;<span class="hljs-number">7</span>}</span> <span class="hljs-subst">{BLOCK_N:&gt;<span class="hljs-number">7</span>}</span> <span class="hljs-subst">{BLOCK_K:&gt;<span class="hljs-number">7</span>}</span> <span class="hljs-subst">{num_warps:&gt;<span class="hljs-number">9</span>}</span> <span class="hljs-subst">{instr_shape_n:&gt;<span class="hljs-number">13</span>}</span> &quot;</span>
+              <span class="hljs-string">f&quot;<span class="hljs-subst">{occupancy:&gt;<span class="hljs-number">9</span>}</span> <span class="hljs-subst">{ms:&gt;<span class="hljs-number">9.2</span>f}</span> <span class="hljs-subst">{tflops_per_sec:&gt;<span class="hljs-number">8.2</span>f}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<h3 id="基线分块-gemm-官方实测结果m8192-n8192-k16384fp16">基线分块 GEMM 官方实测结果（$M=8192, N=8192, K=16384$，FP16）</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center"><code>BLOCK_M</code></th>
+<th style="text-align:center"><code>BLOCK_N</code></th>
+<th style="text-align:center"><code>BLOCK_K</code></th>
+<th style="text-align:center"><code>num_warps</code></th>
+<th style="text-align:center"><code>instr_shape_n</code></th>
+<th style="text-align:center"><code>occupancy</code></th>
+<th style="text-align:center">耗时（ms）</th>
+<th style="text-align:center">算力（TFLOPS/s）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>5.34</code></td>
+<td style="text-align:center"><code>412.14</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>5.67</code></td>
+<td style="text-align:center"><code>387.74</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong><code>64</code></strong></td>
+<td style="text-align:center"><strong><code>256</code></strong></td>
+<td style="text-align:center"><strong><code>128</code></strong></td>
+<td style="text-align:center"><strong><code>4</code></strong></td>
+<td style="text-align:center"><strong><code>256</code></strong></td>
+<td style="text-align:center"><strong><code>2</code></strong></td>
+<td style="text-align:center"><strong><code>4.64</code></strong></td>
+<td style="text-align:center"><strong><code>474.03</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>6.18</code></td>
+<td style="text-align:center"><code>355.60</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>4.98</code></td>
+<td style="text-align:center"><code>441.88</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>5.79</code></td>
+<td style="text-align:center"><code>380.08</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>在以上受限的超参数样本集中，“保持 <code>occupancy = 2</code> 且 <code>BLOCK_N = 256</code>（<code>instr_shape_n = 256</code>）表现最优”的假设得到了验证，达到 <strong>474.03 TFLOPS/s</strong>。对全部超参数空间进行完整 Autotuning 留作读者练习。</p>
+<hr>
+<h2 id="流水线化-wgmmablockedmatmulpipelinedkernel">流水线化 WGMMA（<code>blocked_matmul_pipelined_kernel</code>）</h2>
+<p>466~474 TFLOPS 是一个不错的起点，然而我们至今既没有利用 WGMMA 的<strong>异步执行能力</strong>，也尚未像前序教程那样对 TMA 加载进行流水线编排。</p>
+<p>为了聚焦核心机制，这里我们先保持 TMA 加载本身是同步等待的，集中精力实现 <strong>WGMMA 的异步流水线化</strong>。为此，我们需要对操作数 $A$ 与 $B$ 进行<strong>双缓冲（Double-Buffering）</strong>：因为当 WGMMA 正在后台读取前一组缓冲区中的数据时，下一轮循环的 TMA 加载将并发写入另一组缓冲区。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">blocked_matmul_pipelined_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, num_warps: gl.constexpr</span>):
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>]
+    dtype: gl.constexpr = a_desc.dtype
+    K = a_desc.shape[<span class="hljs-number">1</span>]
+
+    <span class="hljs-comment"># Allocate 2 buffers for each A and B.</span>
+    a_smem = gl.allocate_shared_memory(dtype, [<span class="hljs-number">2</span>] + a_desc.block_type.shape, a_desc.layout)
+    b_smem = gl.allocate_shared_memory(dtype, [<span class="hljs-number">2</span>] + b_desc.block_type.shape, b_desc.layout)
+    index = <span class="hljs-number">0</span>
+
+    pid_m = gl.program_id(axis=<span class="hljs-number">0</span>)
+    pid_n = gl.program_id(axis=<span class="hljs-number">1</span>)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+
+    mma_layout: gl.constexpr = pick_wgmma_layout(dtype, BLOCK_M, BLOCK_N, num_warps)
+    acc = warpgroup_mma_init(gl.zeros((BLOCK_M, BLOCK_N), dtype=gl.float32, layout=mma_layout))
+
+    bar = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    mbarrier.init(bar, count=<span class="hljs-number">1</span>)
+    phase = <span class="hljs-number">0</span>
+
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, K, BLOCK_K):
+        a = a_smem.index(index)
+        b = b_smem.index(index)
+
+        mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+        tma.async_load(a_desc, [off_m, k], bar, a)
+        tma.async_load(b_desc, [k, off_n], bar, b)
+        mbarrier.wait(bar, phase=phase)
+        phase ^= <span class="hljs-number">1</span>
+
+        <span class="hljs-comment"># Since `warpgroup_mma_wait` is a no-op when there are no WGMMAs in</span>
+        <span class="hljs-comment"># flight, we can overlap the WGMMA by waiting first, then issuing the</span>
+        <span class="hljs-comment"># async WGMMA.</span>
+        acc = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(acc, ))
+        acc = warpgroup_mma(a, b, acc, is_async=<span class="hljs-literal">True</span>)
+
+        <span class="hljs-comment"># Move to the next buffer. The TMA load will start while the WGMMA is</span>
+        <span class="hljs-comment"># still running.</span>
+        index ^= <span class="hljs-number">1</span>
+
+    <span class="hljs-comment"># Wait for the last WGMMA to complete.</span>
+    acc = warpgroup_mma_wait(num_outstanding=<span class="hljs-number">0</span>, deps=(acc, ))
+
+    mbarrier.invalidate(bar)
+
+    c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+    c_smem.store(acc.to(dtype))
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], c_smem)
+    tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">blocked_matmul_pipelined</span>(<span class="hljs-params">A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_warps</span>):
+    M, N = C.shape
+
+    a_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_K], gl.float16)
+    b_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_K, BLOCK_N], gl.float16)
+    c_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N], gl.float16)
+    a_desc = TensorDescriptor.from_tensor(A, [BLOCK_M, BLOCK_K], a_layout)
+    b_desc = TensorDescriptor.from_tensor(B, [BLOCK_K, BLOCK_N], b_layout)
+    c_desc = TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N], c_layout)
+
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    blocked_matmul_pipelined_kernel[grid](a_desc, b_desc, c_desc, num_warps=num_warps)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">208</span>, <span class="hljs-number">416</span>, <span class="hljs-number">304</span></span>), (<span class="hljs-params"><span class="hljs-number">2000</span>, <span class="hljs-number">1000</span>, <span class="hljs-number">2000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;BLOCK_M, BLOCK_N, BLOCK_K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">64</span>, <span class="hljs-number">64</span>, <span class="hljs-number">64</span></span>), (<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">128</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_warps&quot;</span>, [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_hopper(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Hopper&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_blocked_matmul_pipelined</span>(<span class="hljs-params">M, N, K, BLOCK_M, BLOCK_N, BLOCK_K, num_warps</span>):
+
+    A = torch.randn(M, K, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=torch.float16)
+
+    blocked_matmul_pipelined(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_warps)
+    torch.testing.assert_close(A @ B, C, rtol=<span class="hljs-number">1e-3</span>, atol=<span class="hljs-number">1e-1</span>)
+</code></pre>
+<h3 id="流水线内核关键注释精译">流水线内核关键注释精译</h3>
+<ol>
+<li><strong>双缓冲分配（<code>[2] + block_type.shape</code>）</strong>：为 $A$ 与 $B$ 各分配 2 个共享内存槽位，并通过 <code>a_smem.index(index)</code> 与 <code>index ^= 1</code> 在槽位 <code>0</code> 和 <code>1</code> 之间交替切换。</li>
+<li><strong>异步累加器初始化（<code>warpgroup_mma_init</code>）</strong>：将初始全零累加器包装为异步累加器句柄，以便在循环体首尾与 <code>warpgroup_mma_wait</code> / <code>warpgroup_mma</code> 类型一致地传递。</li>
+<li><strong>先等后发（Wait-then-Issue）实现重叠</strong>：由于当没有在途 WGMMA 时，<code>warpgroup_mma_wait</code> 是一个空操作（No-op），因此我们在循环体内<strong>先调用 <code>warpgroup_mma_wait(0)</code> 等待上一轮的 WGMMA 完成，再发射本轮异步 <code>warpgroup_mma</code></strong>，随后立刻翻转 <code>index ^= 1</code> 进入下一轮循环发起 TMA 加载——此时本轮 WGMMA 仍在后台运行，从而与下一轮 TMA 加载并行重叠。</li>
+<li><strong>循环尾声排空</strong>：跳出 $K$ 循环后，必须再调用一次 <code>warpgroup_mma_wait(num_outstanding=0, deps=(acc, ))</code>，确保最后一次 WGMMA 执行彻底完成，方可读取 <code>acc</code> 执行类型转换与 TMA 写回。</li>
+</ol>
+<hr>
+<h2 id="双缓冲配置重调与流水线性能基准">双缓冲配置重调与流水线性能基准</h2>
+<p>引入双缓冲后，我们需要重新搜索配置集合，并沿用相似的硬件资源约束原则进行剪枝。我们原先在单缓冲下表现最优的配置（<code>BLOCK_M=64, BLOCK_N=256, BLOCK_K=128</code>）在双缓冲模式下需要消耗 <strong>160 KB 共享内存</strong>（$2 \times (64 \times 128 + 256 \times 128) \times 2\text{ B} = 160\text{ KB}$）——这超过了 <code>occupancy = 2</code> 时单 Program 可分配的共享内存上限，被迫退化为 <code>occupancy = 1</code>，同时白白浪费了剩余的 68 KB 共享内存。因此，最优内核很可能会适当缩小 <code>BLOCK_N</code> 以保住 <code>occupancy = 2</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking pipelined matmul&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============================&quot;</span>)
+    configs = find_configs(occupancy=<span class="hljs-number">1</span>, dtype=torch.float16, num_buffers=<span class="hljs-number">2</span>)
+    configs += find_configs(occupancy=<span class="hljs-number">2</span>, dtype=torch.float16, num_buffers=<span class="hljs-number">2</span>)
+    <span class="hljs-comment"># Add our previous best config since it doesn&#x27;t get selected.</span>
+    configs.append([<span class="hljs-number">64</span>, <span class="hljs-number">256</span>, <span class="hljs-number">128</span>, <span class="hljs-number">4</span>, <span class="hljs-number">256</span>, <span class="hljs-number">2</span>])
+
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;BLOCK_M BLOCK_N BLOCK_K num_warps instr_shape_n occupancy time (ms) tflops/s&quot;</span>)
+    <span class="hljs-keyword">for</span> BLOCK_M, BLOCK_N, BLOCK_K, num_warps, instr_shape_n, occupancy <span class="hljs-keyword">in</span> configs:
+        fn = <span class="hljs-keyword">lambda</span>: blocked_matmul_pipelined(A, B, C, BLOCK_M, BLOCK_N, BLOCK_K, num_warps)
+        ms = triton.testing.do_bench(fn)
+        flops = <span class="hljs-number">2</span> * M * N * K
+        tflops_per_sec = flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{BLOCK_M:&gt;<span class="hljs-number">7</span>}</span> <span class="hljs-subst">{BLOCK_N:&gt;<span class="hljs-number">7</span>}</span> <span class="hljs-subst">{BLOCK_K:&gt;<span class="hljs-number">7</span>}</span> <span class="hljs-subst">{num_warps:&gt;<span class="hljs-number">9</span>}</span> <span class="hljs-subst">{instr_shape_n:&gt;<span class="hljs-number">13</span>}</span> &quot;</span>
+              <span class="hljs-string">f&quot;<span class="hljs-subst">{occupancy:&gt;<span class="hljs-number">9</span>}</span> <span class="hljs-subst">{ms:&gt;<span class="hljs-number">9.2</span>f}</span> <span class="hljs-subst">{tflops_per_sec:&gt;<span class="hljs-number">8.2</span>f}</span>&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<h3 id="流水线化-wgmma-官方实测结果">流水线化 WGMMA 官方实测结果</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center"><code>BLOCK_M</code></th>
+<th style="text-align:center"><code>BLOCK_N</code></th>
+<th style="text-align:center"><code>BLOCK_K</code></th>
+<th style="text-align:center"><code>num_warps</code></th>
+<th style="text-align:center"><code>instr_shape_n</code></th>
+<th style="text-align:center">配置表标称 <code>occupancy</code></th>
+<th style="text-align:center">耗时（ms）</th>
+<th style="text-align:center">算力（TFLOPS/s）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>5.16</code></td>
+<td style="text-align:center"><code>426.06</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>5.70</code></td>
+<td style="text-align:center"><code>385.85</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>5.27</code></td>
+<td style="text-align:center"><code>417.50</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>5.71</code></td>
+<td style="text-align:center"><code>384.98</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong><code>128</code></strong></td>
+<td style="text-align:center"><strong><code>128</code></strong></td>
+<td style="text-align:center"><strong><code>64</code></strong></td>
+<td style="text-align:center"><strong><code>4</code></strong></td>
+<td style="text-align:center"><strong><code>128</code></strong></td>
+<td style="text-align:center"><strong><code>2</code></strong></td>
+<td style="text-align:center"><strong><code>4.44</code></strong></td>
+<td style="text-align:center"><strong><code>495.31</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>4.92</code></td>
+<td style="text-align:center"><code>446.81</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>2</code>（实际因 160 KB 退化为 1）</td>
+<td style="text-align:center"><code>6.05</code></td>
+<td style="text-align:center"><code>363.36</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>结果与结论</strong>：</p>
+<ul>
+<li>实测结果印证了上述分析：最佳配置落在了 <code>BLOCK_M=128, BLOCK_N=128, BLOCK_K=64, num_warps=4, instr_shape_n=128, occupancy=2</code>，吞吐提升至 <strong>495.31 TFLOPS/s</strong>；</li>
+<li>与此同时，原先单缓冲下的冠军配置（<code>64 × 256 × 128</code>）在双缓冲下性能骤降超过 <strong>100 TFLOPS</strong>（从 474.03 跌至 363.36 TFLOPS/s）；</li>
+<li>仅对 WGMMA 进行流水线化就带来了约 <strong>5%</strong> 的整体加速，但前提是必须同步重新调优超参数；</li>
+<li>将 <strong>异步 TMA 加载</strong> 与 <strong>异步 WGMMA</strong> 双向同时流水线化留作读者进阶练习。</li>
+</ul>
+<hr>
+<h2 id="本教程核心要点main-takeaways">本教程核心要点（Main Takeaways）</h2>
+<ol>
+<li><strong>Hopper 专属块级指令</strong>：WGMMA 是 Hopper 架构特有的指令，由整个 Warpgroup（至少 4 个 Warp）协同执行块级（Block-Level）矩阵乘累加。</li>
+<li><strong>异步执行与重叠</strong>：WGMMA 是异步指令，可与 TMA 数据搬运或其他运算操作重叠执行。</li>
+<li><strong>严格的布局约束</strong>：WGMMA 对输入输出布局有严格要求（累加器须为 <code>NVMMADistributedLayout</code>，SMEM 操作数须为 <code>NVMMASharedLayout</code>，寄存器左操作数须为 <code>DotOperandLayout</code>，且受 <code>instr_shape</code> 与 <code>warps_per_cta</code> 约束）。</li>
+<li><strong>左操作数双栖支持</strong>：左操作数 $A$ 既可以来自共享内存（SS 模式），也可以直接来自寄存器（RS 模式）。</li>
+<li><strong>原生硬件转置支持</strong>：WGMMA 原生支持转置输入，我们在 Gluon 中只需对共享内存张量创建转置视图（<code>permute((1, 0))</code>）即可零开销透传给硬件。</li>
+<li><strong>流水线带来重叠收益</strong>：将 WGMMA 流水线化能够实现计算与访存重叠，进而提升有效算力。</li>
+<li><strong>超参数协同调优至关重要</strong>：改变流水线缓冲深度会显著改变 SMEM 占用与 SM Occupancy，必须针对新架构约束重新调优分块尺寸。</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-04-tma/"><span class="pager-dir">← 上一节 (G04)</span><span class="pager-title">G04 TMA 异步拷贝与 mbarrier</span></a>
+        <a class="pager-card next" href="../gluon-06-tcgen05/"><span class="pager-dir">下一节 (G06) →</span><span class="pager-title">G06 Blackwell tcgen05 与 TMEM</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#环境依赖与-hopper-架构检测">环境依赖与 Hopper 架构检测</a></li><li class="toc-h2"><a href="#wgmma-核心语义指令形状与内存序规则">WGMMA 核心语义、指令形状与内存序规则</a></li><li class="toc-h3"><a href="#1-操作数驻留位置与指令形状-m-n-k">1. 操作数驻留位置与指令形状 [m, n, k]</a></li><li class="toc-h3"><a href="#2-warpgroup-划分warpspercta">2. Warpgroup 划分（warps_per_cta）</a></li><li class="toc-h3"><a href="#3-异步提交组与-async-proxy-内存序fence-规则">3. 异步提交组与 Async Proxy 内存序（Fence 规则）</a></li><li class="toc-h2"><a href="#极简单块-wgmma-内核smallmmakernel与正确性测试">极简单块 WGMMA 内核（small_mma_kernel）与正确性测试</a></li><li class="toc-h3"><a href="#关键源码注释精译">关键源码注释精译</a></li><li class="toc-h2"><a href="#基准测试wgmma-控制旋钮的性能影响">基准测试：WGMMA 控制旋钮的性能影响</a></li><li class="toc-h3"><a href="#官方实测结果">官方实测结果</a></li><li class="toc-h2"><a href="#基于-wgmma-的分块矩阵乘法blocked-matmul">基于 WGMMA 的分块矩阵乘法（Blocked Matmul）</a></li><li class="toc-h3"><a href="#源码关键设计说明">源码关键设计说明</a></li><li class="toc-h2"><a href="#基于占用率occupancy与资源约束的配置筛选及基线测试">基于占用率（Occupancy）与资源约束的配置筛选及基线测试</a></li><li class="toc-h3"><a href="#基线分块-gemm-官方实测结果m8192-n8192-k16384fp16">基线分块 GEMM 官方实测结果（$M=8192, N=8192, K=16384$，FP16）</a></li><li class="toc-h2"><a href="#流水线化-wgmmablockedmatmulpipelinedkernel">流水线化 WGMMA（blocked_matmul_pipelined_kernel）</a></li><li class="toc-h3"><a href="#流水线内核关键注释精译">流水线内核关键注释精译</a></li><li class="toc-h2"><a href="#双缓冲配置重调与流水线性能基准">双缓冲配置重调与流水线性能基准</a></li><li class="toc-h3"><a href="#流水线化-wgmma-官方实测结果">流水线化 WGMMA 官方实测结果</a></li><li class="toc-h2"><a href="#本教程核心要点main-takeaways">本教程核心要点（Main Takeaways）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

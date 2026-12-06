@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 04：低显存随机失活（Low-Memory Seeded Dropout） · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="基于 tl.rand 并行 Philox 伪随机数生成器，用单整数 Seed 替代全尺寸掩码张量" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/04-low-memory-dropout/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link active" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T04 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 04：低显存随机失活（Low-Memory Seeded Dropout）</h1>
+        <p class="chapter-subtitle">基于 tl.rand 并行 Philox 伪随机数生成器，用单整数 Seed 替代全尺寸掩码张量</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/04-low-memory-dropout/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在本教程中，你将编写一个显存高效（memory-efficient）的 Dropout 实现，其随机状态仅由单个 <code>int32</code> 类型的种子（seed）构成。这与更传统的 Dropout 实现截然不同——传统实现的状态通常由一个与输入张量形状完全相同的位掩码（bit mask）张量构成。</p>
+<p>通过本教程，你将学习到：</p>
+<ul>
+<li>使用 PyTorch 编写朴素（naive）Dropout 实现的局限性。</li>
+<li>Triton 中的并行伪随机数生成（parallel pseudo-random number generation）。</li>
+</ul>
+<blockquote>
+<p><strong>上游源码</strong>：本页完整对应官方 <a href="https://github.com/triton-lang/triton/blob/main/python/tutorials/04-low-memory-dropout.py"><code>tutorials/04-low-memory-dropout.py</code></a>，下文保留全部官方说明与逐字可运行代码。</p>
+</blockquote>
+<h2 id="基线实现baseline">基线实现（Baseline）</h2>
+<p><strong>Dropout</strong> 算子最早在 [SRIVASTAVA2014] 中被提出，用于在低数据量场景下提升深度神经网络的性能（即正则化，regularization）。</p>
+<p>它接收一个向量作为输入，并输出一个同形状的向量。输出中的每个标量都以概率 $p$ 被置为零，否则直接从输入中复制。这迫使网络在仅能获取输入中 $1 - p$ 比例标量的情况下依然保持良好表现。</p>
+<p>在评估（evaluation）阶段，我们希望发挥网络的全部能力，因此会令 $p = 0$。如果朴素地直接这样切换，会导致输出的范数（norm）增大（这可能会带来负面影响，例如人为降低输出 Softmax 的温度）。为避免这一问题，我们在训练阶段将保留下来的输出乘以 $\frac{1}{1 - p}$，从而无论 Dropout 概率 $p$ 取何值，都能保持输出范数的一致性。</p>
+<p>下面先来看一下基线（baseline）实现。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tabulate
+<span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+DEVICE = triton.runtime.driver.active.get_active_torch_device()
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_dropout</span>(<span class="hljs-params">
+    x_ptr,  <span class="hljs-comment"># pointer to the input</span>
+    x_keep_ptr,  <span class="hljs-comment"># pointer to a mask of 0s and 1s</span>
+    output_ptr,  <span class="hljs-comment"># pointer to the output</span>
+    n_elements,  <span class="hljs-comment"># number of elements in the `x` tensor</span>
+    p,  <span class="hljs-comment"># probability that an element of `x` is changed to zero</span>
+    BLOCK_SIZE: tl.constexpr,
+</span>):
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    mask = offsets &lt; n_elements
+    <span class="hljs-comment"># Load data</span>
+    x = tl.load(x_ptr + offsets, mask=mask)
+    x_keep = tl.load(x_keep_ptr + offsets, mask=mask)
+    <span class="hljs-comment"># The line below is the crucial part, described in the paragraph above!</span>
+    output = tl.where(x_keep, x / (<span class="hljs-number">1</span> - p), <span class="hljs-number">0.0</span>)
+    <span class="hljs-comment"># Write-back output</span>
+    tl.store(output_ptr + offsets, output, mask=mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">dropout</span>(<span class="hljs-params">x, x_keep, p</span>):
+    output = torch.empty_like(x)
+    <span class="hljs-keyword">assert</span> x.is_contiguous()
+    n_elements = x.numel()
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(n_elements, meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]), )
+    _dropout[grid](x, x_keep, output, n_elements, p, BLOCK_SIZE=<span class="hljs-number">1024</span>)
+    <span class="hljs-keyword">return</span> output
+
+
+<span class="hljs-comment"># Input tensor</span>
+x = torch.randn(size=(<span class="hljs-number">10</span>, ), device=DEVICE)
+<span class="hljs-comment"># Dropout mask</span>
+p = <span class="hljs-number">0.5</span>
+x_keep = (torch.rand(size=(<span class="hljs-number">10</span>, ), device=DEVICE) &gt; p).to(torch.int32)
+<span class="hljs-comment">#</span>
+output = dropout(x, x_keep=x_keep, p=p)
+<span class="hljs-built_in">print</span>(tabulate.tabulate([
+    [<span class="hljs-string">&quot;input&quot;</span>] + x.tolist(),
+    [<span class="hljs-string">&quot;keep mask&quot;</span>] + x_keep.tolist(),
+    [<span class="hljs-string">&quot;output&quot;</span>] + output.tolist(),
+]))
+</code></pre>
+<h2 id="基于种子的低显存-dropoutseeded-dropout">基于种子的低显存 Dropout（Seeded Dropout）</h2>
+<p>上述基线 Dropout 实现虽然可以正常工作，但在工程使用上颇为棘手。首先，我们必须将整个 Dropout 掩码张量保存下来以供反向传播（backpropagation）使用。其次，当启用激活重计算 / 梯度检查点（recompute / checkpointing）时，Dropout 的随机状态管理会变得非常复杂（例如可以参考 <a href="https://pytorch.org/docs/stable/checkpoint.html">PyTorch Checkpoint 文档</a> 中关于 <code>preserve_rng_state</code> 的大量注意事项）。在本教程中，我们将介绍一种替代实现方案，它具有三大优势：</p>
+<ol>
+<li><strong>更小的显存占用</strong>（smaller memory footprint）；</li>
+<li><strong>更少的数据搬运</strong>（requires less data movement）；</li>
+<li><strong>大幅简化跨多次内核调用持久化随机性的状态管理</strong>（simplifies the management of persisting randomness across multiple invocations of the kernel）。</li>
+</ol>
+<p>在 Triton 中进行伪随机数生成非常简单！在本教程中，我们将使用 <code>triton.language.rand</code> 函数：给定一个随机种子（seed）和一块 <code>int32</code> 类型的偏移量（offsets），它会生成一块在 $[0, 1)$ 区间上均匀分布的 <code>float32</code> 数值。如果你有进一步需求，Triton 也提供了其他随机数生成策略（参见官方文档 <em>Random Number Generation</em> 章节）。</p>
+<div class="callout"><p><strong>注（Note）</strong>：Triton 的伪随机数生成器（PRNG）实现基于 <strong>Philox</strong> 算法（详见 [SALMON2011]）。</p>
+</div>
+<p>下面将上述思路完整整合到一起：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_seeded_dropout</span>(<span class="hljs-params">
+    x_ptr,
+    output_ptr,
+    n_elements,
+    p,
+    seed,
+    BLOCK_SIZE: tl.constexpr,
+</span>):
+    <span class="hljs-comment"># compute memory offsets of elements handled by this instance</span>
+    pid = tl.program_id(axis=<span class="hljs-number">0</span>)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    <span class="hljs-comment"># load data from x</span>
+    mask = offsets &lt; n_elements
+    x = tl.load(x_ptr + offsets, mask=mask)
+    <span class="hljs-comment"># randomly prune it</span>
+    random = tl.rand(seed, offsets)
+    x_keep = random &gt; p
+    <span class="hljs-comment"># write-back</span>
+    output = tl.where(x_keep, x / (<span class="hljs-number">1</span> - p), <span class="hljs-number">0.0</span>)
+    tl.store(output_ptr + offsets, output, mask=mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">seeded_dropout</span>(<span class="hljs-params">x, p, seed</span>):
+    output = torch.empty_like(x)
+    <span class="hljs-keyword">assert</span> x.is_contiguous()
+    n_elements = x.numel()
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(n_elements, meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]), )
+    _seeded_dropout[grid](x, output, n_elements, p, seed, BLOCK_SIZE=<span class="hljs-number">1024</span>)
+    <span class="hljs-keyword">return</span> output
+
+
+x = torch.randn(size=(<span class="hljs-number">10</span>, ), device=DEVICE)
+<span class="hljs-comment"># Compare this to the baseline - dropout mask is never instantiated!</span>
+output = seeded_dropout(x, p=<span class="hljs-number">0.5</span>, seed=<span class="hljs-number">123</span>)
+output2 = seeded_dropout(x, p=<span class="hljs-number">0.5</span>, seed=<span class="hljs-number">123</span>)
+output3 = seeded_dropout(x, p=<span class="hljs-number">0.5</span>, seed=<span class="hljs-number">512</span>)
+
+<span class="hljs-built_in">print</span>(
+    tabulate.tabulate([
+        [<span class="hljs-string">&quot;input&quot;</span>] + x.tolist(),
+        [<span class="hljs-string">&quot;output (seed = 123)&quot;</span>] + output.tolist(),
+        [<span class="hljs-string">&quot;output (seed = 123)&quot;</span>] + output2.tolist(),
+        [<span class="hljs-string">&quot;output (seed = 512)&quot;</span>] + output3.tolist(),
+    ]))
+</code></pre>
+<p>大功告成（Et Voilà）！我们得到了一个 Triton 内核：只要传入相同的随机种子 <code>seed</code>，它就能确定性地施加完全相同的 Dropout 掩码，且全程无需在显存中物化任何掩码张量！如果你想进一步探索伪随机性在 GPU 编程中的应用，推荐阅读 Triton 源码中的 <code>python/triton/language/random.py</code>。</p>
+<h2 id="官方课后练习exercises">官方课后练习（Exercises）</h2>
+<ol>
+<li>将上述内核扩展到二维矩阵上，并使用一个种子向量（vector of seeds）——每一行对应一个独立的随机种子。</li>
+<li>增加对非连续步长（striding）的支持。</li>
+<li><strong>（进阶挑战）</strong> 实现一个稀疏 Johnson-Lindenstrauss 变换（sparse Johnson-Lindenstrauss transform）内核，每次执行时基于随机种子动态即时生成投影矩阵（on the fly），避免将其物化到显存中。</li>
+</ol>
+<h2 id="参考文献references">参考文献（References）</h2>
+<ul>
+<li><strong>[SALMON2011]</strong> John K. Salmon, Mark A. Moraes, Ron O. Dror, and David E. Shaw, <em>&quot;Parallel Random Numbers: As Easy as 1, 2, 3&quot;</em>, SC 2011.</li>
+<li><strong>[SRIVASTAVA2014]</strong> Nitish Srivastava, Geoffrey Hinton, Alex Krizhevsky, Ilya Sutskever, and Ruslan Salakhutdinov, <em>&quot;Dropout: A Simple Way to Prevent Neural Networks from Overfitting&quot;</em>, JMLR 2014.</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../03-matrix-multiplication/"><span class="pager-dir">← 上一节 (T03)</span><span class="pager-title">03 矩阵乘法与 L2 Swizzle</span></a>
+        <a class="pager-card next" href="../05-layer-norm/"><span class="pager-dir">下一节 (T05) →</span><span class="pager-title">05 融合 LayerNorm 前反向</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#基线实现baseline">基线实现（Baseline）</a></li><li class="toc-h2"><a href="#基于种子的低显存-dropoutseeded-dropout">基于种子的低显存 Dropout（Seeded Dropout）</a></li><li class="toc-h2"><a href="#官方课后练习exercises">官方课后练习（Exercises）</a></li><li class="toc-h2"><a href="#参考文献references">参考文献（References）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

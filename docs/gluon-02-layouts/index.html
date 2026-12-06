@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 02：显式张量布局系统（Blocked / Slice / Swizzled / Linear Layout） · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="线程-寄存器-Warp-CTA 映射数学、Bank Conflict 消除 Swizzle 与 Layout 转换代价" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-02-layouts/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link active" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G02 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 02：显式张量布局系统（Blocked / Slice / Swizzled / Linear Layout）</h1>
+        <p class="chapter-subtitle">线程-寄存器-Warp-CTA 映射数学、Bank Conflict 消除 Swizzle 与 Layout 转换代价</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-02-layouts/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本教程系统讲解 <strong>Gluon 中的显式张量布局（Tensor Layouts）</strong>。与高层 Triton 编译器自动推导数据分布不同，Gluon 要求开发者显式管理张量在 GPU 硬件层级（线程块 CTA、Warp、Lane 与寄存器）中的映射方式。通过本教程，你将掌握 <code>BlockedLayout</code>、<code>SliceLayout</code>、<code>gl.convert_layout</code> 以及统一底层的 <code>DistributedLinearLayout</code>（线性布局），并通过 1D/2D <code>memcpy</code>、非连续张量拷贝与转置拷贝的 SASS 级剖析，深入理解布局如何决定访存合并（Coalescing）、指令调度屏障、跨线程通信与共享内存 Bank Conflict。</p>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/gluon/02-layouts.py</code>，完整保留 100% 官方可运行 Python/Gluon 代码，并对所有文档字符串、注释、布局示意、SASS 分析与实测基准结果进行逐段中文精译与结构化整理。</p>
+</blockquote>
+<hr>
+<h2 id="一张量布局基础与-blockedlayout">一、张量布局基础与 <code>BlockedLayout</code></h2>
+<p>Gluon 中的所有张量都必须携带布局（Layout）。布局精确指定了张量元素如何在单个线程块（Thread Block / CTA）内的各个线程之间进行分配。张量按照 GPU 的硬件层级依次分布：首先划分到<strong>线程块（Thread Block）</strong>，其次到<strong>线程束（Warp）</strong>，再到单个 Warp 内的<strong>线程通道（Lane）</strong>，最后落实到每个 Lane 的<strong>独立寄存器（Register）</strong>。</p>
+<p>张量在线程间总是<strong>均匀分布（Evenly Distributed）</strong>的，即每个线程拥有相同数量的元素。由于 Triton 要求所有分块（Tile）维度均为 2 的幂次，因此每个线程拥有的元素数量也必然是 2 的幂次。</p>
+<p>从广义上讲，一个布局定义了一个映射关系，指明给定的 <code>(register, lane, warp)</code> 组合对应张量中的哪一个逻辑元素。在 Gluon 中，最常用的布局类型是 <strong><code>BlockedLayout</code></strong>。<code>BlockedLayout</code> 定义了元素如何在与张量同秩（Same Rank）的一个“逻辑块（Block）”中组织。</p>
+<p>考虑以下示例：</p>
+<pre><code class="hljs language-python">gl.BlockedLayout(
+    size_per_thread=[<span class="hljs-number">2</span>, <span class="hljs-number">4</span>],
+    threads_per_warp=[<span class="hljs-number">16</span>, <span class="hljs-number">2</span>],
+    warps_per_cta=[<span class="hljs-number">2</span>, <span class="hljs-number">2</span>],
+    order=[<span class="hljs-number">1</span>, <span class="hljs-number">0</span>],
+)
+</code></pre>
+<p>将 <code>size_per_thread</code>、<code>threads_per_warp</code> 与 <code>warps_per_cta</code> 按维度逐元素相乘，即可得到该布局的<strong>块形状（Block Shape）</strong>：</p>
+<p>\[[2 \times 16 \times 2,\; 4 \times 2 \times 2] = [64,\; 16]\]</p>
+<p>在该块内部，布局自底向上描述了寄存器、线程与 Warp 三级分块（Tiling）如何覆盖张量的逻辑元素，而 <code>order</code> 参数指定了张量各维度被依次平铺（Tiled）的顺序（从最内层变化最快的维度排起）。</p>
+<h3 id="11-线程级子块sizeperthread与-order">1.1 线程级子块（<code>size_per_thread</code>）与 <code>order</code></h3>
+<p>在本例中，<code>size_per_thread=[2, 4]</code> 表示在每个块内，单个线程拥有一个连续的 <code>2×4</code> 张量子块，并以寄存器形式存储在该线程的寄存器文件中。<code>order=[1, 0]</code> 表示布局先沿第 1 维（列方向，即行内元素）连续排列，再沿第 0 维（行方向）排列，即<strong>行优先（Row-Major）</strong>顺序。对于单个线程 <code>T</code>，其寄存器子块排布如下：</p>
+<pre><code class="hljs language-text">[[T:0, T:1, T:2, T:3],
+ [T:4, T:5, T:6, T:7]]
+</code></pre>
+<p>可视化布局时，我们常用 <code>T&lt;lane&gt;:&lt;reg&gt;</code> 记号标明哪个线程（Warp/Lane）的哪个寄存器映射到张量的哪个元素。注意寄存器编号沿最内层维度递增。</p>
+<p>如果将 <code>order</code> 改为 <code>[0, 1]</code>（<strong>列优先，Col-Major</strong>顺序），同一线程的子块排布则变为：</p>
+<pre><code class="hljs language-text">[[T:0, T:2, T:4, T:6],
+ [T:1, T:3, T:5, T:7]]
+</code></pre>
+<h3 id="12-warp-级子块threadsperwarp与-cta-级子块warpspercta">1.2 Warp 级子块（<code>threads_per_warp</code>）与 CTA 级子块（<code>warps_per_cta</code>）</h3>
+<p>同理，<code>threads_per_warp=[16, 2]</code> 指定了如何将单个线程拥有的元素子块进一步平铺，从而组成单个 Warp 所拥有的张量区域。在 <code>order=[1, 0]</code> 下，Warp 内的 32 个线程按如下二维网格排布：</p>
+<pre><code class="hljs language-text">[[ T0,  T1],
+ [ T2,  T3],
+ ...
+ [T28, T29],
+ [T30, T31]]
+</code></pre>
+<p>注意，Warp 线程网格的总尺寸必须严格等于硬件单 Warp 的线程数（对于 NVIDIA GPU 为 <code>32</code>，即 $16 \times 2 = 32$）。将上述网格中的每个线程替换为其各自拥有的 <code>2×4</code> 寄存器子块，即可得到单个 Warp 在张量元素层面上的完整覆盖图（尺寸为 <code>32×8</code>）：</p>
+<pre><code class="hljs language-text">[[ T0:0,  T0:1,  T0:2,  T0:3,  T1:0,  T1:1,  T1:2,  T1:3],
+ [ T0:4,  T0:5,  T0:6,  T0:7,  T1:4,  T1:5,  T1:6,  T1:7],
+ [ T2:0,  T2:1,  T2:2,  T2:3,  T3:0,  T3:1,  T3:2,  T3:3],
+ [ T2:4,  T2:5,  T2:6,  T2:7,  T3:4,  T3:5,  T3:6,  T3:7],
+ ...
+ [T28:0, T28:1, T28:2, T28:3, T29:0, T29:1, T29:2, T29:3],
+ [T28:4, T28:5, T28:6, T28:7, T29:4, T29:5, T29:6, T29:7],
+ [T30:0, T30:1, T30:2, T30:3, T31:0, T31:1, T31:2, T31:3],
+ [T30:4, T30:5, T30:6, T30:7, T31:4, T31:5, T31:6, T31:7]]
+</code></pre>
+<p>继续对 <code>warps_per_cta=[2, 2]</code> 重复这一平铺过程，即可获得整个程序实例（CTA，共 $4 \times 32 = 128$ 个线程）在 <code>64×16</code> 块内所有张量元素的完整映射。</p>
+<h3 id="13-张量形状与块形状不匹配分块tiling与广播broadcasting">1.3 张量形状与块形状不匹配：分块（Tiling）与广播（Broadcasting）</h3>
+<p>当张量形状与布局的块形状完全相同时，元素按上述块布局一一对应分布。当两者形状不同时，布局会自动执行<strong>分块（Tiling）</strong>或<strong>广播（Broadcasting）</strong>：</p>
+<ol>
+<li><strong>张量大于布局块（Tiling）</strong>：考虑一个 <code>128x128xf32</code> 张量。将张量形状除以块形状 <code>[64, 16]</code>，得到 <code>[2, 8]</code> 的块级网格（共 16 个块）。该块网格同样遵循 <code>order=[1, 0]</code> 顺序，通过为每个线程分配更多寄存器来平铺：</li>
+</ol>
+<pre><code class="hljs language-text">[[ B0,  B1,  B2,  B3,  B4,  B5,  B6,  B7],
+ [ B8,  B9, B10, B11, B12, B13, B14, B15]]
+</code></pre>
+<p>在每个块中，单个线程拥有 <code>8</code> 个寄存器；因此在整个 <code>128×128</code> 张量上，每个线程总共占用 <code>8 * 16 = 128</code> 个寄存器。精准掌握每个张量消耗的寄存器数量，对于管理 GPU 内核的寄存器压力（Register Pressure）与寄存器预算至关重要。</p>
+<ol start="2">
+<li><strong>张量小于布局块（Broadcasting）</strong>：考虑一个更小的张量 <code>32x8xf32</code>。布局在各层级的分块规模不会改变，因此尽管该张量逻辑上仅有 <code>32 * 8 = 256</code> 个元素，它在实际程序实例中仍会占用 <code>64 * 16 = 1024</code> 个物理寄存器。张量会沿各个维度按 <strong>Warp $\to$ Thread $\to$ Register</strong> 的先后顺序广播（复制），以填满整个布局块。</li>
+</ol>
+<p>将布局块形状 <code>[64, 16]</code> 除以张量形状 <code>[32, 8]</code>，得到冗余倍率 <code>[2, 2]</code>。由于这恰好与 <code>warps_per_cta=[2, 2]</code> 相等，意味着 CTA 内的 4 个 Warp 各自持有一份完整的 <code>32×8</code> 张量副本，且每个 Warp 内部的 Lane 映射完全相同。从张量元素的视角来看，每个元素由 4 个线程的相同寄存器副本共享持有：</p>
+<pre><code class="hljs language-text">[[  T0:0| T32:0| T64:0| T96:0, ...,   T1:3| T33:3| T65:3| T97:3],
+ [  T0:4| T32:4| T64:4| T96:4, ...,   T1:7| T33:7| T65:7| T97:7],
+ ...
+ [ T30:0| T62:0| T94:0|T126:0, ...,  T31:3| T63:3| T95:3|T127:3]
+ [ T30:4| T62:4| T94:4|T126:4, ...,  T31:7| T63:7| T95:7|T127:7]]
+</code></pre>
+<h3 id="14-gluon-布局家族概览">1.4 Gluon 布局家族概览</h3>
+<p>Gluon 中存在多种不同类型的布局：许多是面向特定硬件指令的专用布局（例如调用 Tensor Core 的 MMA 指令所需的 <code>DotOperandLayout</code>、<code>NVMMADistributedLayout</code> 以及共享内存端的 <code>NVMMASharedLayout</code> / <code>SwizzledSharedLayout</code>），还有一些用于表达经由 <code>expand_dims</code>、<code>broadcast</code>、<code>reshape</code>、<code>join</code>、<code>split</code> 等张量形状变换产生的结果布局（如 <code>SliceLayout</code>）。更多底层属性定义可参阅 Triton 源码中的 <code>TritonGPUAttrDefs.td</code>。</p>
+<p><code>BlockedLayout</code> 是 Gluon 中最常见的通用布局，主要用于表达<strong>全局内存合并访问（Coalesced Global Memory Access）</strong>布局，以及在 NVIDIA Blackwell GPU 上表示存储于<strong>张量内存（Tensor Memory, TMEM）</strong>中张量的特定寄存器布局。</p>
+<p>掌握了 <code>BlockedLayout</code> 的基本原理后，下面我们扩展上一篇教程中的 <code>memcpy</code> 示例，让每个程序实例（Program）利用 <code>BlockedLayout</code> 搬运一整块张量而非单个标量，实测布局对内核性能的真实影响。</p>
+<hr>
+<h2 id="二一维-memcpy1d-内核与布局性能剖析">二、一维 <code>memcpy_1d</code> 内核与布局性能剖析</h2>
+<h3 id="21-模块导入与分段运行控制">2.1 模块导入与分段运行控制</h3>
+<p>以下代码用于导入依赖并定义 <code>_enabled(label)</code> 辅助函数：直接运行 <code>python 02-layouts.py</code> 会执行全部实验；也可通过命令行参数（如 <code>python 02-layouts.py R_vs_throughput,LDG_STG_instructions</code>）有选择地运行指定章节。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">from</span> functools <span class="hljs-keyword">import</span> partial
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> gl
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># This is a helper for toggling specific parts of the tutorial. Run the tutorial</span>
+<span class="hljs-comment"># with `python 02-layouts.py` to run everything, but you can select specific</span>
+<span class="hljs-comment"># parts with `python 02-layouts.py R_vs_throughput,LDG_STG_instructions`.</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_enabled</span>(<span class="hljs-params">label</span>):
+    <span class="hljs-keyword">from</span> sys <span class="hljs-keyword">import</span> argv
+    <span class="hljs-keyword">return</span> <span class="hljs-built_in">len</span>(argv) == <span class="hljs-number">1</span> <span class="hljs-keyword">or</span> label <span class="hljs-keyword">in</span> argv[<span class="hljs-number">1</span>].split(<span class="hljs-string">&quot;,&quot;</span>)
+</code></pre>
+<h3 id="22-参数化布局的-memcpy1dkernel">2.2 参数化布局的 <code>memcpy_1d_kernel</code></h3>
+<p>我们将 <code>layout</code> 作为编译期常量参数传入内核，以便针对同一内核逻辑测试不同布局。每个程序实例复制一个 <code>XBLOCK</code> 大小的数据块，并通过 <code>layout</code> 将工作量分发到 CTA 内的所有线程。</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># Parameterize the kernel over the layout so we can test different layouts. Each</span>
+<span class="hljs-comment"># program copies a block of data, but we will use the layout to distribute</span>
+<span class="hljs-comment"># the work over all the threads.</span>
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_1d_kernel</span>(<span class="hljs-params">in_ptr, out_ptr, xnumel, XBLOCK: gl.constexpr, layout: gl.constexpr</span>):
+    pid = gl.program_id(<span class="hljs-number">0</span>)
+    start = pid * XBLOCK
+
+    <span class="hljs-comment"># The main difference between writing this kernel in Triton and Gluon is</span>
+    <span class="hljs-comment"># we need to specify the layout of the 1D tensor. Layouts are propagated</span>
+    <span class="hljs-comment"># forwards through type inference, so we only need to specify the layout for</span>
+    <span class="hljs-comment"># the indices tensor.</span>
+    indices = gl.arange(<span class="hljs-number">0</span>, XBLOCK, layout=layout)
+
+    offsets = start + indices
+    in_ptrs = in_ptr + offsets
+    mask = offsets &lt; xnumel
+
+    value = gl.load(in_ptrs, mask=mask)
+    out_ptrs = out_ptr + offsets
+    gl.store(out_ptrs, value, mask=mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_1d_impl</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output, XBLOCK, layout, num_warps</span>):
+    xnumel = <span class="hljs-built_in">input</span>.numel()
+    grid = (triton.cdiv(xnumel, XBLOCK), )
+    compiled_kernel = memcpy_1d_kernel[grid](<span class="hljs-built_in">input</span>, output, xnumel, XBLOCK, layout, num_warps=num_warps)
+    <span class="hljs-keyword">return</span> compiled_kernel
+</code></pre>
+<p><strong>关键语义说明</strong>：在 Gluon 与标准 Triton 中编写该内核的最大区别在于——我们必须显式指定 1D 张量的布局。由于<strong>布局会通过类型推断（Type Inference）向前传播</strong>，因此只需在 <code>gl.arange(0, XBLOCK, layout=layout)</code> 处指定索引张量 <code>indices</code> 的布局，后续的 <code>offsets</code>、<code>in_ptrs</code>、<code>mask</code>、<code>value</code> 与 <code>out_ptrs</code> 均会自动继承该布局。</p>
+<h3 id="23-一维布局空间与吞吐量基准框架">2.3 一维布局空间与吞吐量基准框架</h3>
+<p>我们沿用上一篇教程中取得最佳性能的分块尺寸 <code>XBLOCK=2048</code> 开展测试。对于一维张量，在固定 <code>num_warps=4</code> 的前提下，合法的 <code>BlockedLayout</code> 选择非常有限，仅能取如下形式（其中 <code>R</code> 为 2 的幂次）：</p>
+<pre><code class="hljs language-python">gl.BlockedLayout(
+    size_per_thread=[R],
+    threads_per_warp=[<span class="hljs-number">32</span>],
+    warps_per_cta=[<span class="hljs-number">4</span>],
+    order=[<span class="hljs-number">0</span>],
+)
+</code></pre>
+<p>下面给出吞吐量换算、基准测试与单元测试代码（测试张量规模为 <code>2 &lt;&lt; 30</code> 个 FP32 元素，即 8 GB 读 + 8 GB 写 = 16 GB 总带宽流量）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">get_throughput</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, ms</span>):
+    tbytes = (<span class="hljs-number">2</span> * <span class="hljs-built_in">input</span>.numel() * <span class="hljs-built_in">input</span>.element_size() &gt;&gt; <span class="hljs-number">30</span>) / <span class="hljs-number">1024</span>
+    <span class="hljs-keyword">return</span> tbytes / (ms * <span class="hljs-number">1e-3</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_memcpy_impl</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output, impl</span>):
+    compiled_kernel = impl(<span class="hljs-built_in">input</span>, output)
+    fn = <span class="hljs-keyword">lambda</span>: impl(<span class="hljs-built_in">input</span>, output)
+    ms = triton.testing.do_bench(fn)
+    <span class="hljs-keyword">return</span> compiled_kernel, get_throughput(<span class="hljs-built_in">input</span>, ms)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_memcpy</span>(<span class="hljs-params">impl</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    xnumel = <span class="hljs-number">2</span> &lt;&lt; <span class="hljs-number">30</span>
+    <span class="hljs-built_in">input</span> = torch.randn(xnumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+
+    <span class="hljs-keyword">return</span> bench_memcpy_impl(<span class="hljs-built_in">input</span>, output, impl)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;XBLOCK&quot;</span>, [<span class="hljs-number">128</span>, <span class="hljs-number">256</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel&quot;</span>, [<span class="hljs-number">200</span>, <span class="hljs-number">1000</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_warps&quot;</span>, [<span class="hljs-number">4</span>]</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_memcpy_1d</span>(<span class="hljs-params">XBLOCK, xnumel, num_warps</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    <span class="hljs-built_in">input</span> = torch.randn(xnumel, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+    layout = gl.BlockedLayout([<span class="hljs-number">1</span>], [<span class="hljs-number">32</span>], [num_warps], [<span class="hljs-number">0</span>])
+    memcpy_1d_impl(<span class="hljs-built_in">input</span>, output, XBLOCK, layout, num_warps=num_warps)
+    torch.testing.assert_close(<span class="hljs-built_in">input</span>, output, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<h3 id="24-r-与显存带宽吞吐量的关系及-sass-级剖析">2.4 <code>R</code> 与显存带宽吞吐量的关系及 SASS 级剖析</h3>
+<p>在 <code>XBLOCK=2048</code> 且 <code>num_warps=4</code>（共 128 线程）的条件下，不引入冗余广播值所能选择的最大每线程连续元素数为 $R = 2048 / 128 = 16$。以下脚本扫描 $R \in \{1, 2, 4, 8, 16\}$ 并打印对应内核的 SASS <code>LDG.E</code> / <code>STG.E</code> 指令：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># By choosing XBLOCK=2048, the largest value we can pick for R without</span>
+<span class="hljs-comment"># incurring redundant values is R=16.</span>
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;R_vs_throughput&quot;</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;R vs. Throughput&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;================&quot;</span>)
+    XBLOCK = <span class="hljs-number">2048</span>
+    num_warps = <span class="hljs-number">4</span>
+    kernel = partial(memcpy_1d_impl, XBLOCK=XBLOCK, num_warps=num_warps)
+    compiled_kernels = []
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, <span class="hljs-number">5</span>):
+        R = <span class="hljs-number">2</span>**i
+        layout = gl.BlockedLayout([R], [<span class="hljs-number">32</span>], [num_warps], [<span class="hljs-number">0</span>])
+        impl = partial(kernel, layout=layout)
+        compiled_kernel, throughput = bench_memcpy(impl)
+        compiled_kernels.append((R, compiled_kernel))
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;R=<span class="hljs-subst">{R:&lt;<span class="hljs-number">3</span>}</span> <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>在 NVIDIA GB200 上运行上述测试，得到的实测结果如下：</p>
+<pre><code class="hljs language-text">R=1   6.574 TB/s
+R=2   6.476 TB/s
+R=4   6.474 TB/s
+R=8   6.502 TB/s
+R=16  6.214 TB/s
+</code></pre>
+<p>可以看到，布局确实对内核吞吐量产生了可观测的影响。为了深究底层原因，我们导出编译产物的 SASS 汇编并筛选全局内存加载/存储指令（<code>LDG.E</code> / <code>STG.E</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;LDG_STG_instructions&quot;</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;LDG/STG instructions&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;====================&quot;</span>)
+    <span class="hljs-keyword">for</span> R, compiled_kernel <span class="hljs-keyword">in</span> compiled_kernels:
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\nR=<span class="hljs-subst">{R}</span>&quot;</span>)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;==========&quot;</span>)
+        sass = compiled_kernel.asm[<span class="hljs-string">&quot;sass&quot;</span>]
+        <span class="hljs-keyword">for</span> line <span class="hljs-keyword">in</span> sass.split(<span class="hljs-string">&quot;\n&quot;</span>):
+            <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;LDG.E&quot;</span> <span class="hljs-keyword">in</span> line <span class="hljs-keyword">or</span> <span class="hljs-string">&quot;STG.E&quot;</span> <span class="hljs-keyword">in</span> line:
+                <span class="hljs-built_in">print</span>(line)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>从 SASS 中可以清晰看出，布局直接决定了全局内存读写的<strong>向量化宽度（Vectorization）</strong>与<strong>地址步幅（Striding）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">$R$</th>
+<th style="text-align:center">单线程子块总位宽 <code>width</code> (bit)</th>
+<th style="text-align:center">单条指令向量化长度 <code>vec_len</code> (bit)</th>
+<th style="text-align:center">每块内发射 Load 次数 <code>n_loads</code></th>
+<th style="text-align:center">同线程相邻 Load 地址步幅 <code>stride</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>32</code></td>
+<td style="text-align:center"><code>32</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>0x00</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>64</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>0x00</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>0x00</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>0x10</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><code>16</code></td>
+<td style="text-align:center"><code>512</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:center"><code>0x10</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>微架构原理解析</strong>：</p>
+<ol>
+<li><strong>缓存行与 32B 扇区合并（Coalescing）</strong>：现代 NVIDIA GPU 拥有 <strong>128 字节缓存行（Cache Line）</strong>，每条缓存行进一步划分为 4 个 <strong>32 字节扇区（Sector）</strong>。扇区是全局内存访问的最小硬件事务粒度；GPU 会通过将同一 Warp 内连续线程的访存请求“合并（Coalescing）”到相同扇区，从而最小化扇区访问总数。当 <code>R=1</code> 时，单条 <code>LDG.E</code> 指令在 Warp 级别恰好读取 $32 \times 4\text{ B} = 128$ 字节连续全局内存，严丝合缝地落入单个 128B 缓存行内（注意 PyTorch 分配的张量默认按 <strong>256 字节对齐</strong>）。</li>
+<li><strong>指令调度屏障（Scoreboard Barrier）与细粒度发射重叠</strong>：将 <code>R</code> 增大至 <code>2</code> 或 <code>4</code> 虽然加宽了单条 <code>LDG.E</code> 指令位宽，且总 32B 扇区访问次数保持不变，却反而略微降低了吞吐量。除硬件微架构细节外，观察 SASS 指令左侧的控制码注解可以揭示一个关键因素：</li>
+</ol>
+<pre><code class="hljs language-text">16:1:2:-:1	@!P0 LDG.E R0, desc[UR4][R8.64];
+--:-:3:-:1	@!P0 LDG.E R15, desc[UR4][R4.64];
+--:-:4:-:1	@!P0 LDG.E R17, desc[UR4][R4.64+0x200];
+...
+08:0:-:-:1	@!P0 STG.E desc[UR4][R6.64], R15;
+16:0:-:-:1	@!P0 STG.E desc[UR4][R6.64+0x200], R17;
+04:0:-:-:1	@!P0 STG.E desc[UR4][R6.64+0x400], R19;
+</code></pre>
+<p>上述左侧注解的 5 个字段含义依次为：</p>
+<pre><code class="hljs language-text">wait_mask : read_barrier : write_barrier : yield : stall
+</code></pre>
+<p>由于加载指令需要将显存数据写入目标寄存器，每条 <code>LDG.E</code> 会设置一个 <strong><code>write_barrier</code></strong>（如编号 <code>2</code>、<code>3</code>、<code>4</code>）；随后的 <code>STG.E</code> 存储指令携带对应的 <strong><code>wait_mask</code></strong>（如 <code>08</code> 对应位 3、<code>16</code> 对应位 4），必须阻塞等待相应 <code>write_barrier</code> 清除后才能发射。当使用更小粒度的加载指令（<code>R=1</code>）时，首批数据返回并解除 <code>write_barrier</code> 的时刻更早，从而使后续的 <code>STG.E</code> 指令能够更早启动执行、与其余加载请求形成更紧密的流水线重叠。</p>
+<p>至于在 <code>XBLOCK=2048</code> 时为何 <code>R=8</code> 略快于 <code>R=2</code> 与 <code>R=4</code>，在没有硬件性能剖析器（Profiler，如 Nsight Compute）的情况下难以单凭汇编定论；我们可以先扩展扫描不同的 <code>XBLOCK</code> 尺寸进行验证：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;XBLOCK_R_vs_throughput&quot;</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;(XBLOCK, R) vs. Throughput&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;==========================&quot;</span>)
+    num_warps = <span class="hljs-number">4</span>
+
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;XBLOCK   &quot;</span>, end=<span class="hljs-string">&quot; &quot;</span>)
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, <span class="hljs-number">5</span>):
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;R=<span class="hljs-subst">{<span class="hljs-number">2</span>**i:&lt;<span class="hljs-number">3</span>}</span>&quot;</span>, end=<span class="hljs-string">&quot; &quot;</span>)
+    <span class="hljs-built_in">print</span>()
+
+    <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>, <span class="hljs-number">15</span>):
+        XBLOCK = <span class="hljs-number">2</span>**j
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{XBLOCK:&lt;<span class="hljs-number">8</span>}</span>&quot;</span>, end=<span class="hljs-string">&quot; &quot;</span>)
+        kernel = partial(memcpy_1d_impl, XBLOCK=XBLOCK, num_warps=num_warps)
+        <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, <span class="hljs-number">5</span>):
+            R = <span class="hljs-number">2</span>**i
+            layout = gl.BlockedLayout([R], [<span class="hljs-number">32</span>], [num_warps], [<span class="hljs-number">0</span>])
+            impl = partial(kernel, layout=layout)
+            compiled_kernel, throughput = bench_memcpy(impl)
+            <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span>&quot;</span>, end=<span class="hljs-string">&quot; &quot;</span>)
+        <span class="hljs-built_in">print</span>()
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>多组 <code>XBLOCK</code> 下的实测结果表明，<code>R=8</code> 并非总是优于 <code>R=2</code> 和 <code>R=4</code>：</p>
+<pre><code class="hljs language-text">XBLOCK    R=1   R=2   R=4   R=8   R=16
+1024     6.566 6.548 6.542 6.550 5.226
+2048     6.572 6.474 6.474 6.504 6.218
+4096     6.554 6.492 6.454 6.396 6.182
+8192     6.606 6.532 6.482 6.478 6.176
+16384    6.522 6.556 6.486 6.510 6.146
+</code></pre>
+<p>综合来看，<code>R=1</code> 搭配 <code>XBLOCK=8192</code> 取得了最高的 <code>6.606 TB/s</code> 带宽。实际工程中，可以根据需要在更大范围内对这类参数执行自动调优（Autotune）。</p>
+<hr>
+<h2 id="三二维张量与-slicelayout合并访存转置退化与非连续拷贝">三、二维张量与 <code>SliceLayout</code>：合并访存、转置退化与非连续拷贝</h2>
+<p>对于高维张量，选错布局的代价要严苛得多，因为高维张量很容易以非连续步幅方式被访问。我们通过 <strong>2D <code>memcpy</code></strong> 来展示这一点。</p>
+<h3 id="31-slicelayout-的构造与零开销广播机制">3.1 <code>SliceLayout</code> 的构造与零开销广播机制</h3>
+<p>对带步幅（Strided）的 2D 张量进行索引时，我们通常先分别构造行方向与列方向的 1D 偏移量，再乘以各自步幅，最后通过广播相加组合成 2D 偏移矩阵。最终的 2D 偏移矩阵拥有一个 2D <code>BlockedLayout</code>，而用于构造它的两个 1D 偏移向量则必须采用对应的 <strong><code>SliceLayout</code></strong>：</p>
+<pre><code class="hljs language-python">gl.SliceLayout(dim=<span class="hljs-number">1</span>, parent=layout)
+</code></pre>
+<p><code>SliceLayout</code> 是通过从父布局（<code>parent</code>）中<strong>丢弃指定维度 <code>dim</code></strong> 而得到的降维布局。以前文的 2D <code>BlockedLayout</code> 为例：</p>
+<pre><code class="hljs language-python">layout = gl.BlockedLayout(
+    size_per_thread=[<span class="hljs-number">2</span>, <span class="hljs-number">4</span>],
+    threads_per_warp=[<span class="hljs-number">16</span>, <span class="hljs-number">2</span>],
+    warps_per_cta=[<span class="hljs-number">2</span>, <span class="hljs-number">2</span>],
+    order=[<span class="hljs-number">1</span>, <span class="hljs-number">0</span>],
+)
+</code></pre>
+<p>其原始 Warp 级二维元素映射为：</p>
+<pre><code class="hljs language-text">[[ T0:0,  T0:1,  T0:2,  T0:3,  T1:0,  T1:1,  T1:2,  T1:3],
+ [ T0:4,  T0:5,  T0:6,  T0:7,  T1:4,  T1:5,  T1:6,  T1:7],
+ [ T2:0,  T2:1,  T2:2,  T2:3,  T3:0,  T3:1,  T3:2,  T3:3],
+ [ T2:4,  T2:5,  T2:6,  T2:7,  T3:4,  T3:5,  T3:6,  T3:7],
+ ...
+ [T28:0, T28:1, T28:2, T28:3, T29:0, T29:1, T29:2, T29:3],
+ [T28:4, T28:5, T28:6, T28:7, T29:4, T29:5, T29:6, T29:7],
+ [T30:0, T30:1, T30:2, T30:3, T31:0, T31:1, T31:2, T31:3],
+ [T30:4, T30:5, T30:6, T30:7, T31:4, T31:5, T31:6, T31:7]]
+</code></pre>
+<p>沿 <code>dim=1</code> 构造 <code>SliceLayout</code> 的过程可分为两步：</p>
+<ol>
+<li><strong>沿被丢弃维度折叠（Collapse）</strong>：将每一行内所有元素的线程-寄存器归属合并到一起：</li>
+</ol>
+<pre><code class="hljs language-text">[  T0:0| T0:1| T0:2| T0:3| T1:0| T1:1| T1:2| T1:3,
+   T0:4| T0:5| T0:6| T0:7| T1:4| T1:5| T1:6| T1:7,
+   T2:0| T2:1| T2:2| T2:3| T3:0| T3:1| T3:2| T3:3,
+   T2:4| T2:5| T2:6| T2:7| T3:4| T3:5| T3:6| T3:7,
+ ...
+  T28:0|T28:1|T28:2|T28:3|T29:0|T29:1|T29:2|T29:3,
+  T28:4|T28:5|T28:6|T28:7|T29:4|T29:5|T29:6|T29:7,
+  T30:0|T30:1|T30:2|T30:3|T31:0|T31:1|T31:2|T31:3,
+  T30:4|T30:5|T30:6|T30:7|T31:4|T31:5|T31:6|T31:7]
+</code></pre>
+<ol start="2">
+<li><strong>消除单线程内的冗余寄存器映射</strong>：同一线程无需在多个寄存器中保存同一 1D 元素的副本，去重后重新编号为：</li>
+</ol>
+<pre><code class="hljs language-text">[  T0:0| T1:0,
+   T0:1| T1:1,
+   T2:0| T3:0,
+   T2:1| T3:1,
+ ...
+  T28:0|T29:0,
+  T28:1|T29:1,
+  T30:0|T31:0,
+  T30:1|T31:1]
+</code></pre>
+<p>这一布局也正是对上述 2D 张量沿 <code>dim=1</code> 执行<strong>归约（Reduction）</strong>后自然产生的结果布局——可以看到归约结果中的每一个元素都被广播保存在两个相邻线程（如 <code>T0</code> 与 <code>T1</code>）中。</p>
+<p>反之，当我们需要将 1D 张量扩展（<code>expand_dims</code> + <code>broadcast</code>）为 2D 张量时，只需让 1D 张量采用 <code>SliceLayout</code>，然后执行逆变换：在每个线程内将 1D 元素的逻辑引用复制到行内各位置直至填满目标尺寸。由于这一过程完全发生在<strong>虚拟寄存器（Virtual Registers）</strong>层面，因此在 Gluon 中基于 <code>SliceLayout</code> 的广播是<strong>零运行时代价（Zero-Cost）</strong>操作。</p>
+<h3 id="32-memcpy2dkernel-实现与正确性测试">3.2 <code>memcpy_2d_kernel</code> 实现与正确性测试</h3>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_2d_kernel</span>(<span class="hljs-params">in_ptr, out_ptr,  <span class="hljs-comment">#</span>
+                     xnumel, ynumel, xstride_in, ystride_in, xstride_out, ystride_out,  <span class="hljs-comment">#</span>
+                     layout: gl.constexpr, XBLOCK: gl.constexpr, YBLOCK: gl.constexpr</span>):
+    pid_x = gl.program_id(<span class="hljs-number">0</span>)
+    pid_y = gl.program_id(<span class="hljs-number">1</span>)
+
+    start_x = pid_x * XBLOCK
+    start_y = pid_y * YBLOCK
+    <span class="hljs-comment"># For the 1D indices, use a SliceLayout along the dimensions we will expand.</span>
+    indices_x = start_x + gl.arange(<span class="hljs-number">0</span>, XBLOCK, layout=gl.SliceLayout(dim=<span class="hljs-number">1</span>, parent=layout))
+    indices_y = start_y + gl.arange(<span class="hljs-number">0</span>, YBLOCK, layout=gl.SliceLayout(dim=<span class="hljs-number">0</span>, parent=layout))
+
+    <span class="hljs-comment"># expand_dims along the slice dimension returns a tensor with the parent</span>
+    <span class="hljs-comment"># layout, so this yields [XBLOCK, 1] and [1, YBLOCK] tensors with the same</span>
+    <span class="hljs-comment"># layout which can be broadcasted together to [XBLOCK, YBLOCK].</span>
+    in_offsets = xstride_in * indices_x[:, <span class="hljs-literal">None</span>] + ystride_in * indices_y[<span class="hljs-literal">None</span>, :]
+    out_offsets = xstride_out * indices_x[:, <span class="hljs-literal">None</span>] + ystride_out * indices_y[<span class="hljs-literal">None</span>, :]
+
+    <span class="hljs-comment"># Compute the mask the same way: select for indices along each dimension</span>
+    <span class="hljs-comment"># that are in bounds and broadcast them together.</span>
+    mask = (indices_x[:, <span class="hljs-literal">None</span>] &lt; xnumel) &amp; (indices_y[<span class="hljs-literal">None</span>, :] &lt; ynumel)
+
+    value = gl.load(in_ptr + in_offsets, mask=mask)
+    gl.store(out_ptr + out_offsets, value, mask=mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_2d_impl</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output, XBLOCK, YBLOCK, layout, num_warps</span>):
+    xnumel, ynumel = <span class="hljs-built_in">input</span>.shape
+    grid = (triton.cdiv(xnumel, XBLOCK), triton.cdiv(ynumel, YBLOCK))
+    <span class="hljs-comment"># Pass the strides of the input and output tensors into the kernel. The</span>
+    <span class="hljs-comment"># compiler will specialize the kernel if any of the strides are 1, which is</span>
+    <span class="hljs-comment"># common for the inner dimension of tensors.</span>
+    compiled_kernel = memcpy_2d_kernel[grid](  <span class="hljs-comment">#</span>
+        <span class="hljs-built_in">input</span>, output, xnumel, ynumel,  <span class="hljs-comment">#</span>
+        *<span class="hljs-built_in">input</span>.stride(), *output.stride(),  <span class="hljs-comment">#</span>
+        layout, XBLOCK, YBLOCK, num_warps=num_warps)
+    <span class="hljs-keyword">return</span> compiled_kernel
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;XBLOCK, YBLOCK&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">128</span>, <span class="hljs-number">256</span></span>), (<span class="hljs-params"><span class="hljs-number">256</span>, <span class="hljs-number">128</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel, ynumel&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">100</span>, <span class="hljs-number">2000</span></span>), (<span class="hljs-params"><span class="hljs-number">1000</span>, <span class="hljs-number">200</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;transposed&quot;</span>, [<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;num_warps&quot;</span>, [<span class="hljs-number">4</span>]</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_memcpy_2d</span>(<span class="hljs-params">XBLOCK, YBLOCK, xnumel, ynumel, transposed, num_warps</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    <span class="hljs-built_in">input</span> = torch.randn((xnumel, ynumel), device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+    <span class="hljs-comment"># Transposing the tensor makes it non-contiguous along the inner dimension.</span>
+    <span class="hljs-built_in">input</span> = <span class="hljs-built_in">input</span>.T <span class="hljs-keyword">if</span> transposed <span class="hljs-keyword">else</span> <span class="hljs-built_in">input</span>
+    output = output.T <span class="hljs-keyword">if</span> transposed <span class="hljs-keyword">else</span> output
+    layout = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, num_warps], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    memcpy_2d_impl(<span class="hljs-built_in">input</span>, output, XBLOCK, YBLOCK, layout, num_warps=num_warps)
+    torch.testing.assert_close(<span class="hljs-built_in">input</span>, output, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<p><strong>代码注释要点</strong>：</p>
+<ul>
+<li>对 <code>indices_x</code>（沿 <code>dim=1</code> 切片）执行 <code>[:, None]</code> 扩展维度后，其布局自动还原为父布局 <code>layout</code>，形状为 <code>[XBLOCK, 1]</code>；同理 <code>indices_y[None, :]</code> 也还原为相同的父布局 <code>layout</code>，形状为 <code>[1, YBLOCK]</code>。两者拥有完全一致的布局，因而可直接无损广播相加得到 <code>[XBLOCK, YBLOCK]</code> 的偏移矩阵与边界掩码 <code>mask</code>。</li>
+<li>将输入和输出的各维步幅显式传入内核后，若某维度步幅等于 <code>1</code>（内层连续维度的常见情形），Triton/Gluon 编译器会自动触发 <code>stride == 1</code> 的编译期特化（Specialization），消除乘法指令。</li>
+</ul>
+<h3 id="33-2d-布局选择与转置导致的性能骤降及修复">3.3 2D 布局选择与转置导致的性能骤降及修复</h3>
+<p>基于我们在 1D 实验中得到的结论，无需盲目自动调优，我们可以直接选取已知高效的布局：假设 2D 张量底层是连续内存块，通过设置 <code>XBLOCK=1</code>、<code>YBLOCK=2048</code> 与 <code>BlockedLayout([1, 1], [1, 32], [1, 4], [1, 0])</code>，使每个程序实例处理一个行向量，行为等价于 1D 中的 <code>R=1</code> 布局。</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># Instead of autotuning, we should just pick the layout we know will work based</span>
+<span class="hljs-comment"># based on our findings in 1D. Assuming the 2D tensor is just a contiguous</span>
+<span class="hljs-comment"># memory block underneath, we can try to reduce the 2D memcpy into a 1D memcpy.</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_memcpy_2d</span>(<span class="hljs-params">impl, transposed=<span class="hljs-literal">False</span></span>):
+    <span class="hljs-comment"># 8 GB tensor, but spread across 2 dimensions.</span>
+    xnumel = <span class="hljs-number">32</span> * <span class="hljs-number">1024</span>
+    ynumel = <span class="hljs-number">64</span> * <span class="hljs-number">1024</span>
+    <span class="hljs-built_in">input</span> = torch.randn((xnumel, ynumel), device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+    <span class="hljs-built_in">input</span> = <span class="hljs-built_in">input</span>.T <span class="hljs-keyword">if</span> transposed <span class="hljs-keyword">else</span> <span class="hljs-built_in">input</span>
+    output = output.T <span class="hljs-keyword">if</span> transposed <span class="hljs-keyword">else</span> output
+    <span class="hljs-keyword">return</span> bench_memcpy_impl(<span class="hljs-built_in">input</span>, output, impl)
+
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># Choosing XBLOCK=1 means each program will process a row vector, and we can</span>
+<span class="hljs-comment"># pick a blocked layout that behaves the same as the R=1 layout does in 1D.</span>
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;memcpy_2d_layout&quot;</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Benchmarking 2D memcpy&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;======================&quot;</span>)
+    XBLOCK = <span class="hljs-number">1</span>
+    YBLOCK = <span class="hljs-number">2048</span>
+    layout = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    impl = partial(memcpy_2d_impl, XBLOCK=XBLOCK, YBLOCK=YBLOCK, layout=layout, num_warps=<span class="hljs-number">4</span>)
+    _, throughput = bench_memcpy_2d(impl)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Throughput: <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+</code></pre>
+<p>该配置测得 <strong><code>6.260 TB/s</code></strong>，比 1D <code>memcpy</code> 慢约 5%（部分源于更复杂的二维索引算术等因素）。然而，我们的 2D 内核还面临一个更严重的问题：<strong>最优布局强依赖于全局内存中张量的实际排布</strong>。当我们把输入（及输出）转置（<code>transposed=True</code>）时：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;memcpy_2d_layout&quot;</span>):
+    _, throughput = bench_memcpy_2d(impl, transposed=<span class="hljs-literal">True</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Transposed throughput: <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+</code></pre>
+<p>性能断崖式跌落至 <strong><code>0.774 TB/s</code></strong>！原因在于张量转置后，内层维度（<code>dim=1</code>）不再连续，Warp 内 32 个相邻线程的访存地址跨度极大，<strong>完全丧失合并访存（No Coalescing）</strong>。只需将分块尺寸与布局同步转置为 <code>XBLOCK=2048, YBLOCK=1</code> 与 <code>BlockedLayout([1, 1], [32, 1], [4, 1], [0, 1])</code>，性能立即恢复：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;memcpy_2d_layout&quot;</span>):
+    layout = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">1</span>])
+    impl = partial(memcpy_2d_impl, XBLOCK=<span class="hljs-number">2048</span>, YBLOCK=<span class="hljs-number">1</span>, layout=layout, num_warps=<span class="hljs-number">4</span>)
+    _, throughput = bench_memcpy_2d(impl, transposed=<span class="hljs-literal">True</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Fixed throughput: <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>修复后的吞吐量达到 <strong><code>6.590 TB/s</code></strong>，甚至略高于 1D <code>memcpy</code>！</p>
+<p><strong>为何在相同单程序访存模式下，转置与非转置版本仍存在性能差异（6.590 vs 6.260 TB/s）？</strong>
+在两种配对情形下，单个程序实例访问全局内存的模式完全一致；吞吐量差异源自 <strong>2D Grid 中程序块在 GPU 上的硬件调度顺序</strong>，进而影响了数据访问局部性（Data Locality）。即便每个程序块访问互不重叠的独立数据，GPU 缓存层次结构中的诸多硬件机制仍然偏好空间局部性——例如虚拟地址翻译表缓存（<strong>TLB</strong>），以及 H100/Blackwell 上划分为多个互联分区的 <strong>L2 Cache</strong> 架构。在后续教程（Gluon 07）中，我们将深入探索持久内核（Persistent Kernels）如何精细掌控块调度顺序以进一步压榨性能。</p>
+<h3 id="34-2d-memcpy-的核心优势非连续张量拷贝对比-torchtensorcontiguous">3.4 2D <code>memcpy</code> 的核心优势：非连续张量拷贝（对比 <code>torch.Tensor.contiguous</code>）</h3>
+<p>1D <code>memcpy</code> 虽然性能更稳定，但仅当输入<strong>和</strong>输出均为连续内存视图时才适用；2D <code>memcpy</code> 的真正威力体现在处理<strong>非连续（Non-Contiguous）或特殊步幅视图</strong>张量。例如，我们对一个 8 GB 张量隔行切片（<code>input[::2]</code>）并将其拷贝至连续输出张量——这在语义上等价于 PyTorch 的 <code>input.contiguous()</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;memcpy_2d_contig&quot;</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Non-contiguous memcpy&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=====================&quot;</span>)
+    <span class="hljs-comment"># 8 GB tensor.</span>
+    xnumel = <span class="hljs-number">32</span> * <span class="hljs-number">1024</span>
+    ynumel = <span class="hljs-number">64</span> * <span class="hljs-number">1024</span>
+    <span class="hljs-built_in">input</span> = torch.randn((xnumel, ynumel), device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    <span class="hljs-comment"># Take a view over every other row.</span>
+    <span class="hljs-built_in">input</span> = <span class="hljs-built_in">input</span>[::<span class="hljs-number">2</span>]
+    output = torch.empty_like(<span class="hljs-built_in">input</span>)
+    <span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">input</span>.is_contiguous() <span class="hljs-keyword">and</span> output.is_contiguous()
+
+    <span class="hljs-comment"># Benchmark 2D memcpy.</span>
+    layout = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    impl = partial(memcpy_2d_impl, XBLOCK=<span class="hljs-number">1</span>, YBLOCK=<span class="hljs-number">2048</span>, layout=layout, num_warps=<span class="hljs-number">4</span>)
+    _, throughput = bench_memcpy_impl(<span class="hljs-built_in">input</span>, output, impl)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;2D memcpy: <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+
+    <span class="hljs-comment"># Benchmark PyTorch contiguous.</span>
+    fn = <span class="hljs-keyword">lambda</span>: <span class="hljs-built_in">input</span>.contiguous()
+    ms = triton.testing.do_bench(fn)
+    throughput = get_throughput(<span class="hljs-built_in">input</span>, ms)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;torch.Tensor.contiguous: <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+
+    <span class="hljs-comment"># We can eke out even more performance by using the transposed &quot;trick&quot;.</span>
+    layout = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">1</span>])
+    impl = partial(memcpy_2d_impl, XBLOCK=<span class="hljs-number">2048</span>, YBLOCK=<span class="hljs-number">1</span>, layout=layout, num_warps=<span class="hljs-number">4</span>)
+    _, throughput = bench_memcpy_impl(<span class="hljs-built_in">input</span>.T, output.T, impl)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;2D memcpy (transposed): <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+    <span class="hljs-built_in">print</span>()
+</code></pre>
+<p>GB200 实测结果如下：</p>
+<pre><code class="hljs language-text">2D memcpy: 6.258 TB/s
+torch.Tensor.contiguous: 2.946 TB/s
+2D memcpy (transposed): 6.398 TB/s
+</code></pre>
+<p>即使输入张量具有非连续步幅，我们的 2D <code>memcpy</code> 依然保持接近硬件带宽极限的高吞吐量，比 PyTorch 原生 <code>contiguous()</code> 快 <strong>2 倍以上</strong>；结合前述“转置调度技巧”（对 <code>input.T, output.T</code> 使用列优先布局与 2D 网格调度），还能进一步提升至 <code>6.398 TB/s</code>。</p>
+<hr>
+<h2 id="四异构输入输出布局与-glconvertlayout">四、异构输入/输出布局与 <code>gl.convert_layout</code></h2>
+<p>如果输入张量与输出张量在全局内存中具有<strong>相反的内存布局</strong>（即一个沿 <code>dim=1</code> 连续、另一个沿 <code>dim=0</code> 连续，实质上执行矩阵转置拷贝），情况会如何？</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;memcpy_2d_inout&quot;</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;2D memcpy in/out layouts&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=========================&quot;</span>)
+
+    <span class="hljs-comment"># Input is contiguous along dim 1.</span>
+    <span class="hljs-built_in">input</span> = torch.randn((<span class="hljs-number">32</span> * <span class="hljs-number">1024</span>, <span class="hljs-number">32</span> * <span class="hljs-number">1024</span>), device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+    <span class="hljs-comment"># Output is contiguous along dim 0.</span>
+    output = torch.empty((<span class="hljs-built_in">input</span>.shape[<span class="hljs-number">1</span>], <span class="hljs-built_in">input</span>.shape[<span class="hljs-number">0</span>]), device=<span class="hljs-string">&quot;cuda&quot;</span>).T
+
+    <span class="hljs-comment"># order=[1, 0]</span>
+    layout = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    impl = partial(memcpy_2d_impl, XBLOCK=<span class="hljs-number">1</span>, YBLOCK=<span class="hljs-number">2048</span>, layout=layout, num_warps=<span class="hljs-number">4</span>)
+    _, throughput = bench_memcpy_impl(<span class="hljs-built_in">input</span>, output, impl)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;2D memcpy (order=[1, 0]): <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+
+    <span class="hljs-comment"># order=[0, 1]</span>
+    layout = gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">1</span>])
+    impl = partial(memcpy_2d_impl, XBLOCK=<span class="hljs-number">2048</span>, YBLOCK=<span class="hljs-number">1</span>, layout=layout, num_warps=<span class="hljs-number">4</span>)
+    _, throughput = bench_memcpy_impl(<span class="hljs-built_in">input</span>, output, impl)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;2D memcpy (order=[0, 1]): <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+</code></pre>
+<p>此时无论选择哪一种单一布局，读和写中必有一侧完全无法合并访存，性能极其惨淡：</p>
+<pre><code class="hljs language-text">2D memcpy (order=[1, 0]): 0.978 TB/s
+2D memcpy (order=[0, 1]): 1.674 TB/s
+</code></pre>
+<h3 id="41-独立推导输入输出布局并执行片上布局转换">4.1 独立推导输入/输出布局并执行片上布局转换</h3>
+<p>解决方案是为 <code>gl.load</code> 和 <code>gl.store</code> 分别使用与各自全局张量步幅相匹配的独立布局：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">get_layout_for_gmem_access</span>(<span class="hljs-params">tensor, num_warps</span>):
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(tensor.shape) == <span class="hljs-number">1</span>:
+        <span class="hljs-keyword">return</span> gl.BlockedLayout([<span class="hljs-number">1</span>], [<span class="hljs-number">32</span>], [num_warps], [<span class="hljs-number">0</span>])
+
+    <span class="hljs-keyword">assert</span> <span class="hljs-built_in">len</span>(tensor.shape) == <span class="hljs-number">2</span>, <span class="hljs-string">&quot;only 1D and 2D tensors are supported&quot;</span>
+    <span class="hljs-keyword">assert</span> <span class="hljs-number">1</span> <span class="hljs-keyword">in</span> tensor.stride(), <span class="hljs-string">&quot;expected at least 1 contiguous dimension&quot;</span>
+    <span class="hljs-keyword">if</span> tensor.stride(<span class="hljs-number">1</span>) == <span class="hljs-number">1</span>:
+        <span class="hljs-keyword">return</span> gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, num_warps], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">return</span> gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">1</span>], [num_warps, <span class="hljs-number">1</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">1</span>])
+</code></pre>
+<p>然而，这意味着从全局内存加载得到的 Gluon 张量所携带的布局（<code>layout_in</code>）与写出所需的布局（<code>layout_out</code>）不一致，因此必须在内核中显式执行<strong>布局转换（Layout Conversion）</strong>。</p>
+<p><strong>布局转换的性能代价与权衡</strong>：</p>
+<ul>
+<li>布局转换可能是开销较高的操作，因为它往往触发跨线程甚至跨 Warp 的数据重排。</li>
+<li><strong>跨 Warp 的数据移动必须借助共享内存（Shared Memory, SMEM）中转</strong>，而共享内存是 GPU 上极为宝贵的片上资源。在布局转换中占用过多共享内存可能会降低 SM 占用率（Occupancy），并挤压最大软件流水线深度（Maximum Pipeline Depth）——我们将在下一篇教程（软件流水线与异步拷贝）中深入探讨这一点。</li>
+<li>尽管如此，在当前转置拷贝场景中，布局转换的开销无法避免，且<strong>远低于非合并全局内存访问带来的带宽灾难</strong>。同时，由于输入与输出分别沿不同维度进行合并访存，我们必须放弃 <code>1×2048</code> 这样的细长条分块，改用<strong>近正方形分块</strong>（如 <code>XBLOCK=128, YBLOCK=128</code>），确保行、列两个方向均具备足够的连续访存宽度。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_mask_and_offsets</span>(<span class="hljs-params">start_x, start_y, xnumel, ynumel, xstride, ystride,  <span class="hljs-comment">#</span>
+                         XBLOCK: gl.constexpr, YBLOCK: gl.constexpr, layout: gl.constexpr</span>):
+    indices_x = start_x + gl.arange(<span class="hljs-number">0</span>, XBLOCK, layout=gl.SliceLayout(dim=<span class="hljs-number">1</span>, parent=layout))
+    indices_y = start_y + gl.arange(<span class="hljs-number">0</span>, YBLOCK, layout=gl.SliceLayout(dim=<span class="hljs-number">0</span>, parent=layout))
+
+    mask = (indices_x[:, <span class="hljs-literal">None</span>] &lt; xnumel) &amp; (indices_y[<span class="hljs-literal">None</span>, :] &lt; ynumel)
+    offsets = xstride * indices_x[:, <span class="hljs-literal">None</span>] + ystride * indices_y[<span class="hljs-literal">None</span>, :]
+    <span class="hljs-keyword">return</span> mask, offsets
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_2d_inout_kernel</span>(<span class="hljs-params">in_ptr, out_ptr,  <span class="hljs-comment">#</span>
+                           xnumel, ynumel, xstride_in, ystride_in, xstride_out, ystride_out,  <span class="hljs-comment">#</span>
+                           layout_in: gl.constexpr, layout_out: gl.constexpr,  <span class="hljs-comment">#</span>
+                           XBLOCK: gl.constexpr, YBLOCK: gl.constexpr</span>):
+    pid_x = gl.program_id(<span class="hljs-number">0</span>)
+    pid_y = gl.program_id(<span class="hljs-number">1</span>)
+
+    start_x = pid_x * XBLOCK
+    start_y = pid_y * YBLOCK
+
+    <span class="hljs-comment"># We need two sets of indices and masks for each layout. If the layouts</span>
+    <span class="hljs-comment"># happen to be the same, the compiler will optimize away the extra code and</span>
+    <span class="hljs-comment"># layout conversion.</span>
+    mask_in, in_offsets = get_mask_and_offsets(start_x, start_y, xnumel, ynumel, xstride_in, ystride_in,  <span class="hljs-comment">#</span>
+                                               XBLOCK, YBLOCK, layout_in)
+    mask_out, out_offsets = get_mask_and_offsets(start_x, start_y, xnumel, ynumel, xstride_out, ystride_out,  <span class="hljs-comment">#</span>
+                                                 XBLOCK, YBLOCK, layout_out)
+
+    value = gl.load(in_ptr + in_offsets, mask=mask_in)
+
+    <span class="hljs-comment"># Use `gl.convert_layout` to perform layout conversions.</span>
+    value = gl.convert_layout(value, layout_out)
+
+    gl.store(out_ptr + out_offsets, value, mask=mask_out)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">memcpy_2d_inout</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>, output, num_warps=<span class="hljs-number">4</span></span>):
+    <span class="hljs-keyword">assert</span> <span class="hljs-built_in">input</span>.shape == output.shape, <span class="hljs-string">&quot;input and output must have the same shape&quot;</span>
+    XBLOCK = <span class="hljs-number">128</span>
+    YBLOCK = <span class="hljs-number">128</span>
+    layout_in = get_layout_for_gmem_access(<span class="hljs-built_in">input</span>, num_warps)
+    layout_out = get_layout_for_gmem_access(output, num_warps)
+    grid = (triton.cdiv(<span class="hljs-built_in">input</span>.shape[<span class="hljs-number">0</span>], XBLOCK), triton.cdiv(<span class="hljs-built_in">input</span>.shape[<span class="hljs-number">1</span>], YBLOCK))
+    <span class="hljs-keyword">return</span> memcpy_2d_inout_kernel[grid](  <span class="hljs-comment">#</span>
+        <span class="hljs-built_in">input</span>, output,  <span class="hljs-comment">#</span>
+        <span class="hljs-built_in">input</span>.shape[<span class="hljs-number">0</span>], <span class="hljs-built_in">input</span>.shape[<span class="hljs-number">1</span>],  <span class="hljs-comment">#</span>
+        *<span class="hljs-built_in">input</span>.stride(), *output.stride(),  <span class="hljs-comment">#</span>
+        layout_in, layout_out,  <span class="hljs-comment">#</span>
+        XBLOCK, YBLOCK, num_warps=num_warps)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;xnumel, ynumel&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">300</span>, <span class="hljs-number">400</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;transpose_in, transpose_out&quot;</span>, [(<span class="hljs-params"><span class="hljs-literal">True</span>, <span class="hljs-literal">False</span></span>), (<span class="hljs-params"><span class="hljs-literal">False</span>, <span class="hljs-literal">True</span></span>)]</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_memcpy_2d_inout</span>(<span class="hljs-params">xnumel, ynumel, transpose_in, transpose_out</span>):
+    torch.manual_seed(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">if</span> transpose_in:
+        <span class="hljs-built_in">input</span> = torch.randn((ynumel, xnumel), device=<span class="hljs-string">&quot;cuda&quot;</span>).T
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-built_in">input</span> = torch.randn((xnumel, ynumel), device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    <span class="hljs-keyword">if</span> transpose_out:
+        output = torch.empty((ynumel, xnumel), device=<span class="hljs-string">&quot;cuda&quot;</span>).T
+    <span class="hljs-keyword">else</span>:
+        output = torch.empty((xnumel, ynumel), device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    memcpy_2d_inout(<span class="hljs-built_in">input</span>, output)
+    torch.testing.assert_close(<span class="hljs-built_in">input</span>, output, atol=<span class="hljs-number">0</span>, rtol=<span class="hljs-number">0</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> _enabled(<span class="hljs-string">&quot;memcpy_2d_inout&quot;</span>):
+    _, throughput = bench_memcpy_impl(<span class="hljs-built_in">input</span>, output, memcpy_2d_inout)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;2D memcpy (in/out layouts): <span class="hljs-subst">{throughput:<span class="hljs-number">.3</span>f}</span> TB/s&quot;</span>)
+</code></pre>
+<p><strong>代码注释要点</strong>：内核为输入与输出分别计算两套 <code>mask</code> 与 <code>offsets</code>，并通过 <code>gl.convert_layout(value, layout_out)</code> 在加载与写回之间完成布局转换；如果运行时传入的 <code>layout_in</code> 与 <code>layout_out</code> 恰好相同，编译器会自动优化消除冗余索引计算与布局转换。</p>
+<p>在 GB200 上实测该双布局转置拷贝内核，吞吐量大幅跃升至 <strong><code>4.814 TB/s</code></strong>（相比单一布局的 <code>0.978 TB/s</code> 提升近 <strong>5 倍</strong>）：</p>
+<pre><code class="hljs language-text">2D memcpy (in/out layouts): 4.814 TB/s
+</code></pre>
+<p>注意，此时整体吞吐量（<code>4.814 TB/s</code> 对比纯拷贝的 <code>~6.5 TB/s</code>）中已包含了片上布局转换的显式同步与中转开销。在后续教程中，我们将学习如何借助异步拷贝与软件流水线隐藏这一开销。</p>
+<hr>
+<h2 id="五布局的更多性能影响与线性布局linear-layouts">五、布局的更多性能影响与线性布局（Linear Layouts）</h2>
+<p>除了全局内存合并访问外，布局还在以下多个关键维度深刻影响 GPU 内核性能：</p>
+<h3 id="51-归约扫描与-gather-中的跨线程通信">5.1 归约、扫描与 Gather 中的跨线程通信</h3>
+<p>任何可能需要跨线程或跨 Warp 通信的操作——例如归约（Reduction）、前缀扫描（Scan）、聚集（Gather）乃至布局转换本身——若能选择合适的输入布局以减少通信量，执行效率都会显著提升。</p>
+<p>假设我们需要对一个 <code>128x128xf32</code> 张量沿内层维度（行内）执行归约：</p>
+<ul>
+<li>
+<p><strong>方案 A（全局内存加载常用布局）</strong>：</p>
+<pre><code class="hljs language-python">gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">32</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+</code></pre>
+<p>在此布局下，同一行内的 128 个元素分散在 4 个 Warp 的全部 128 个不同线程中。编译器必须先在每个 Warp 内部生成<strong>蝶形洗牌指令（Butterfly Shuffles）</strong>完成 32 线程归约，再选出一个 Leader Warp 通过<strong>共享内存</strong>把每行剩余的 4 个部分和规约合并。</p>
+</li>
+<li>
+<p><strong>方案 B（线程独占行布局）</strong>：</p>
+<pre><code class="hljs language-python">gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">128</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">1</span>])
+</code></pre>
+<p>在此布局下，128 个线程中的每个线程恰好独占张量的完整一行，因此行内归约完全在线程本地寄存器内完成，<strong>无需任何跨线程通信</strong>。</p>
+</li>
+</ul>
+<p><strong>工程权衡准则</strong>：与全局内存访存不同，Gluon/Triton 编译器本身已经非常擅长针对任意输入布局生成高效的归约或扫描代码；因此，为了归约而先执行一次显式 <code>gl.convert_layout</code> 通常反而得不偿失（布局转换本身代价更高）。但在多种候选布局拥有相同上游代价时，应优先选择对归约更友好的布局。</p>
+<h3 id="52-共享内存读写与-bank-conflict">5.2 共享内存读写与 Bank Conflict</h3>
+<p>对共享内存（Shared Memory）的读写性能<strong>同时受共享内存布局（SMEM Layout）与张量寄存器布局（Register Layout）的双重影响</strong>。这是因为共享内存按固定宽度的 <strong>Bank（存储体，NVIDIA GPU 为 32 个 4 字节 Bank）</strong>组织，每个周期每个 Bank 仅能为同一 Warp 服务一个地址请求。尽管编译器会尽量生成低冲突代码，但最终的 <strong>Bank Conflict 次数</strong>依然从根本上受制于所选的共享内存与寄存器布局（后续教程将详细介绍通过 <code>SwizzledSharedLayout</code> 与 <code>NVMMASharedLayout</code> 彻底消除 Bank Conflict）。</p>
+<h3 id="53-非规范表示与-asserttrivialtrue">5.3 非规范表示与 <code>assert_trivial=True</code></h3>
+<p>在 Gluon 中，布局<strong>没有唯一的规范表示（No Canonical Layout Representation）</strong>——多种语法形式不同的布局可以表达完全相同的张量元素映射。例如，以下两个布局在数学上完全等价：</p>
+<pre><code class="hljs language-python">gl.BlockedLayout([<span class="hljs-number">1</span>], [<span class="hljs-number">32</span>], [<span class="hljs-number">4</span>], [<span class="hljs-number">0</span>])
+gl.SliceLayout(<span class="hljs-number">1</span>, gl.BlockedLayout([<span class="hljs-number">1</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>]))
+</code></pre>
+<p>当你确信两个布局完全等价，或者转换过程至多只需要在单线程内部重排寄存器（即编译期重命名，<strong>零硬件运行代价</strong>）时，可以传入 <code>assert_trivial=True</code> 让编译器进行静态校验，防止意外引入昂贵的跨线程/共享内存开销：</p>
+<pre><code class="hljs language-python">gl.convert_layout(x, layout, assert_trivial=<span class="hljs-literal">True</span>)
+</code></pre>
+<h3 id="54-统一底层数学模型distributedlinearlayout线性布局">5.4 统一底层数学模型：<code>DistributedLinearLayout</code>（线性布局）</h3>
+<p>尽管 Gluon 的高层布局没有单一规范语法，但<strong>所有 Gluon 布局都可以统一表示为线性布局（Linear Layouts）</strong>。线性布局是 Gluon 中表达能力最强、最通用的布局表示形式——它能够表达零运行时代价的 <code>split</code>、<code>join</code>、<code>reshape</code> 与 <code>permute</code> 等复杂张量变换（但由于相对底层、抽象度高，日常编写中较少直接手写）。</p>
+<p>关于线性布局的数据结构与数学理论，请参阅 Triton 源码 <code>include/triton/Tools/LinearLayout.h</code> 以及配套论文 <a href="https://arxiv.org/abs/2505.23819">Linear Layouts: Robust Code Generation of Efficient Tensor Computation Using $\mathbb{F}_2$（arXiv:2505.23819）</a>。</p>
+<p>上述两个等价布局所对应的线性布局表示为：</p>
+<pre><code class="hljs language-python">gl.DistributedLinearLayout(
+    reg_bases=[],
+    lane_bases=[[<span class="hljs-number">1</span>], [<span class="hljs-number">2</span>], [<span class="hljs-number">4</span>], [<span class="hljs-number">8</span>], [<span class="hljs-number">16</span>]],
+    warp_bases=[[<span class="hljs-number">32</span>], [<span class="hljs-number">64</span>]],
+    block_bases=[],
+    shape=[<span class="hljs-number">128</span>],
+)
+</code></pre>
+<p>可以看出，该线性布局本质上是作用在一维张量索引比特位上的一个 <strong>$7 \times 7$ 单位矩阵</strong>：索引的低 5 位（$2^0 \dots 2^4 = 1, 2, 4, 8, 16$）直接映射为 <code>lane</code> 编号，高 2 位（$2^5, 2^6 = 32, 64$）直接映射为 <code>warp</code> 编号。</p>
+<p>线性布局极为强大，它可以与高维张量（如 5D 或 7D 张量）及 <code>reshape</code> 变换协同使用，在保持全局内存合并加载的同时，在内核内部实现零拷贝的复杂数据重排。</p>
+<hr>
+<h2 id="六本教程核心要点main-takeaways与后续布局速查">六、本教程核心要点（Main Takeaways）与后续布局速查</h2>
+<p>本教程的核心总结如下：</p>
+<ol>
+<li><strong>显式布局管理</strong>：Gluon 要求显式管理张量布局，并提供了多种面向不同硬件操作与内存层级的布局类型。</li>
+<li><strong>决定性的性能影响</strong>：布局对内核性能的影响极为显著（有时可达数倍乃至数量级差距），它直接左右全局内存合并效率、SASS 屏障重叠度、共享内存 Bank Conflict 以及跨线程/跨 Warp 通信开销。</li>
+<li><strong>灵活且高性能的抽象武器</strong>：深入掌握布局体系（包括底层的线性布局模型），是编写兼具灵活性与极致硬件利用率 GPU 内核的关键基石。</li>
+</ol>
+<blockquote>
+<p><strong>延伸索引（后续 Gluon 教程中的专用布局衔接）</strong>：本篇重点实战了 <code>BlockedLayout</code>、<code>SliceLayout</code>、<code>gl.convert_layout</code> 与 <code>DistributedLinearLayout</code>；在后续教程（Gluon 03–06）中，你还将结合异步拷贝与 Tensor Core 进一步使用以下硬件专用布局（详见本节<a href="../guide/gluon-02-layouts/">交互精学版</a>的数学推导）：</p>
+<ul>
+<li><strong><code>SwizzledSharedLayout(vec, per_phase, max_phase, order)</code></strong>（Gluon 03 <code>cp.async</code>）：通过行号异或（XOR）扰动消除共享内存 32-Bank Conflict。</li>
+<li><strong><code>NVMMASharedLayout(swizzle_byte_width, element_bitwidth, rank)</code></strong>（Gluon 04 TMA / Gluon 05 WGMMA / Gluon 06 <code>tcgen05</code>）：匹配 Hopper/Blackwell 硬件 TMA 描述符与张量核 32B/64B/128B 交错共享内存格式。</li>
+<li><strong><code>DotOperandLayout</code> &amp; <code>NVMMADistributedLayout</code></strong>（Gluon 05 WGMMA）：描述 Tensor Core 矩阵乘输入操作数片段（Operand Fragment）与累加器在寄存器堆中的精确分布。</li>
+</ul>
+</blockquote>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-01-intro/"><span class="pager-dir">← 上一节 (G01)</span><span class="pager-title">G01 Gluon 底层方言导论</span></a>
+        <a class="pager-card next" href="../gluon-03-async-copy/"><span class="pager-dir">下一节 (G03) →</span><span class="pager-title">G03 cp.async 异步拷贝流水线</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一张量布局基础与-blockedlayout">一、张量布局基础与 BlockedLayout</a></li><li class="toc-h3"><a href="#11-线程级子块sizeperthread与-order">1.1 线程级子块（size_per_thread）与 order</a></li><li class="toc-h3"><a href="#12-warp-级子块threadsperwarp与-cta-级子块warpspercta">1.2 Warp 级子块（threads_per_warp）与 CTA 级子块（warps_per_cta）</a></li><li class="toc-h3"><a href="#13-张量形状与块形状不匹配分块tiling与广播broadcasting">1.3 张量形状与块形状不匹配：分块（Tiling）与广播（Broadcasting）</a></li><li class="toc-h3"><a href="#14-gluon-布局家族概览">1.4 Gluon 布局家族概览</a></li><li class="toc-h2"><a href="#二一维-memcpy1d-内核与布局性能剖析">二、一维 memcpy_1d 内核与布局性能剖析</a></li><li class="toc-h3"><a href="#21-模块导入与分段运行控制">2.1 模块导入与分段运行控制</a></li><li class="toc-h3"><a href="#22-参数化布局的-memcpy1dkernel">2.2 参数化布局的 memcpy_1d_kernel</a></li><li class="toc-h3"><a href="#23-一维布局空间与吞吐量基准框架">2.3 一维布局空间与吞吐量基准框架</a></li><li class="toc-h3"><a href="#24-r-与显存带宽吞吐量的关系及-sass-级剖析">2.4 R 与显存带宽吞吐量的关系及 SASS 级剖析</a></li><li class="toc-h2"><a href="#三二维张量与-slicelayout合并访存转置退化与非连续拷贝">三、二维张量与 SliceLayout：合并访存、转置退化与非连续拷贝</a></li><li class="toc-h3"><a href="#31-slicelayout-的构造与零开销广播机制">3.1 SliceLayout 的构造与零开销广播机制</a></li><li class="toc-h3"><a href="#32-memcpy2dkernel-实现与正确性测试">3.2 memcpy_2d_kernel 实现与正确性测试</a></li><li class="toc-h3"><a href="#33-2d-布局选择与转置导致的性能骤降及修复">3.3 2D 布局选择与转置导致的性能骤降及修复</a></li><li class="toc-h3"><a href="#34-2d-memcpy-的核心优势非连续张量拷贝对比-torchtensorcontiguous">3.4 2D memcpy 的核心优势：非连续张量拷贝（对比 torch.Tensor.contiguous）</a></li><li class="toc-h2"><a href="#四异构输入输出布局与-glconvertlayout">四、异构输入/输出布局与 gl.convert_layout</a></li><li class="toc-h3"><a href="#41-独立推导输入输出布局并执行片上布局转换">4.1 独立推导输入/输出布局并执行片上布局转换</a></li><li class="toc-h2"><a href="#五布局的更多性能影响与线性布局linear-layouts">五、布局的更多性能影响与线性布局（Linear Layouts）</a></li><li class="toc-h3"><a href="#51-归约扫描与-gather-中的跨线程通信">5.1 归约、扫描与 Gather 中的跨线程通信</a></li><li class="toc-h3"><a href="#52-共享内存读写与-bank-conflict">5.2 共享内存读写与 Bank Conflict</a></li><li class="toc-h3"><a href="#53-非规范表示与-asserttrivialtrue">5.3 非规范表示与 assert_trivial=True</a></li><li class="toc-h3"><a href="#54-统一底层数学模型distributedlinearlayout线性布局">5.4 统一底层数学模型：DistributedLinearLayout（线性布局）</a></li><li class="toc-h2"><a href="#六本教程核心要点main-takeaways与后续布局速查">六、本教程核心要点（Main Takeaways）与后续布局速查</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

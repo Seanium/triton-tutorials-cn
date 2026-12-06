@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutorial 06：融合注意力（Fused FlashAttention-2 / Hopper FP8） · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="在线 Safe Softmax 重缩放、因果分块、Hopper TMA/Warp Specialization 与反向重计算" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/06-fused-attention/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link active" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">T06 · 源码精译版</div>
+        <h1 class="chapter-title">Tutorial 06：融合注意力（Fused FlashAttention-2 / Hopper FP8）</h1>
+        <p class="chapter-subtitle">在线 Safe Softmax 重缩放、因果分块、Hopper TMA/Warp Specialization 与反向重计算</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/06-fused-attention/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本教程提供由 Tri Dao 提出的 <strong>FlashAttention-2</strong> 算法（<a href="https://tridao.me/publications/flash2/flash2.pdf">FlashAttention-2 论文</a>）的官方 Triton 实现，完整覆盖前向与反向传播、因果掩码（Causal Mask）分段调度、FP8（<code>float8_e5m2</code>）支持，以及面向 NVIDIA Hopper（SM90）与 Blackwell（SM100）架构的张量内存加速器（TMA，<code>TensorDescriptor</code>）与 Warp Specialization 优化。</p>
+<blockquote>
+<p><strong>致谢（Credits）</strong>：OpenAI Kernel Team</p>
+<p><strong>扩展参考文献（Extra Credits）</strong>：</p>
+<ul>
+<li>原始 FlashAttention 论文：<a href="https://arxiv.org/abs/2205.14135">Dao et al., <em>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</em> (arXiv:2205.14135)</a></li>
+<li>内存高效注意力在线归约算法：<a href="https://arxiv.org/pdf/2112.05682v2.pdf">Rabe &amp; Staats, <em>Self-attention Does Not Need $O(n^2)$ Memory</em> (arXiv:2112.05682)</a></li>
+</ul>
+</blockquote>
+<hr>
+<h2 id="环境依赖与硬件架构检测">环境依赖与硬件架构检测</h2>
+<p>代码首先导入 <code>pytest</code>、<code>torch</code>、<code>triton</code> 与 <code>triton.tools.tensor_descriptor.TensorDescriptor</code>，并定义一组轻量级的运行时后端检测辅助函数，用于区分 CUDA 与 AMD HIP 后端，以及识别是否支持主机端 TMA 描述符（计算能力 $\ge 9$，即 Hopper SM90 及 Blackwell SM100）。</p>
+<pre><code class="hljs language-python"><span class="hljs-string">&quot;&quot;&quot;
+Fused Attention
+===============
+
+This is a Triton implementation of the Flash Attention v2 algorithm from Tri Dao (https://tridao.me/publications/flash2/flash2.pdf)
+
+Credits: OpenAI kernel team
+
+Extra Credits:
+
+* Original flash attention paper (https://arxiv.org/abs/2205.14135)
+* Rabe and Staats (https://arxiv.org/pdf/2112.05682v2.pdf)
+
+&quot;&quot;&quot;</span>
+
+<span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> os
+
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+<span class="hljs-keyword">from</span> triton.tools.tensor_descriptor <span class="hljs-keyword">import</span> TensorDescriptor
+
+DEVICE = triton.runtime.driver.active.get_active_torch_device()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hip</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;hip&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_cuda</span>():
+    <span class="hljs-keyword">return</span> triton.runtime.driver.active.get_current_target().backend == <span class="hljs-string">&quot;cuda&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">supports_host_descriptor</span>():
+    <span class="hljs-keyword">return</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">9</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_blackwell</span>():
+    <span class="hljs-keyword">return</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">10</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_hopper</span>():
+    <span class="hljs-keyword">return</span> is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">9</span>
+</code></pre>
+<hr>
+<h2 id="前向传播内循环attnfwdinner">前向传播内循环（<code>_attn_fwd_inner</code>）</h2>
+<p><code>_attn_fwd_inner</code> 负责在固定的 $Q$ 块（<code>[BLOCK_M, HEAD_DIM]</code>，全程驻留于片上 SRAM/寄存器）上，沿序列维度遍历 $K$、$V$ 分块，并执行 FlashAttention-2 的在线安全 Softmax（Online Safe Softmax）与输出累加器更新。</p>
+<p>该内循环包含以下关键设计要点：</p>
+<ol>
+<li><strong>按 <code>STAGE</code> 划分遍历区间</strong>：
+<ul>
+<li><code>STAGE == 1</code>（因果掩码的<strong>非对角带 off-band</strong>）：处理 $[0,\ \text{start\_m} \cdot \text{BLOCK\_M})$，完全位于下三角区域，无需执行任何掩码判断；</li>
+<li><code>STAGE == 2</code>（因果掩码的<strong>对角带 on-band</strong>）：处理 $[\text{start\_m} \cdot \text{BLOCK\_M},\ (\text{start\_m}+1) \cdot \text{BLOCK\_M})$，需要应用下三角因果掩码 <code>offs_m[:, None] &gt;= (start_n + offs_n[None, :])</code> 并将被遮蔽位置加上 <code>-1.0e6</code>；</li>
+<li>其他情况（<code>STAGE == 3</code>，即 <code>causal=False</code>）：无掩码地扫描全序列 $[0,\ N_{\text{CTX}})$。</li>
+</ul>
+</li>
+<li><strong>以 $2$ 为底的指数运算</strong>：使用 <code>tl.math.exp2</code> 替代自然指数 <code>exp</code>（外层已将 <code>qk_scale</code> 预乘 $1/\ln 2 \approx 1.44269504$），直接映射到 GPU 硬件超越函数单元（SFU）的单周期近似指令 <code>EX2</code>。</li>
+<li><strong>Blackwell Warp Specialization 累加器拆分</strong>：当处于非 Hopper 架构且启用 <code>warp_specialize</code>、同时 <code>BLOCK_M == 128</code> 且 <code>HEAD_DIM == 128</code> 时，将 <code>acc</code> 沿 <code>HEAD_DIM</code> 拆分为 <code>acc0</code>、<code>acc1</code> 两半分别乘以重缩放因子 <code>alpha[:, None]</code> 再合并，以优化寄存器/张量内存流水线调度。</li>
+<li><strong>FP8 转置 $V$ 加载</strong>：当 <code>dtype == tl.float8e5</code> 时，通过 <code>desc_v.load([off_hz * HEAD_DIM, start_n]).T</code> 加载预转置存储的 $V$（Hopper 的 FP8 矩阵乘不支持非转置右操作数；代码注释指出非转置 FP8 $V$ 仅在 Blackwell 上受支持）。</li>
+<li><strong>寄存器压力优化</strong>：将 <code>l_i</code> 与 <code>m_i</code> 的更新放置在循环末尾，缩短活跃变量的生命周期，降低寄存器占用。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_attn_fwd_inner</span>(<span class="hljs-params">acc, l_i, m_i, q,  <span class="hljs-comment">#</span>
+                    desc_k, desc_v,  <span class="hljs-comment">#</span>
+                    off_hz, dtype: tl.constexpr, start_m, qk_scale,  <span class="hljs-comment">#</span>
+                    BLOCK_M: tl.constexpr, HEAD_DIM: tl.constexpr, BLOCK_N: tl.constexpr,  <span class="hljs-comment">#</span>
+                    STAGE: tl.constexpr, offs_m: tl.constexpr, offs_n: tl.constexpr,  <span class="hljs-comment">#</span>
+                    N_CTX: tl.constexpr, warp_specialize: tl.constexpr, IS_HOPPER: tl.constexpr</span>):
+    <span class="hljs-comment"># range of values handled by this stage</span>
+    <span class="hljs-keyword">if</span> STAGE == <span class="hljs-number">1</span>:
+        lo, hi = <span class="hljs-number">0</span>, start_m * BLOCK_M
+    <span class="hljs-keyword">elif</span> STAGE == <span class="hljs-number">2</span>:
+        lo, hi = start_m * BLOCK_M, (start_m + <span class="hljs-number">1</span>) * BLOCK_M
+        lo = tl.multiple_of(lo, BLOCK_M)
+    <span class="hljs-comment"># causal = False</span>
+    <span class="hljs-keyword">else</span>:
+        lo, hi = <span class="hljs-number">0</span>, N_CTX
+    offset_y = off_hz * N_CTX
+    offsetk_y = offset_y + lo
+    offsetv_y = offset_y + lo
+    <span class="hljs-comment"># loop over k, v and update accumulator</span>
+    <span class="hljs-keyword">for</span> start_n <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(lo, hi, BLOCK_N, warp_specialize=warp_specialize):
+        start_n = tl.multiple_of(start_n, BLOCK_N)
+        <span class="hljs-comment"># -- compute qk ----</span>
+        k = desc_k.load([offsetk_y, <span class="hljs-number">0</span>]).T
+        qk = tl.dot(q, k)
+        <span class="hljs-keyword">if</span> STAGE == <span class="hljs-number">2</span>:
+            mask = offs_m[:, <span class="hljs-literal">None</span>] &gt;= (start_n + offs_n[<span class="hljs-literal">None</span>, :])
+            qk = qk * qk_scale + tl.where(mask, <span class="hljs-number">0</span>, -<span class="hljs-number">1.0e6</span>)
+            m_ij = tl.maximum(m_i, tl.<span class="hljs-built_in">max</span>(qk, <span class="hljs-number">1</span>))
+            qk -= m_ij[:, <span class="hljs-literal">None</span>]
+        <span class="hljs-keyword">else</span>:
+            m_ij = tl.maximum(m_i, tl.<span class="hljs-built_in">max</span>(qk, <span class="hljs-number">1</span>) * qk_scale)
+            qk = qk * qk_scale - m_ij[:, <span class="hljs-literal">None</span>]
+        p = tl.math.exp2(qk)
+        <span class="hljs-comment"># -- compute correction factor</span>
+        alpha = tl.math.exp2(m_i - m_ij)
+        l_ij = tl.<span class="hljs-built_in">sum</span>(p, <span class="hljs-number">1</span>)
+        <span class="hljs-comment"># -- update output accumulator --</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> IS_HOPPER <span class="hljs-keyword">and</span> warp_specialize <span class="hljs-keyword">and</span> BLOCK_M == <span class="hljs-number">128</span> <span class="hljs-keyword">and</span> HEAD_DIM == <span class="hljs-number">128</span>:
+            BM: tl.constexpr = acc.shape[<span class="hljs-number">0</span>]
+            BN: tl.constexpr = acc.shape[<span class="hljs-number">1</span>]
+            acc0, acc1 = acc.reshape([BM, <span class="hljs-number">2</span>, BN // <span class="hljs-number">2</span>]).permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>).split()
+            acc0 = acc0 * alpha[:, <span class="hljs-literal">None</span>]
+            acc1 = acc1 * alpha[:, <span class="hljs-literal">None</span>]
+            acc = tl.join(acc0, acc1).permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>).reshape([BM, BN])
+        <span class="hljs-keyword">else</span>:
+            acc = acc * alpha[:, <span class="hljs-literal">None</span>]
+        <span class="hljs-comment"># prepare p and v for the dot</span>
+        <span class="hljs-keyword">if</span> dtype == tl.float8e5:
+            v = desc_v.load([off_hz * HEAD_DIM, start_n]).T
+        <span class="hljs-keyword">else</span>:
+            v = desc_v.load([offsetv_y, <span class="hljs-number">0</span>])
+        p = p.to(dtype)
+        <span class="hljs-comment"># note that this non transposed v for FP8 is only supported on Blackwell</span>
+        acc = tl.dot(p, v, acc)
+        <span class="hljs-comment"># update m_i and l_i</span>
+        <span class="hljs-comment"># place this at the end of the loop to reduce register pressure</span>
+        l_i = l_i * alpha + l_ij
+        m_i = m_ij
+        offsetk_y += BLOCK_N
+        offsetv_y += BLOCK_N
+    <span class="hljs-keyword">return</span> acc, l_i, m_i
+</code></pre>
+<hr>
+<h2 id="主机端-tma-描述符钩子与自动调优配置">主机端 TMA 描述符钩子与自动调优配置</h2>
+<p>当使用主机端 <code>TensorDescriptor</code>（TMA 描述符）配合 <code>@triton.autotune</code> 时，描述符必须在核函数启动前就知道当前候选配置选定的 <code>BLOCK_M</code> 与 <code>BLOCK_N</code>。为此，官方代码引入了以下配套机制：</p>
+<ul>
+<li><strong><code>_host_descriptor_pre_hook</code></strong>：在每次 Autotune 配置执行前触发，将 <code>desc_q</code>、<code>desc_v</code>（按 <code>FP8_OUTPUT</code> 区分 <code>[HEAD_DIM, BLOCK_N]</code> 与 <code>[BLOCK_N, HEAD_DIM]</code>）、<code>desc_k</code> 与 <code>desc_o</code> 的 <code>block_shape</code> 原地更新为当前配置的分块尺寸；</li>
+<li><strong><code>NUM_STAGES_OPTIONS</code> 与 <code>configs</code></strong>：在 AMD HIP 上固定 <code>num_stages = 1</code>，在 CUDA 上搜索 <code>[2, 3, 4]</code>；组合 <code>BLOCK_M ∈ {64, 128}</code>、<code>BLOCK_N ∈ {32, 64, 128}</code> 与 <code>num_warps ∈ {4, 8}</code>。在 <code>pytest</code> 环境下仅保留单组配置以确保测试可复现；</li>
+<li><strong><code>keep(conf)</code></strong>：在 Hopper（SM90）上过滤掉 <code>BLOCK_M * BLOCK_N &lt; 128 * 128</code> 且 <code>num_warps == 8</code> 的低效配置；</li>
+<li><strong><code>prune_invalid_configs</code></strong>：在运行期提前剪枝，剔除 <code>BLOCK_M &gt; N_CTX</code> 以及因果模式下（<code>STAGE != 1</code>）满足 <code>BLOCK_M &lt; BLOCK_N</code> 的非法配置；</li>
+<li><strong><code>_maybe_make_tensor_desc</code></strong>：统一兼容“主机端已传入 <code>tl.tensor_descriptor</code>”与“仅传入设备指针、需在核函数内调用 <code>tl.make_tensor_descriptor</code> 构造设备端描述符”两种路径。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">_host_descriptor_pre_hook</span>(<span class="hljs-params">nargs</span>):
+    BLOCK_M = nargs[<span class="hljs-string">&quot;BLOCK_M&quot;</span>]
+    BLOCK_N = nargs[<span class="hljs-string">&quot;BLOCK_N&quot;</span>]
+    HEAD_DIM = nargs[<span class="hljs-string">&quot;HEAD_DIM&quot;</span>]
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(nargs[<span class="hljs-string">&quot;desc_q&quot;</span>], TensorDescriptor):
+        <span class="hljs-keyword">return</span>
+    nargs[<span class="hljs-string">&quot;desc_q&quot;</span>].block_shape = [BLOCK_M, HEAD_DIM]
+    <span class="hljs-keyword">if</span> nargs[<span class="hljs-string">&quot;FP8_OUTPUT&quot;</span>]:
+        nargs[<span class="hljs-string">&quot;desc_v&quot;</span>].block_shape = [HEAD_DIM, BLOCK_N]
+    <span class="hljs-keyword">else</span>:
+        nargs[<span class="hljs-string">&quot;desc_v&quot;</span>].block_shape = [BLOCK_N, HEAD_DIM]
+    nargs[<span class="hljs-string">&quot;desc_k&quot;</span>].block_shape = [BLOCK_N, HEAD_DIM]
+    nargs[<span class="hljs-string">&quot;desc_o&quot;</span>].block_shape = [BLOCK_M, HEAD_DIM]
+
+
+<span class="hljs-keyword">if</span> is_hip():
+    NUM_STAGES_OPTIONS = [<span class="hljs-number">1</span>]
+<span class="hljs-keyword">elif</span> supports_host_descriptor():
+    NUM_STAGES_OPTIONS = [<span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>]
+<span class="hljs-keyword">else</span>:
+    NUM_STAGES_OPTIONS = [<span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>]
+
+configs = [
+    triton.Config({<span class="hljs-string">&#x27;BLOCK_M&#x27;</span>: BM, <span class="hljs-string">&#x27;BLOCK_N&#x27;</span>: BN}, num_stages=s, num_warps=w, pre_hook=_host_descriptor_pre_hook) \
+    <span class="hljs-keyword">for</span> BM <span class="hljs-keyword">in</span> [<span class="hljs-number">64</span>, <span class="hljs-number">128</span>]\
+    <span class="hljs-keyword">for</span> BN <span class="hljs-keyword">in</span> [<span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>]\
+    <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> NUM_STAGES_OPTIONS \
+    <span class="hljs-keyword">for</span> w <span class="hljs-keyword">in</span> [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>]\
+]
+<span class="hljs-keyword">if</span> <span class="hljs-string">&quot;PYTEST_VERSION&quot;</span> <span class="hljs-keyword">in</span> os.environ:
+    <span class="hljs-comment"># Use a single config in testing for reproducibility</span>
+    configs = [
+        triton.Config(<span class="hljs-built_in">dict</span>(BLOCK_M=<span class="hljs-number">128</span>, BLOCK_N=<span class="hljs-number">64</span>), num_stages=<span class="hljs-number">2</span>, num_warps=<span class="hljs-number">4</span>, pre_hook=_host_descriptor_pre_hook),
+    ]
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">keep</span>(<span class="hljs-params">conf</span>):
+    BLOCK_M = conf.kwargs[<span class="hljs-string">&quot;BLOCK_M&quot;</span>]
+    BLOCK_N = conf.kwargs[<span class="hljs-string">&quot;BLOCK_N&quot;</span>]
+    <span class="hljs-keyword">return</span> <span class="hljs-keyword">not</span> (is_cuda() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] == <span class="hljs-number">9</span> <span class="hljs-keyword">and</span> BLOCK_M * BLOCK_N &lt; <span class="hljs-number">128</span> * <span class="hljs-number">128</span>
+                <span class="hljs-keyword">and</span> conf.num_warps == <span class="hljs-number">8</span>)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">prune_invalid_configs</span>(<span class="hljs-params">configs, named_args, **kwargs</span>):
+    N_CTX = kwargs[<span class="hljs-string">&quot;N_CTX&quot;</span>]
+    STAGE = kwargs[<span class="hljs-string">&quot;STAGE&quot;</span>]
+
+    <span class="hljs-comment"># Filter out configs where BLOCK_M &gt; N_CTX</span>
+    <span class="hljs-comment"># Filter out configs where BLOCK_M &lt; BLOCK_N when causal is True</span>
+    <span class="hljs-keyword">return</span> [
+        conf <span class="hljs-keyword">for</span> conf <span class="hljs-keyword">in</span> configs <span class="hljs-keyword">if</span> conf.kwargs.get(<span class="hljs-string">&quot;BLOCK_M&quot;</span>, <span class="hljs-number">0</span>) &lt;= N_CTX <span class="hljs-keyword">and</span> (
+            conf.kwargs.get(<span class="hljs-string">&quot;BLOCK_M&quot;</span>, <span class="hljs-number">0</span>) &gt;= conf.kwargs.get(<span class="hljs-string">&quot;BLOCK_N&quot;</span>, <span class="hljs-number">0</span>) <span class="hljs-keyword">or</span> STAGE == <span class="hljs-number">1</span>)
+    ]
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_maybe_make_tensor_desc</span>(<span class="hljs-params">desc_or_ptr, shape, strides, block_shape</span>):
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(desc_or_ptr, tl.tensor_descriptor):
+        <span class="hljs-keyword">return</span> desc_or_ptr
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">return</span> tl.make_tensor_descriptor(desc_or_ptr, shape, strides, block_shape)
+</code></pre>
+<hr>
+<h2 id="前向传播主核函数attnfwd">前向传播主核函数（<code>_attn_fwd</code>）</h2>
+<p><code>_attn_fwd</code> 按二维程序网格启动：</p>
+<ul>
+<li><code>tl.program_id(0)</code> 对应查询序列维的分块索引 <code>start_m</code>；</li>
+<li><code>tl.program_id(1)</code> 对应合并后的批次与注意力头索引 <code>off_hz</code>（拆分为 <code>off_z = off_hz // H</code> 与 <code>off_h = off_hz % H</code>）。</li>
+</ul>
+<p>核函数将四维张量 $[Z, H, N_{\text{CTX}}, D]$ 视图化为二维张量 $[Z \cdot H \cdot N_{\text{CTX}},\ D]$（FP8 模式下 $V$ 视图化为 $[Z \cdot H \cdot D,\ N_{\text{CTX}}]$），一次性将当前 <code>q</code> 块加载至片上 SRAM，随后按位掩码规则调度两阶段内循环：</p>
+<ul>
+<li>当 <code>causal=True</code> 时，外层传入 <code>STAGE = 3</code>（二进制 <code>11</code>）：
+<ol>
+<li><code>STAGE &amp; 1</code> 成立，调用 <code>_attn_fwd_inner(..., STAGE=4 - 3 = 1)</code> 处理对角线左侧全部无掩码块；</li>
+<li><code>STAGE &amp; 2</code> 成立，调用 <code>_attn_fwd_inner(..., STAGE=2)</code> 处理对角线上的掩码块。</li>
+</ol>
+</li>
+<li>当 <code>causal=False</code> 时，外层传入 <code>STAGE = 1</code>（二进制 <code>01</code>）：
+<ol>
+<li><code>STAGE &amp; 1</code> 成立，调用 <code>_attn_fwd_inner(..., STAGE=4 - 1 = 3)</code> 无掩码遍历完整 $[0, N_{\text{CTX}})$；</li>
+<li><code>STAGE &amp; 2</code> 不成立，直接跳过。</li>
+</ol>
+</li>
+</ul>
+<p>尾声阶段（Epilogue）计算以 $2$ 为底的对数归一化项 $M_i = m_i + \log_2(l_i)$ 并写回全局内存 <code>M</code>（供反向传播重计算 $P_{ij}$ 使用），同时执行最终归一化 <code>acc = acc / l_i[:, None]</code> 并将结果转为目标精度写入 <code>desc_o</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.autotune(<span class="hljs-params">configs=<span class="hljs-built_in">list</span>(<span class="hljs-params"><span class="hljs-built_in">filter</span>(<span class="hljs-params">keep, configs</span>)</span>), key=[<span class="hljs-string">&quot;N_CTX&quot;</span>, <span class="hljs-string">&quot;HEAD_DIM&quot;</span>, <span class="hljs-string">&quot;FP8_OUTPUT&quot;</span>, <span class="hljs-string">&quot;warp_specialize&quot;</span>],
+                 prune_configs_by={<span class="hljs-string">&#x27;early_config_prune&#x27;</span>: prune_invalid_configs}</span>)</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_attn_fwd</span>(<span class="hljs-params">sm_scale, M,  <span class="hljs-comment">#</span>
+              Z, H, desc_q, desc_k, desc_v, desc_o, N_CTX,  <span class="hljs-comment">#</span>
+              HEAD_DIM: tl.constexpr,  <span class="hljs-comment">#</span>
+              BLOCK_M: tl.constexpr,  <span class="hljs-comment">#</span>
+              BLOCK_N: tl.constexpr,  <span class="hljs-comment">#</span>
+              FP8_OUTPUT: tl.constexpr,  <span class="hljs-comment">#</span>
+              STAGE: tl.constexpr,  <span class="hljs-comment">#</span>
+              warp_specialize: tl.constexpr,  <span class="hljs-comment">#</span>
+              IS_HOPPER: tl.constexpr,  <span class="hljs-comment">#</span>
+              </span>):
+    dtype = tl.float8e5 <span class="hljs-keyword">if</span> FP8_OUTPUT <span class="hljs-keyword">else</span> tl.float16
+    tl.static_assert(BLOCK_N &lt;= HEAD_DIM)
+    start_m = tl.program_id(<span class="hljs-number">0</span>)
+    off_hz = tl.program_id(<span class="hljs-number">1</span>)
+    off_z = off_hz // H
+    off_h = off_hz % H
+
+    y_dim = Z * H * N_CTX
+    desc_q = _maybe_make_tensor_desc(desc_q, shape=[y_dim, HEAD_DIM], strides=[HEAD_DIM, <span class="hljs-number">1</span>],
+                                     block_shape=[BLOCK_M, HEAD_DIM])
+    <span class="hljs-keyword">if</span> FP8_OUTPUT:
+        desc_v = _maybe_make_tensor_desc(desc_v, shape=[Z * H * HEAD_DIM, N_CTX], strides=[N_CTX, <span class="hljs-number">1</span>],
+                                         block_shape=[HEAD_DIM, BLOCK_N])
+    <span class="hljs-keyword">else</span>:
+        desc_v = _maybe_make_tensor_desc(desc_v, shape=[y_dim, HEAD_DIM], strides=[HEAD_DIM, <span class="hljs-number">1</span>],
+                                         block_shape=[BLOCK_N, HEAD_DIM])
+    desc_k = _maybe_make_tensor_desc(desc_k, shape=[y_dim, HEAD_DIM], strides=[HEAD_DIM, <span class="hljs-number">1</span>],
+                                     block_shape=[BLOCK_N, HEAD_DIM])
+    desc_o = _maybe_make_tensor_desc(desc_o, shape=[y_dim, HEAD_DIM], strides=[HEAD_DIM, <span class="hljs-number">1</span>],
+                                     block_shape=[BLOCK_M, HEAD_DIM])
+
+    offset_y = off_z * (N_CTX * H) + off_h * N_CTX
+    qo_offset_y = offset_y + start_m * BLOCK_M
+    <span class="hljs-comment"># initialize offsets</span>
+    offs_m = start_m * BLOCK_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_M)
+    offs_n = tl.arange(<span class="hljs-number">0</span>, BLOCK_N)
+    <span class="hljs-comment"># initialize pointer to m and l</span>
+    m_i = tl.zeros([BLOCK_M], dtype=tl.float32) - <span class="hljs-built_in">float</span>(<span class="hljs-string">&quot;inf&quot;</span>)
+    l_i = tl.zeros([BLOCK_M], dtype=tl.float32) + <span class="hljs-number">1.0</span>
+    acc = tl.zeros([BLOCK_M, HEAD_DIM], dtype=tl.float32)
+    <span class="hljs-comment"># load scales</span>
+    qk_scale = sm_scale
+    qk_scale *= <span class="hljs-number">1.44269504</span>  <span class="hljs-comment"># 1/log(2)</span>
+    <span class="hljs-comment"># load q: it will stay in SRAM throughout</span>
+    q = desc_q.load([qo_offset_y, <span class="hljs-number">0</span>])
+    <span class="hljs-comment"># stage 1: off-band</span>
+    <span class="hljs-comment"># For causal = True, STAGE = 3 and _attn_fwd_inner gets 1 as its STAGE</span>
+    <span class="hljs-comment"># For causal = False, STAGE = 1, and _attn_fwd_inner gets 3 as its STAGE</span>
+    <span class="hljs-keyword">if</span> STAGE &amp; <span class="hljs-number">1</span>:
+        acc, l_i, m_i = _attn_fwd_inner(acc, l_i, m_i, q,  <span class="hljs-comment">#</span>
+                                        desc_k, desc_v,  <span class="hljs-comment">#</span>
+                                        off_hz, dtype, start_m, qk_scale,  <span class="hljs-comment">#</span>
+                                        BLOCK_M, HEAD_DIM, BLOCK_N,  <span class="hljs-comment">#</span>
+                                        <span class="hljs-number">4</span> - STAGE, offs_m, offs_n, N_CTX,  <span class="hljs-comment">#</span>
+                                        warp_specialize, IS_HOPPER)
+    <span class="hljs-comment"># stage 2: on-band</span>
+    <span class="hljs-keyword">if</span> STAGE &amp; <span class="hljs-number">2</span>:
+        acc, l_i, m_i = _attn_fwd_inner(acc, l_i, m_i, q,  <span class="hljs-comment">#</span>
+                                        desc_k, desc_v,  <span class="hljs-comment">#</span>
+                                        off_hz, dtype, start_m, qk_scale,  <span class="hljs-comment">#</span>
+                                        BLOCK_M, HEAD_DIM, BLOCK_N,  <span class="hljs-comment">#</span>
+                                        <span class="hljs-number">2</span>, offs_m, offs_n, N_CTX,  <span class="hljs-comment">#</span>
+                                        warp_specialize, IS_HOPPER)
+    <span class="hljs-comment"># epilogue</span>
+    m_i += tl.math.log2(l_i)
+    acc = acc / l_i[:, <span class="hljs-literal">None</span>]
+    m_ptrs = M + off_hz * N_CTX + offs_m
+    tl.store(m_ptrs, m_i)
+    desc_o.store([qo_offset_y, <span class="hljs-number">0</span>], acc.to(dtype))
+</code></pre>
+<hr>
+<h2 id="反向传播预处理与核心算子attnbwd">反向传播预处理与核心算子（<code>_attn_bwd_*</code>）</h2>
+<p>FlashAttention-2 反向传播不保存 $O(N_{\text{CTX}}^2)$ 的注意力概率矩阵 $P$，而是利用前向保存的 $O$ 与逐行 log-sum-exp 标量 $M$，在片上动态重计算 $P_{ij} = 2^{\text{qk}_{ij} - M_i}$。整个反向传播由四个 Triton JIT 函数协作完成：</p>
+<ol>
+<li><strong><code>_attn_bwd_preprocess</code></strong>：预先逐行计算辅助标量 $\Delta_i = \sum_{d} O_{i,d} \cdot dO_{i,d}$，存入全局张量 <code>Delta</code>（即公式中的 $D_i$），避免在反向主循环中重复读取 $O$。</li>
+<li><strong><code>_attn_bwd_dkdv</code></strong>：固定 $K$、$V$ 块（<code>BLOCK_N1</code> 行）于 SRAM 中，沿 $M$ 维以 <code>BLOCK_M1</code> 为步长循环加载转置后的 $Q^T$ 与 $dO$，重计算 $P^T$，进而原地累加 $dV = \sum P^T dO$ 与 $dK = \sum dS^T Q$（要求 <code>BLOCK_N1 % BLOCK_M1 == 0</code>）。</li>
+<li><strong><code>_attn_bwd_dq</code></strong>：固定 $Q$、$dO$、$M$ 块（<code>BLOCK_M2</code> 行）于 SRAM 中，沿 $N$ 维以 <code>BLOCK_N2</code> 为步长循环加载 $K^T$ 与 $V^T$，重计算 $P$、$dP = dO V^T$、$dS = P \odot (dP - D)$，进而原地累加 $dQ = \sum dS \cdot K$（要求 <code>BLOCK_M2 % BLOCK_N2 == 0</code>）。由于外层已对输入 <code>K</code> 预乘了 $\text{sm\_scale} / \ln 2$，因此最后需要对 <code>dq</code> 乘以 <code>LN2</code>（$\ln 2$）以消除多余的 $1/\ln 2$ 系数。</li>
+<li><strong><code>_attn_bwd</code></strong>：统一调度内核。每个程序块 <code>pid = tl.program_id(0)</code> 依次完成两部分工作——先固定第 <code>pid</code> 个 $K,V$ 块（<code>start_n = pid * BLOCK_N1</code>）并分掩码对角块（步长缩减为 <code>MASK_BLOCK_M1 = BLOCK_M1 // BLK_SLICE_FACTOR</code>）与非掩码下三角块两段算完并写回 <code>DK</code>（乘以 <code>sm_scale</code>）和 <code>DV</code>；紧接着在同一个 CTA 内固定第 <code>pid</code> 个 $Q,dO$ 块（<code>start_m = pid * BLOCK_M2</code>），同样分掩码对角块与非掩码块两段算完并写回 <code>DQ</code>（乘以 <code>LN2</code>）。这种“按输出块固定、分两阶段独立循环”的组织彻底消除了全局显存上的原子加（Atomic Add）竞争。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_attn_bwd_preprocess</span>(<span class="hljs-params">O, DO,  <span class="hljs-comment">#</span>
+                         Delta,  <span class="hljs-comment">#</span>
+                         Z, H, N_CTX,  <span class="hljs-comment">#</span>
+                         BLOCK_M: tl.constexpr, HEAD_DIM: tl.constexpr  <span class="hljs-comment">#</span>
+                         </span>):
+    off_m = tl.program_id(<span class="hljs-number">0</span>) * BLOCK_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_M)
+    off_hz = tl.program_id(<span class="hljs-number">1</span>)
+    off_n = tl.arange(<span class="hljs-number">0</span>, HEAD_DIM)
+    <span class="hljs-comment"># load</span>
+    o = tl.load(O + off_hz * HEAD_DIM * N_CTX + off_m[:, <span class="hljs-literal">None</span>] * HEAD_DIM + off_n[<span class="hljs-literal">None</span>, :])
+    do = tl.load(DO + off_hz * HEAD_DIM * N_CTX + off_m[:, <span class="hljs-literal">None</span>] * HEAD_DIM + off_n[<span class="hljs-literal">None</span>, :]).to(tl.float32)
+    delta = tl.<span class="hljs-built_in">sum</span>(o * do, axis=<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># write-back</span>
+    tl.store(Delta + off_hz * N_CTX + off_m, delta)
+
+
+<span class="hljs-comment"># The main inner-loop logic for computing dK and dV.</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_attn_bwd_dkdv</span>(<span class="hljs-params">dk, dv,  <span class="hljs-comment">#</span>
+                   Q, k, v, sm_scale,  <span class="hljs-comment">#</span>
+                   DO,  <span class="hljs-comment">#</span>
+                   M, D,  <span class="hljs-comment">#</span>
+                   <span class="hljs-comment"># shared by Q/K/V/DO.</span>
+                   stride_tok, stride_d,  <span class="hljs-comment">#</span>
+                   H, N_CTX, BLOCK_M1: tl.constexpr,  <span class="hljs-comment">#</span>
+                   BLOCK_N1: tl.constexpr,  <span class="hljs-comment">#</span>
+                   HEAD_DIM: tl.constexpr,  <span class="hljs-comment">#</span>
+                   <span class="hljs-comment"># Filled in by the wrapper.</span>
+                   start_n, start_m, num_steps,  <span class="hljs-comment">#</span>
+                   MASK: tl.constexpr</span>):
+    offs_m = start_m + tl.arange(<span class="hljs-number">0</span>, BLOCK_M1)
+    offs_n = start_n + tl.arange(<span class="hljs-number">0</span>, BLOCK_N1)
+    offs_k = tl.arange(<span class="hljs-number">0</span>, HEAD_DIM)
+    qT_ptrs = Q + offs_m[<span class="hljs-literal">None</span>, :] * stride_tok + offs_k[:, <span class="hljs-literal">None</span>] * stride_d
+    do_ptrs = DO + offs_m[:, <span class="hljs-literal">None</span>] * stride_tok + offs_k[<span class="hljs-literal">None</span>, :] * stride_d
+    <span class="hljs-comment"># BLOCK_N1 must be a multiple of BLOCK_M1, otherwise the code wouldn&#x27;t work.</span>
+    tl.static_assert(BLOCK_N1 % BLOCK_M1 == <span class="hljs-number">0</span>)
+    curr_m = start_m
+    step_m = BLOCK_M1
+    <span class="hljs-keyword">for</span> blk_idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_steps):
+        qT = tl.load(qT_ptrs)
+        <span class="hljs-comment"># Load m before computing qk to reduce pipeline stall.</span>
+        offs_m = curr_m + tl.arange(<span class="hljs-number">0</span>, BLOCK_M1)
+        m = tl.load(M + offs_m)
+        qkT = tl.dot(k, qT)
+        pT = tl.math.exp2(qkT - m[<span class="hljs-literal">None</span>, :])
+        <span class="hljs-comment"># Autoregressive masking.</span>
+        <span class="hljs-keyword">if</span> MASK:
+            mask = (offs_m[<span class="hljs-literal">None</span>, :] &gt;= offs_n[:, <span class="hljs-literal">None</span>])
+            pT = tl.where(mask, pT, <span class="hljs-number">0.0</span>)
+        do = tl.load(do_ptrs)
+        <span class="hljs-comment"># Compute dV.</span>
+        ppT = pT
+        ppT = ppT.to(tl.float16)
+        dv += tl.dot(ppT, do)
+        <span class="hljs-comment"># D (= delta) is pre-divided by ds_scale.</span>
+        Di = tl.load(D + offs_m)
+        <span class="hljs-comment"># Compute dP and dS.</span>
+        dpT = tl.dot(v, tl.trans(do)).to(tl.float32)
+        dsT = pT * (dpT - Di[<span class="hljs-literal">None</span>, :])
+        dsT = dsT.to(tl.float16)
+        dk += tl.dot(dsT, tl.trans(qT))
+        <span class="hljs-comment"># Increment pointers.</span>
+        curr_m += step_m
+        qT_ptrs += step_m * stride_tok
+        do_ptrs += step_m * stride_tok
+    <span class="hljs-keyword">return</span> dk, dv
+
+
+<span class="hljs-comment"># the main inner-loop logic for computing dQ</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_attn_bwd_dq</span>(<span class="hljs-params">dq, q, K, V,  <span class="hljs-comment">#</span>
+                 do, m, D,
+                 <span class="hljs-comment"># shared by Q/K/V/DO.</span>
+                 stride_tok, stride_d,  <span class="hljs-comment">#</span>
+                 H, N_CTX,  <span class="hljs-comment">#</span>
+                 BLOCK_M2: tl.constexpr,  <span class="hljs-comment">#</span>
+                 BLOCK_N2: tl.constexpr,  <span class="hljs-comment">#</span>
+                 HEAD_DIM: tl.constexpr,
+                 <span class="hljs-comment"># Filled in by the wrapper.</span>
+                 start_m, start_n, num_steps,  <span class="hljs-comment">#</span>
+                 MASK: tl.constexpr</span>):
+    offs_m = start_m + tl.arange(<span class="hljs-number">0</span>, BLOCK_M2)
+    offs_n = start_n + tl.arange(<span class="hljs-number">0</span>, BLOCK_N2)
+    offs_k = tl.arange(<span class="hljs-number">0</span>, HEAD_DIM)
+    kT_ptrs = K + offs_n[<span class="hljs-literal">None</span>, :] * stride_tok + offs_k[:, <span class="hljs-literal">None</span>] * stride_d
+    vT_ptrs = V + offs_n[<span class="hljs-literal">None</span>, :] * stride_tok + offs_k[:, <span class="hljs-literal">None</span>] * stride_d
+    <span class="hljs-comment"># D (= delta) is pre-divided by ds_scale.</span>
+    Di = tl.load(D + offs_m)
+    <span class="hljs-comment"># BLOCK_M2 must be a multiple of BLOCK_N2, otherwise the code wouldn&#x27;t work.</span>
+    tl.static_assert(BLOCK_M2 % BLOCK_N2 == <span class="hljs-number">0</span>)
+    curr_n = start_n
+    step_n = BLOCK_N2
+    <span class="hljs-keyword">for</span> blk_idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_steps):
+        kT = tl.load(kT_ptrs)
+        vT = tl.load(vT_ptrs)
+        qk = tl.dot(q, kT)
+        p = tl.math.exp2(qk - m)
+        <span class="hljs-comment"># Autoregressive masking.</span>
+        <span class="hljs-keyword">if</span> MASK:
+            offs_n = curr_n + tl.arange(<span class="hljs-number">0</span>, BLOCK_N2)
+            mask = (offs_m[:, <span class="hljs-literal">None</span>] &gt;= offs_n[<span class="hljs-literal">None</span>, :])
+            p = tl.where(mask, p, <span class="hljs-number">0.0</span>)
+        <span class="hljs-comment"># Compute dP and dS.</span>
+        dp = tl.dot(do, vT).to(tl.float32)
+        ds = p * (dp - Di[:, <span class="hljs-literal">None</span>])
+        ds = ds.to(tl.float16)
+        <span class="hljs-comment"># Compute dQ.</span>
+        <span class="hljs-comment"># <span class="hljs-doctag">NOTE:</span> We need to de-scale dq in the end, because kT was pre-scaled.</span>
+        dq += tl.dot(ds, tl.trans(kT))
+        <span class="hljs-comment"># Increment pointers.</span>
+        curr_n += step_n
+        kT_ptrs += step_n * stride_tok
+        vT_ptrs += step_n * stride_tok
+    <span class="hljs-keyword">return</span> dq
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_attn_bwd</span>(<span class="hljs-params">Q, K, V, sm_scale,  <span class="hljs-comment">#</span>
+              DO,  <span class="hljs-comment">#</span>
+              DQ, DK, DV,  <span class="hljs-comment">#</span>
+              M, D,
+              <span class="hljs-comment"># shared by Q/K/V/DO.</span>
+              stride_z, stride_h, stride_tok, stride_d,  <span class="hljs-comment">#</span>
+              H, N_CTX,  <span class="hljs-comment">#</span>
+              BLOCK_M1: tl.constexpr,  <span class="hljs-comment">#</span>
+              BLOCK_N1: tl.constexpr,  <span class="hljs-comment">#</span>
+              BLOCK_M2: tl.constexpr,  <span class="hljs-comment">#</span>
+              BLOCK_N2: tl.constexpr,  <span class="hljs-comment">#</span>
+              BLK_SLICE_FACTOR: tl.constexpr,  <span class="hljs-comment">#</span>
+              HEAD_DIM: tl.constexpr,  <span class="hljs-comment">#</span>
+              CAUSAL: tl.constexpr</span>):
+    LN2: tl.constexpr = <span class="hljs-number">0.6931471824645996</span>  <span class="hljs-comment"># = ln(2)</span>
+
+    bhid = tl.program_id(<span class="hljs-number">2</span>)
+    off_chz = (bhid * N_CTX).to(tl.int64)
+    adj = (stride_h * (bhid % H) + stride_z * (bhid // H)).to(tl.int64)
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+
+    <span class="hljs-comment"># offset pointers for batch/head</span>
+    Q += adj
+    K += adj
+    V += adj
+    DO += adj
+    DQ += adj
+    DK += adj
+    DV += adj
+    M += off_chz
+    D += off_chz
+
+    <span class="hljs-comment"># load scales</span>
+    offs_k = tl.arange(<span class="hljs-number">0</span>, HEAD_DIM)
+
+    start_n = pid * BLOCK_N1
+    start_m = <span class="hljs-number">0</span>
+
+    MASK_BLOCK_M1: tl.constexpr = BLOCK_M1 // BLK_SLICE_FACTOR
+    offs_n = start_n + tl.arange(<span class="hljs-number">0</span>, BLOCK_N1)
+
+    dv = tl.zeros([BLOCK_N1, HEAD_DIM], dtype=tl.float32)
+    dk = tl.zeros([BLOCK_N1, HEAD_DIM], dtype=tl.float32)
+
+    <span class="hljs-comment"># load K and V: they stay in SRAM throughout the inner loop.</span>
+    k = tl.load(K + offs_n[:, <span class="hljs-literal">None</span>] * stride_tok + offs_k[<span class="hljs-literal">None</span>, :] * stride_d)
+    v = tl.load(V + offs_n[:, <span class="hljs-literal">None</span>] * stride_tok + offs_k[<span class="hljs-literal">None</span>, :] * stride_d)
+
+    <span class="hljs-keyword">if</span> CAUSAL:
+        start_m = start_n
+        num_steps = BLOCK_N1 // MASK_BLOCK_M1
+        dk, dv = _attn_bwd_dkdv(dk, dv,  <span class="hljs-comment">#</span>
+                                Q, k, v, sm_scale,  <span class="hljs-comment">#</span>
+                                DO,  <span class="hljs-comment">#</span>
+                                M, D,  <span class="hljs-comment">#</span>
+                                stride_tok, stride_d,  <span class="hljs-comment">#</span>
+                                H, N_CTX,  <span class="hljs-comment">#</span>
+                                MASK_BLOCK_M1, BLOCK_N1, HEAD_DIM,  <span class="hljs-comment">#</span>
+                                start_n, start_m, num_steps,  <span class="hljs-comment">#</span>
+                                MASK=<span class="hljs-literal">True</span>,  <span class="hljs-comment">#</span>
+                                )
+
+        start_m += num_steps * MASK_BLOCK_M1
+
+    <span class="hljs-comment"># Compute dK and dV for non-masked blocks.</span>
+    num_steps = (N_CTX - start_m) // BLOCK_M1
+    dk, dv = _attn_bwd_dkdv(  <span class="hljs-comment">#</span>
+        dk, dv,  <span class="hljs-comment">#</span>
+        Q, k, v, sm_scale,  <span class="hljs-comment">#</span>
+        DO,  <span class="hljs-comment">#</span>
+        M, D,  <span class="hljs-comment">#</span>
+        stride_tok, stride_d,  <span class="hljs-comment">#</span>
+        H, N_CTX,  <span class="hljs-comment">#</span>
+        BLOCK_M1, BLOCK_N1, HEAD_DIM,  <span class="hljs-comment">#</span>
+        start_n, start_m, num_steps,  <span class="hljs-comment">#</span>
+        MASK=<span class="hljs-literal">False</span>,  <span class="hljs-comment">#</span>
+    )
+
+    dv_ptrs = DV + offs_n[:, <span class="hljs-literal">None</span>] * stride_tok + offs_k[<span class="hljs-literal">None</span>, :] * stride_d
+    tl.store(dv_ptrs, dv)
+
+    <span class="hljs-comment"># Write back dK.</span>
+    dk *= sm_scale
+    dk_ptrs = DK + offs_n[:, <span class="hljs-literal">None</span>] * stride_tok + offs_k[<span class="hljs-literal">None</span>, :] * stride_d
+    tl.store(dk_ptrs, dk)
+
+    <span class="hljs-comment"># THIS BLOCK DOES DQ:</span>
+    start_m = pid * BLOCK_M2
+    start_n = <span class="hljs-number">0</span>
+    num_steps = N_CTX // BLOCK_N2
+
+    MASK_BLOCK_N2: tl.constexpr = BLOCK_N2 // BLK_SLICE_FACTOR
+    offs_m = start_m + tl.arange(<span class="hljs-number">0</span>, BLOCK_M2)
+
+    q = tl.load(Q + offs_m[:, <span class="hljs-literal">None</span>] * stride_tok + offs_k[<span class="hljs-literal">None</span>, :] * stride_d)
+    dq = tl.zeros([BLOCK_M2, HEAD_DIM], dtype=tl.float32)
+    do = tl.load(DO + offs_m[:, <span class="hljs-literal">None</span>] * stride_tok + offs_k[<span class="hljs-literal">None</span>, :] * stride_d)
+
+    m = tl.load(M + offs_m)
+    m = m[:, <span class="hljs-literal">None</span>]
+
+    <span class="hljs-keyword">if</span> CAUSAL:
+        <span class="hljs-comment"># Compute dQ for masked (diagonal) blocks.</span>
+        <span class="hljs-comment"># <span class="hljs-doctag">NOTE:</span> This code scans each row of QK^T backward (from right to left,</span>
+        <span class="hljs-comment"># but inside each call to _attn_bwd_dq, from left to right), but that&#x27;s</span>
+        <span class="hljs-comment"># not due to anything important.  I just wanted to reuse the loop</span>
+        <span class="hljs-comment"># structure for dK &amp; dV above as much as possible.</span>
+        end_n = start_m + BLOCK_M2
+        num_steps = BLOCK_M2 // MASK_BLOCK_N2
+        dq = _attn_bwd_dq(dq, q, K, V,  <span class="hljs-comment">#</span>
+                          do, m, D,  <span class="hljs-comment">#</span>
+                          stride_tok, stride_d,  <span class="hljs-comment">#</span>
+                          H, N_CTX,  <span class="hljs-comment">#</span>
+                          BLOCK_M2, MASK_BLOCK_N2, HEAD_DIM,  <span class="hljs-comment">#</span>
+                          start_m, end_n - num_steps * MASK_BLOCK_N2, num_steps,  <span class="hljs-comment">#</span>
+                          MASK=<span class="hljs-literal">True</span>,  <span class="hljs-comment">#</span>
+                          )
+        end_n -= num_steps * MASK_BLOCK_N2
+        <span class="hljs-comment"># stage 2</span>
+        num_steps = end_n // BLOCK_N2
+        start_n = end_n - num_steps * BLOCK_N2
+
+    dq = _attn_bwd_dq(dq, q, K, V,  <span class="hljs-comment">#</span>
+                      do, m, D,  <span class="hljs-comment">#</span>
+                      stride_tok, stride_d,  <span class="hljs-comment">#</span>
+                      H, N_CTX,  <span class="hljs-comment">#</span>
+                      BLOCK_M2, BLOCK_N2, HEAD_DIM,  <span class="hljs-comment">#</span>
+                      start_m, start_n, num_steps,  <span class="hljs-comment">#</span>
+                      MASK=<span class="hljs-literal">False</span>,  <span class="hljs-comment">#</span>
+                      )
+    <span class="hljs-comment"># Write back dQ.</span>
+    dq_ptrs = DQ + offs_m[:, <span class="hljs-literal">None</span>] * stride_tok + offs_k[<span class="hljs-literal">None</span>, :] * stride_d
+    dq *= LN2
+    tl.store(dq_ptrs, dq)
+</code></pre>
+<hr>
+<h2 id="pytorch-autograd-封装attention">PyTorch Autograd 封装（<code>_attention</code>）</h2>
+<p><code>_attention</code> 继承自 <code>torch.autograd.Function</code>，将 Triton 前向与反向内核无缝接入 PyTorch 自动微分图，并处理各硬件平台的启动参数与描述符构建：</p>
+<ul>
+<li><strong>形状约束</strong>：校验 <code>HEAD_DIM_Q == HEAD_DIM_K == HEAD_DIM_V</code> 且 <code>HEAD_DIM_K ∈ {16, 32, 64, 128, 256}</code>。</li>
+<li><strong>主机端 vs 设备端 TMA 描述符分流</strong>：在支持主机描述符的架构（SM90/SM100）且并非“Hopper + Warp Specialization”组合时，直接在主机端创建 <code>TensorDescriptor</code>（初始传入占位 <code>dummy_block = [1, 1]</code>，由 <code>_host_descriptor_pre_hook</code> 按 Autotune 配置覆写）；在 Hopper 开启 <code>warp_specialize</code> 时，显式回退至设备端描述符（<code>tl.make_tensor_descriptor</code>），并通过 <code>triton.set_allocator(alloc_fn)</code> 为设备端 TMA 描述符提供全局显存分配器。</li>
+<li><strong>架构专属调优参数</strong>：
+<ul>
+<li>AMD HIP：<code>waves_per_eu = 3 if HEAD_DIM_K &lt;= 64 else 2</code>，并开启 <code>allow_flush_denorm = True</code>；</li>
+<li>Blackwell + <code>warp_specialize</code>：当 <code>HEAD_DIM_K == 128</code> 且为 <code>float16</code> 时设置 <code>maxnreg = 168</code>，其余情形设置 <code>maxnreg = 80</code>。</li>
+</ul>
+</li>
+<li><strong>反向传播预缩放与启动</strong>：将 <code>k</code> 预乘 <code>ctx.sm_scale * (1 / ln(2))</code> 得到 <code>arg_k</code>，先以 <code>PRE_BLOCK = 128</code> 启动 <code>_attn_bwd_preprocess</code> 计算 <code>delta</code>，再以 <code>BLOCK_M1=32, BLOCK_N1=128, BLOCK_M2=128, BLOCK_N2=32, BLK_SLICE_FACTOR=2, NUM_WARPS=4, NUM_STAGES=5</code> 启动 <code>_attn_bwd</code>。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">_attention</span>(torch.autograd.Function):
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">ctx, q, k, v, causal, sm_scale, warp_specialize=<span class="hljs-literal">True</span></span>):
+        <span class="hljs-comment"># shape constraints</span>
+        HEAD_DIM_Q, HEAD_DIM_K = q.shape[-<span class="hljs-number">1</span>], k.shape[-<span class="hljs-number">1</span>]
+        <span class="hljs-comment"># when v is in float8_e5m2 it is transposed.</span>
+        HEAD_DIM_V = v.shape[-<span class="hljs-number">1</span>]
+        <span class="hljs-keyword">assert</span> HEAD_DIM_Q == HEAD_DIM_K <span class="hljs-keyword">and</span> HEAD_DIM_K == HEAD_DIM_V
+        <span class="hljs-keyword">assert</span> HEAD_DIM_K <span class="hljs-keyword">in</span> {<span class="hljs-number">16</span>, <span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>}
+        o = torch.empty_like(q)
+        stage = <span class="hljs-number">3</span> <span class="hljs-keyword">if</span> causal <span class="hljs-keyword">else</span> <span class="hljs-number">1</span>
+        extra_kern_args = {}
+        <span class="hljs-comment"># Tuning for AMD target</span>
+        <span class="hljs-keyword">if</span> is_hip():
+            waves_per_eu = <span class="hljs-number">3</span> <span class="hljs-keyword">if</span> HEAD_DIM_K &lt;= <span class="hljs-number">64</span> <span class="hljs-keyword">else</span> <span class="hljs-number">2</span>
+            extra_kern_args = {<span class="hljs-string">&quot;waves_per_eu&quot;</span>: waves_per_eu, <span class="hljs-string">&quot;allow_flush_denorm&quot;</span>: <span class="hljs-literal">True</span>}
+
+        M = torch.empty((q.shape[<span class="hljs-number">0</span>], q.shape[<span class="hljs-number">1</span>], q.shape[<span class="hljs-number">2</span>]), device=q.device, dtype=torch.float32)
+        <span class="hljs-comment"># Use device_descriptor for Hopper + warpspec.</span>
+        <span class="hljs-keyword">if</span> supports_host_descriptor() <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> (is_hopper() <span class="hljs-keyword">and</span> warp_specialize):
+            <span class="hljs-comment"># Note that on Hopper we cannot perform a FP8 dot with a non-transposed second tensor</span>
+            y_dim = q.shape[<span class="hljs-number">0</span>] * q.shape[<span class="hljs-number">1</span>] * q.shape[<span class="hljs-number">2</span>]
+
+            dummy_block = [<span class="hljs-number">1</span>, <span class="hljs-number">1</span>]
+            desc_q = TensorDescriptor(q, shape=[y_dim, HEAD_DIM_K], strides=[HEAD_DIM_K, <span class="hljs-number">1</span>], block_shape=dummy_block)
+            <span class="hljs-keyword">if</span> q.dtype == torch.float8_e5m2:
+                desc_v = TensorDescriptor(v, shape=[q.shape[<span class="hljs-number">0</span>] * q.shape[<span class="hljs-number">1</span>] * HEAD_DIM_K, q.shape[<span class="hljs-number">2</span>]],
+                                          strides=[q.shape[<span class="hljs-number">2</span>], <span class="hljs-number">1</span>], block_shape=dummy_block)
+            <span class="hljs-keyword">else</span>:
+                desc_v = TensorDescriptor(v, shape=[y_dim, HEAD_DIM_K], strides=[HEAD_DIM_K, <span class="hljs-number">1</span>],
+                                          block_shape=dummy_block)
+            desc_k = TensorDescriptor(k, shape=[y_dim, HEAD_DIM_K], strides=[HEAD_DIM_K, <span class="hljs-number">1</span>], block_shape=dummy_block)
+            desc_o = TensorDescriptor(o, shape=[y_dim, HEAD_DIM_K], strides=[HEAD_DIM_K, <span class="hljs-number">1</span>], block_shape=dummy_block)
+        <span class="hljs-keyword">else</span>:
+            desc_q = q
+            desc_v = v
+            desc_k = k
+            desc_o = o
+
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">alloc_fn</span>(<span class="hljs-params">size: <span class="hljs-built_in">int</span>, align: <span class="hljs-built_in">int</span>, _</span>):
+            <span class="hljs-keyword">return</span> torch.empty(size, dtype=torch.int8, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+        triton.set_allocator(alloc_fn)
+
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">grid</span>(<span class="hljs-params">META</span>):
+            <span class="hljs-keyword">return</span> (triton.cdiv(q.shape[<span class="hljs-number">2</span>], META[<span class="hljs-string">&quot;BLOCK_M&quot;</span>]), q.shape[<span class="hljs-number">0</span>] * q.shape[<span class="hljs-number">1</span>], <span class="hljs-number">1</span>)
+
+        ctx.grid = grid
+        <span class="hljs-keyword">if</span> is_blackwell() <span class="hljs-keyword">and</span> warp_specialize:
+            <span class="hljs-keyword">if</span> HEAD_DIM_K == <span class="hljs-number">128</span> <span class="hljs-keyword">and</span> q.dtype == torch.float16:
+                extra_kern_args[<span class="hljs-string">&quot;maxnreg&quot;</span>] = <span class="hljs-number">168</span>
+            <span class="hljs-keyword">else</span>:
+                extra_kern_args[<span class="hljs-string">&quot;maxnreg&quot;</span>] = <span class="hljs-number">80</span>
+        _attn_fwd[grid](
+            sm_scale, M,  <span class="hljs-comment">#</span>
+            q.shape[<span class="hljs-number">0</span>], q.shape[<span class="hljs-number">1</span>],  <span class="hljs-comment">#</span>
+            desc_q, desc_k, desc_v, desc_o,  <span class="hljs-comment">#</span>
+            N_CTX=q.shape[<span class="hljs-number">2</span>],  <span class="hljs-comment">#</span>
+            HEAD_DIM=HEAD_DIM_K,  <span class="hljs-comment">#</span>
+            FP8_OUTPUT=q.dtype == torch.float8_e5m2,  <span class="hljs-comment">#</span>
+            STAGE=stage,  <span class="hljs-comment">#</span>
+            warp_specialize=warp_specialize,  <span class="hljs-comment">#</span>
+            IS_HOPPER=is_hopper(),  <span class="hljs-comment">#</span>
+            **extra_kern_args)
+
+        ctx.save_for_backward(q, k, v, o, M)
+        ctx.sm_scale = sm_scale
+        ctx.HEAD_DIM = HEAD_DIM_K
+        ctx.causal = causal
+        <span class="hljs-keyword">return</span> o
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">backward</span>(<span class="hljs-params">ctx, do</span>):
+        q, k, v, o, M = ctx.saved_tensors
+        <span class="hljs-keyword">assert</span> do.is_contiguous()
+        <span class="hljs-keyword">assert</span> q.stride() == k.stride() == v.stride() == o.stride() == do.stride()
+        dq = torch.empty_like(q)
+        dk = torch.empty_like(k)
+        dv = torch.empty_like(v)
+        BATCH, N_HEAD, N_CTX = q.shape[:<span class="hljs-number">3</span>]
+        PRE_BLOCK = <span class="hljs-number">128</span>
+        NUM_WARPS, NUM_STAGES = <span class="hljs-number">4</span>, <span class="hljs-number">5</span>
+        BLOCK_M1, BLOCK_N1, BLOCK_M2, BLOCK_N2 = <span class="hljs-number">32</span>, <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">32</span>
+        BLK_SLICE_FACTOR = <span class="hljs-number">2</span>
+        RCP_LN2 = <span class="hljs-number">1.4426950408889634</span>  <span class="hljs-comment"># = 1.0 / ln(2)</span>
+        arg_k = k
+        arg_k = arg_k * (ctx.sm_scale * RCP_LN2)
+        PRE_BLOCK = <span class="hljs-number">128</span>
+        <span class="hljs-keyword">assert</span> N_CTX % PRE_BLOCK == <span class="hljs-number">0</span>
+        pre_grid = (N_CTX // PRE_BLOCK, BATCH * N_HEAD)
+        delta = torch.empty_like(M)
+        _attn_bwd_preprocess[pre_grid](
+            o, do,  <span class="hljs-comment">#</span>
+            delta,  <span class="hljs-comment">#</span>
+            BATCH, N_HEAD, N_CTX,  <span class="hljs-comment">#</span>
+            BLOCK_M=PRE_BLOCK, HEAD_DIM=ctx.HEAD_DIM  <span class="hljs-comment">#</span>
+        )
+        grid = (N_CTX // BLOCK_N1, <span class="hljs-number">1</span>, BATCH * N_HEAD)
+        _attn_bwd[grid](
+            q, arg_k, v, ctx.sm_scale, do, dq, dk, dv,  <span class="hljs-comment">#</span>
+            M, delta,  <span class="hljs-comment">#</span>
+            q.stride(<span class="hljs-number">0</span>), q.stride(<span class="hljs-number">1</span>), q.stride(<span class="hljs-number">2</span>), q.stride(<span class="hljs-number">3</span>),  <span class="hljs-comment">#</span>
+            N_HEAD, N_CTX,  <span class="hljs-comment">#</span>
+            BLOCK_M1=BLOCK_M1, BLOCK_N1=BLOCK_N1,  <span class="hljs-comment">#</span>
+            BLOCK_M2=BLOCK_M2, BLOCK_N2=BLOCK_N2,  <span class="hljs-comment">#</span>
+            BLK_SLICE_FACTOR=BLK_SLICE_FACTOR,  <span class="hljs-comment">#</span>
+            HEAD_DIM=ctx.HEAD_DIM,  <span class="hljs-comment">#</span>
+            num_warps=NUM_WARPS,  <span class="hljs-comment">#</span>
+            num_stages=NUM_STAGES,  <span class="hljs-comment">#</span>
+            CAUSAL=ctx.causal,  <span class="hljs-comment">#</span>
+        )
+
+        <span class="hljs-keyword">return</span> dq, dk, dv, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>
+
+
+attention = _attention.apply
+</code></pre>
+<hr>
+<h2 id="数值正确性单元测试">数值正确性单元测试</h2>
+<p>测试套件包含两部分：</p>
+<ol>
+<li><strong><code>test_op</code></strong>：以 PyTorch 显式 <code>matmul + softmax + matmul</code> 为数学参考，对不同 <code>Z</code>、<code>H</code>、<code>N_CTX</code>、<code>HEAD_DIM</code>、<code>causal</code>、<code>warp_specialize</code>、<code>mode</code>（<code>fwd</code>/<code>bwd</code>）及精度（<code>triton-fp16</code>/<code>triton-fp8</code>）组合逐一比对前向输出 <code>O</code> 及反向梯度 <code>dQ</code>、<code>dK</code>、<code>dV</code>。注意 FP8 模式仅测试前向，且需先通过 <code>v.permute(0, 1, 3, 2).contiguous().permute(0, 1, 3, 2)</code> 令 $V$ 在物理内存上按 <code>N_CTX</code> 维度连续排列（列主序转置布局）；同时针对 AMD CDNA2（<code>gfx90a</code>）已知的 FP16/BF16 GEMM 精度硬件特性将 <code>rtol</code> 放宽至 <code>1e-2</code>。</li>
+<li><strong><code>test_fp8_v_batch_head_descriptor</code></strong>：专门验证多批次（<code>Z=2</code>）、多头（<code>H=2</code>）下 FP8 转置 $V$ 描述符的批次-头偏移量 <code>off_hz * HEAD_DIM</code> 索引是否正确。</li>
+</ol>
+<pre><code class="hljs language-python">TORCH_HAS_FP8 = <span class="hljs-built_in">hasattr</span>(torch, <span class="hljs-string">&#x27;float8_e5m2&#x27;</span>)
+
+
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;Z&quot;</span>, [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;H&quot;</span>, [<span class="hljs-number">2</span>, <span class="hljs-number">48</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;N_CTX&quot;</span>, [<span class="hljs-number">128</span>, <span class="hljs-number">1024</span>, (<span class="hljs-params"><span class="hljs-number">2</span> <span class="hljs-keyword">if</span> is_hip(<span class="hljs-params"></span>) <span class="hljs-keyword">else</span> <span class="hljs-number">4</span></span>) * <span class="hljs-number">1024</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;HEAD_DIM&quot;</span>, [<span class="hljs-number">64</span>, <span class="hljs-number">128</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;causal&quot;</span>, [<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;warp_specialize&quot;</span>, [<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>] <span class="hljs-keyword">if</span> is_blackwell(<span class="hljs-params"></span>) <span class="hljs-keyword">else</span> [<span class="hljs-literal">False</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;mode&quot;</span>, [<span class="hljs-string">&quot;fwd&quot;</span>, <span class="hljs-string">&quot;bwd&quot;</span>]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;provider&quot;</span>, [<span class="hljs-string">&quot;triton-fp16&quot;</span>] + (<span class="hljs-params">[<span class="hljs-string">&quot;triton-fp8&quot;</span>] <span class="hljs-keyword">if</span> TORCH_HAS_FP8 <span class="hljs-keyword">else</span> []</span>)</span>)</span>
+<span class="hljs-meta">@pytest.mark.enable_warmup</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_op</span>(<span class="hljs-params">Z, H, N_CTX, HEAD_DIM, causal, warp_specialize, mode, provider, dtype=torch.float16</span>):
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;fwd&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp16&quot;</span> <span class="hljs-keyword">in</span> provider:
+        pytest.skip(<span class="hljs-string">&quot;Avoid running the forward computation twice.&quot;</span>)
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;bwd&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp8&quot;</span> <span class="hljs-keyword">in</span> provider:
+        pytest.skip(<span class="hljs-string">&quot;Backward pass with FP8 is not supported.&quot;</span>)
+    torch.manual_seed(<span class="hljs-number">20</span>)
+    q = (torch.empty((Z, H, N_CTX, HEAD_DIM), dtype=dtype, device=DEVICE).normal_(mean=<span class="hljs-number">0.0</span>, std=<span class="hljs-number">0.5</span>).requires_grad_())
+    k = (torch.empty((Z, H, N_CTX, HEAD_DIM), dtype=dtype, device=DEVICE).normal_(mean=<span class="hljs-number">0.0</span>, std=<span class="hljs-number">0.5</span>).requires_grad_())
+    v = (torch.empty((Z, H, N_CTX, HEAD_DIM), dtype=dtype, device=DEVICE).normal_(mean=<span class="hljs-number">0.0</span>, std=<span class="hljs-number">0.5</span>).requires_grad_())
+    sm_scale = <span class="hljs-number">0.5</span>
+    <span class="hljs-comment"># reference implementation</span>
+    ref_dtype = dtype
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;fwd&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp8&quot;</span> <span class="hljs-keyword">in</span> provider:
+        ref_dtype = torch.float32
+    q = q.to(ref_dtype)
+    k = k.to(ref_dtype)
+    v = v.to(ref_dtype)
+    M = torch.tril(torch.ones((N_CTX, N_CTX), device=DEVICE))
+    p = torch.matmul(q, k.transpose(<span class="hljs-number">2</span>, <span class="hljs-number">3</span>)) * sm_scale
+    <span class="hljs-keyword">if</span> causal:
+        p[:, :, M == <span class="hljs-number">0</span>] = <span class="hljs-built_in">float</span>(<span class="hljs-string">&quot;-inf&quot;</span>)
+    p = torch.softmax(p.<span class="hljs-built_in">float</span>(), dim=-<span class="hljs-number">1</span>)
+    p = p.to(ref_dtype)
+    <span class="hljs-comment"># p = torch.exp(p)</span>
+    ref_out = torch.matmul(p, v).half()
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;bwd&quot;</span>:
+        dout = torch.randn_like(q)
+        ref_out.backward(dout)
+        ref_dv, v.grad = v.grad.clone(), <span class="hljs-literal">None</span>
+        ref_dk, k.grad = k.grad.clone(), <span class="hljs-literal">None</span>
+        ref_dq, q.grad = q.grad.clone(), <span class="hljs-literal">None</span>
+    <span class="hljs-comment"># triton implementation</span>
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;fwd&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp8&quot;</span> <span class="hljs-keyword">in</span> provider:
+        q = q.to(torch.float8_e5m2)
+        k = k.to(torch.float8_e5m2)
+        v = v.permute(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>).contiguous()
+        v = v.permute(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>)
+        v = v.to(torch.float8_e5m2)
+    tri_out = attention(q, k, v, causal, sm_scale, warp_specialize).half()
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;fwd&quot;</span>:
+        atol = <span class="hljs-number">3</span> <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;fp8&quot;</span> <span class="hljs-keyword">in</span> provider <span class="hljs-keyword">else</span> <span class="hljs-number">1e-2</span>
+        torch.testing.assert_close(tri_out, ref_out, atol=atol, rtol=<span class="hljs-number">0</span>)
+        <span class="hljs-keyword">return</span>
+    tri_out.backward(dout)
+    tri_dv, v.grad = v.grad.clone(), <span class="hljs-literal">None</span>
+    tri_dk, k.grad = k.grad.clone(), <span class="hljs-literal">None</span>
+    tri_dq, q.grad = q.grad.clone(), <span class="hljs-literal">None</span>
+    <span class="hljs-comment"># compare</span>
+    torch.testing.assert_close(tri_out, ref_out, atol=<span class="hljs-number">1e-2</span>, rtol=<span class="hljs-number">0</span>)
+    rtol = <span class="hljs-number">0.0</span>
+    <span class="hljs-comment"># Relative tolerance workaround for known hardware limitation of CDNA2 GPU.</span>
+    <span class="hljs-comment"># For details see https://pytorch.org/docs/stable/notes/numerical_accuracy.html#reduced-precision-fp16-and-bf16-gemms-and-convolutions-on-amd-instinct-mi200-devices</span>
+    <span class="hljs-keyword">if</span> torch.version.hip <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">and</span> triton.runtime.driver.active.get_current_target().arch == <span class="hljs-string">&quot;gfx90a&quot;</span>:
+        rtol = <span class="hljs-number">1e-2</span>
+    torch.testing.assert_close(tri_dv, ref_dv, atol=<span class="hljs-number">1e-2</span>, rtol=rtol)
+    torch.testing.assert_close(tri_dk, ref_dk, atol=<span class="hljs-number">1e-2</span>, rtol=rtol)
+    torch.testing.assert_close(tri_dq, ref_dq, atol=<span class="hljs-number">1e-2</span>, rtol=rtol)
+
+
+<span class="hljs-meta">@pytest.mark.enable_warmup</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_fp8_v_batch_head_descriptor</span>():
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> TORCH_HAS_FP8:
+        pytest.skip(<span class="hljs-string">&quot;PyTorch does not have float8_e5m2&quot;</span>)
+
+    Z, H, N_CTX, HEAD_DIM = <span class="hljs-number">2</span>, <span class="hljs-number">2</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>
+    torch.manual_seed(<span class="hljs-number">20</span>)
+    q = torch.empty((Z, H, N_CTX, HEAD_DIM), dtype=torch.float16, device=DEVICE).normal_(<span class="hljs-number">0.0</span>, <span class="hljs-number">0.5</span>)
+    k = torch.empty_like(q).normal_(<span class="hljs-number">0.0</span>, <span class="hljs-number">0.5</span>)
+    v = torch.empty_like(q).normal_(<span class="hljs-number">0.0</span>, <span class="hljs-number">0.5</span>)
+    q = q.to(torch.float8_e5m2)
+    k = k.to(torch.float8_e5m2)
+    v = v.permute(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>).contiguous().permute(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>).to(torch.float8_e5m2)
+
+    scores = torch.matmul(q.<span class="hljs-built_in">float</span>(), k.<span class="hljs-built_in">float</span>().transpose(<span class="hljs-number">2</span>, <span class="hljs-number">3</span>)) * <span class="hljs-number">0.5</span>
+    ref_out = torch.matmul(torch.softmax(scores, dim=-<span class="hljs-number">1</span>), v.<span class="hljs-built_in">float</span>())
+    tri_out = attention(q, k, v, <span class="hljs-literal">False</span>, <span class="hljs-number">0.5</span>, <span class="hljs-literal">False</span>).<span class="hljs-built_in">float</span>()
+
+    torch.testing.assert_close(tri_out, ref_out, atol=<span class="hljs-number">0.125</span>, rtol=<span class="hljs-number">0</span>)
+</code></pre>
+<hr>
+<h2 id="性能基准测试benchmark与官方实测曲线">性能基准测试（Benchmark）与官方实测曲线</h2>
+<p>基准测试固定 <code>BATCH = 4</code>、<code>N_HEADS = 32</code>，扫描序列长度 <code>N_CTX ∈ {1024, 2048, 4096, 8192, 16384}</code>，并组合遍历 <code>HEAD_DIM ∈ {64, 128}</code>、<code>mode ∈ {&quot;fwd&quot;, &quot;bwd&quot;}</code> 与 <code>causal ∈ {True, False}</code>（若环境中安装了 <code>flash_attn</code> 则同步加入 <code>Flash-2</code> 对比曲线；在 Blackwell 及 Hopper 非因果前向场景下还会额外展开 <code>warp_specialize ∈ {False, True}</code>）。</p>
+<p>吞吐量按标准注意力有效浮点运算量（TFLOPS）折算：</p>
+<ul>
+<li>单次矩阵乘浮点运算量：$\text{FLOPs}_{\text{matmul}} = 2 \cdot B \cdot H \cdot N_{\text{CTX}}^2 \cdot D$；</li>
+<li>前向共 2 次矩阵乘（$QK^T$ 与 $PV$）：$\text{FLOPs}_{\text{fwd}} = 4 \cdot B \cdot H \cdot N_{\text{CTX}}^2 \cdot D$；</li>
+<li>因果掩码下有效计算量减半（乘以 $0.5$）；</li>
+<li>反向传播共 5 次等价矩阵乘（4 次梯度矩阵乘 $+ 1$ 次 $QK^T$ 重计算），故总 FLOPs 为前向的 $2.5$ 倍。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">try</span>:
+    <span class="hljs-keyword">from</span> flash_attn.flash_attn_interface <span class="hljs-keyword">import</span> \
+        flash_attn_qkvpacked_func <span class="hljs-keyword">as</span> flash_attn_func
+    HAS_FLASH = <span class="hljs-literal">True</span>
+<span class="hljs-keyword">except</span> BaseException:
+    HAS_FLASH = <span class="hljs-literal">False</span>
+
+TORCH_HAS_FP8 = <span class="hljs-built_in">hasattr</span>(torch, <span class="hljs-string">&#x27;float8_e5m2&#x27;</span>)
+BATCH, N_HEADS = <span class="hljs-number">4</span>, <span class="hljs-number">32</span>
+<span class="hljs-comment"># vary seq length for fixed head and batch=4</span>
+configs = []
+<span class="hljs-keyword">for</span> HEAD_DIM <span class="hljs-keyword">in</span> [<span class="hljs-number">64</span>, <span class="hljs-number">128</span>]:
+    <span class="hljs-keyword">for</span> mode <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;fwd&quot;</span>, <span class="hljs-string">&quot;bwd&quot;</span>]:
+        <span class="hljs-keyword">for</span> causal <span class="hljs-keyword">in</span> [<span class="hljs-literal">True</span>, <span class="hljs-literal">False</span>]:
+            <span class="hljs-comment"># Enable warpspec for causal fwd on Hopper</span>
+            enable_ws = mode == <span class="hljs-string">&quot;fwd&quot;</span> <span class="hljs-keyword">and</span> (is_blackwell() <span class="hljs-keyword">or</span> (is_hopper() <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> causal))
+            <span class="hljs-keyword">for</span> warp_specialize <span class="hljs-keyword">in</span> [<span class="hljs-literal">False</span>, <span class="hljs-literal">True</span>] <span class="hljs-keyword">if</span> enable_ws <span class="hljs-keyword">else</span> [<span class="hljs-literal">False</span>]:
+                configs.append(
+                    triton.testing.Benchmark(
+                        x_names=[<span class="hljs-string">&quot;N_CTX&quot;</span>],
+                        x_vals=[<span class="hljs-number">2</span>**i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>, <span class="hljs-number">15</span>)],
+                        line_arg=<span class="hljs-string">&quot;provider&quot;</span>,
+                        line_vals=[<span class="hljs-string">&quot;triton-fp16&quot;</span>] + ([<span class="hljs-string">&quot;triton-fp8&quot;</span>] <span class="hljs-keyword">if</span> TORCH_HAS_FP8 <span class="hljs-keyword">else</span> []) +
+                        ([<span class="hljs-string">&quot;flash&quot;</span>] <span class="hljs-keyword">if</span> HAS_FLASH <span class="hljs-keyword">else</span> []),
+                        line_names=[<span class="hljs-string">&quot;Triton [FP16]&quot;</span>] + ([<span class="hljs-string">&quot;Triton [FP8]&quot;</span>] <span class="hljs-keyword">if</span> TORCH_HAS_FP8 <span class="hljs-keyword">else</span> []) +
+                        ([<span class="hljs-string">&quot;Flash-2&quot;</span>] <span class="hljs-keyword">if</span> HAS_FLASH <span class="hljs-keyword">else</span> []),
+                        styles=[(<span class="hljs-string">&quot;red&quot;</span>, <span class="hljs-string">&quot;-&quot;</span>), (<span class="hljs-string">&quot;blue&quot;</span>, <span class="hljs-string">&quot;-&quot;</span>), (<span class="hljs-string">&quot;green&quot;</span>, <span class="hljs-string">&quot;-&quot;</span>)],
+                        ylabel=<span class="hljs-string">&quot;TFLOPS&quot;</span>,
+                        plot_name=
+                        <span class="hljs-string">f&quot;fused-attention-batch<span class="hljs-subst">{BATCH}</span>-head<span class="hljs-subst">{N_HEADS}</span>-d<span class="hljs-subst">{HEAD_DIM}</span>-<span class="hljs-subst">{mode}</span>-causal=<span class="hljs-subst">{causal}</span>-warp_specialize=<span class="hljs-subst">{warp_specialize}</span>&quot;</span>,
+                        args={
+                            <span class="hljs-string">&quot;H&quot;</span>: N_HEADS,
+                            <span class="hljs-string">&quot;BATCH&quot;</span>: BATCH,
+                            <span class="hljs-string">&quot;HEAD_DIM&quot;</span>: HEAD_DIM,
+                            <span class="hljs-string">&quot;mode&quot;</span>: mode,
+                            <span class="hljs-string">&quot;causal&quot;</span>: causal,
+                            <span class="hljs-string">&quot;warp_specialize&quot;</span>: warp_specialize,
+                        },
+                    ))
+
+
+<span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">configs</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_flash_attention</span>(<span class="hljs-params">BATCH, H, N_CTX, HEAD_DIM, causal, warp_specialize, mode, provider, device=DEVICE</span>):
+    <span class="hljs-keyword">assert</span> mode <span class="hljs-keyword">in</span> [<span class="hljs-string">&quot;fwd&quot;</span>, <span class="hljs-string">&quot;bwd&quot;</span>]
+    dtype = torch.float16
+    <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;triton&quot;</span> <span class="hljs-keyword">in</span> provider:
+        q = torch.randn((BATCH, H, N_CTX, HEAD_DIM), dtype=dtype, device=device, requires_grad=<span class="hljs-literal">True</span>)
+        k = torch.randn((BATCH, H, N_CTX, HEAD_DIM), dtype=dtype, device=device, requires_grad=<span class="hljs-literal">True</span>)
+        v = torch.randn((BATCH, H, N_CTX, HEAD_DIM), dtype=dtype, device=device, requires_grad=<span class="hljs-literal">True</span>)
+        <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;fwd&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;fp8&quot;</span> <span class="hljs-keyword">in</span> provider:
+            q = q.to(torch.float8_e5m2)
+            k = k.to(torch.float8_e5m2)
+            v = v.permute(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>).contiguous()
+            v = v.permute(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>)
+            v = v.to(torch.float8_e5m2)
+        sm_scale = <span class="hljs-number">1.3</span>
+        fn = <span class="hljs-keyword">lambda</span>: attention(q, k, v, causal, sm_scale, warp_specialize)
+        <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;bwd&quot;</span>:
+            o = fn()
+            do = torch.randn_like(o)
+            fn = <span class="hljs-keyword">lambda</span>: o.backward(do, retain_graph=<span class="hljs-literal">True</span>)
+        ms = triton.testing.do_bench(fn)
+
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;flash&quot;</span>:
+        qkv = torch.randn((BATCH, N_CTX, <span class="hljs-number">3</span>, H, HEAD_DIM), dtype=dtype, device=device, requires_grad=<span class="hljs-literal">True</span>)
+        fn = <span class="hljs-keyword">lambda</span>: flash_attn_func(qkv, causal=causal)
+        <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;bwd&quot;</span>:
+            o = fn()
+            do = torch.randn_like(o)
+            fn = <span class="hljs-keyword">lambda</span>: o.backward(do, retain_graph=<span class="hljs-literal">True</span>)
+        ms = triton.testing.do_bench(fn)
+    flops_per_matmul = <span class="hljs-number">2.0</span> * BATCH * H * N_CTX * N_CTX * HEAD_DIM
+    total_flops = <span class="hljs-number">2</span> * flops_per_matmul
+    <span class="hljs-keyword">if</span> causal:
+        total_flops *= <span class="hljs-number">0.5</span>
+    <span class="hljs-keyword">if</span> mode == <span class="hljs-string">&quot;bwd&quot;</span>:
+        total_flops *= <span class="hljs-number">2.5</span>  <span class="hljs-comment"># 2.0(bwd) + 0.5(recompute)</span>
+    <span class="hljs-keyword">return</span> total_flops * <span class="hljs-number">1e-12</span> / (ms * <span class="hljs-number">1e-3</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    <span class="hljs-comment"># only works on post-Ampere GPUs right now</span>
+    bench_flash_attention.run(save_path=<span class="hljs-string">&quot;.&quot;</span>, print_data=<span class="hljs-literal">True</span>)
+</code></pre>
+<h3 id="官方文档实测性能图表全部-8-组配置">官方文档实测性能图表（全部 8 组配置）</h3>
+<p>以下 8 张曲线图由 Triton 官方文档构建流水线执行上述基准测试脚本直接生成（<code>BATCH=4, N_HEADS=32</code>，横轴为序列长度 <code>N_CTX</code>，纵轴为算力吞吐 <code>TFLOPS</code>）。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>图号</th>
+<th>配置参数（<code>HEAD_DIM</code> / <code>mode</code> / <code>causal</code>）</th>
+<th>官方实测特征摘要</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>图 1</td>
+<td><code>d=64</code>, <code>fwd</code>, <code>causal=True</code></td>
+<td>FP16 从 ~112 攀升至 ~164 TFLOPS；FP8 从 ~80 攀升至 ~122 TFLOPS</td>
+</tr>
+<tr>
+<td>图 2</td>
+<td><code>d=64</code>, <code>fwd</code>, <code>causal=False</code></td>
+<td>非因果负载更均衡，FP16 起始即达 ~142 TFLOPS 并稳定至 ~159 TFLOPS</td>
+</tr>
+<tr>
+<td>图 3</td>
+<td><code>d=64</code>, <code>bwd</code>, <code>causal=True</code></td>
+<td>反向传播均以 FP16 执行，双曲线重合，从 ~54 攀升至 ~93 TFLOPS</td>
+</tr>
+<tr>
+<td>图 4</td>
+<td><code>d=64</code>, <code>bwd</code>, <code>causal=False</code></td>
+<td>双曲线重合，从 ~74 攀升至 ~94 TFLOPS</td>
+</tr>
+<tr>
+<td>图 5</td>
+<td><code>d=128</code>, <code>fwd</code>, <code>causal=True</code></td>
+<td>更高算术强度使 FP16 达 ~167 TFLOPS，FP8 达 ~136 TFLOPS</td>
+</tr>
+<tr>
+<td>图 6</td>
+<td><code>d=128</code>, <code>fwd</code>, <code>causal=False</code></td>
+<td>FP16 从 ~143 攀升至 ~166 TFLOPS，FP8 稳定于 ~134 TFLOPS</td>
+</tr>
+<tr>
+<td>图 7</td>
+<td><code>d=128</code>, <code>bwd</code>, <code>causal=True</code></td>
+<td>固定 <code>NUM_STAGES=5</code> 在构建机 GPU 上触发寄存器溢出，吞吐降至 ~2.33–2.58 TFLOPS</td>
+</tr>
+<tr>
+<td>图 8</td>
+<td><code>d=128</code>, <code>bwd</code>, <code>causal=False</code></td>
+<td>与图 7 同因，吞吐稳定在 ~2.48–2.59 TFLOPS</td>
+</tr>
+</tbody>
+</table></div>
+<h4>第一组：<code>HEAD_DIM = 64</code>（前向与反向）</h4>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_06-fused-attention_001.png" alt="官方基准图 1：fused-attention-batch4-head32-d64-fwd-causal=True（HEAD_DIM=64，前向，因果掩码；Triton FP16 最高约 164 TFLOPS，FP8 约 122 TFLOPS）" loading="lazy" /><figcaption>官方基准图 1：fused-attention-batch4-head32-d64-fwd-causal=True（HEAD_DIM=64，前向，因果掩码；Triton FP16 最高约 164 TFLOPS，FP8 约 122 TFLOPS）</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_06-fused-attention_002.png" alt="官方基准图 2：fused-attention-batch4-head32-d64-fwd-causal=False（HEAD_DIM=64，前向，无掩码；Triton FP16 在 1K–16K 序列长度维持 142–159 TFLOPS）" loading="lazy" /><figcaption>官方基准图 2：fused-attention-batch4-head32-d64-fwd-causal=False（HEAD_DIM=64，前向，无掩码；Triton FP16 在 1K–16K 序列长度维持 142–159 TFLOPS）</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_06-fused-attention_003.png" alt="官方基准图 3：fused-attention-batch4-head32-d64-bwd-causal=True（HEAD_DIM=64，反向，因果掩码；FP16 与 FP8 配置在反向阶段均走 FP16 路径，最高约 93 TFLOPS）" loading="lazy" /><figcaption>官方基准图 3：fused-attention-batch4-head32-d64-bwd-causal=True（HEAD_DIM=64，反向，因果掩码；FP16 与 FP8 配置在反向阶段均走 FP16 路径，最高约 93 TFLOPS）</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_06-fused-attention_004.png" alt="官方基准图 4：fused-attention-batch4-head32-d64-bwd-causal=False（HEAD_DIM=64，反向，无掩码；最高约 94 TFLOPS）" loading="lazy" /><figcaption>官方基准图 4：fused-attention-batch4-head32-d64-bwd-causal=False（HEAD_DIM=64，反向，无掩码；最高约 94 TFLOPS）</figcaption></figure>
+<h4>第二组：<code>HEAD_DIM = 128</code>（前向与反向）</h4>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_06-fused-attention_005.png" alt="官方基准图 5：fused-attention-batch4-head32-d128-fwd-causal=True（HEAD_DIM=128，前向，因果掩码；Triton FP16 最高约 167 TFLOPS，FP8 约 136 TFLOPS）" loading="lazy" /><figcaption>官方基准图 5：fused-attention-batch4-head32-d128-fwd-causal=True（HEAD_DIM=128，前向，因果掩码；Triton FP16 最高约 167 TFLOPS，FP8 约 136 TFLOPS）</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_06-fused-attention_006.png" alt="官方基准图 6：fused-attention-batch4-head32-d128-fwd-causal=False（HEAD_DIM=128，前向，无掩码；Triton FP16 最高约 166 TFLOPS，FP8 约 134 TFLOPS）" loading="lazy" /><figcaption>官方基准图 6：fused-attention-batch4-head32-d128-fwd-causal=False（HEAD_DIM=128，前向，无掩码；Triton FP16 最高约 166 TFLOPS，FP8 约 134 TFLOPS）</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_06-fused-attention_007.png" alt="官方基准图 7：fused-attention-batch4-head32-d128-bwd-causal=True（HEAD_DIM=128，反向，因果掩码；固定高流水线深度导致寄存器溢出，文档构建机实测约 2.33–2.58 TFLOPS）" loading="lazy" /><figcaption>官方基准图 7：fused-attention-batch4-head32-d128-bwd-causal=True（HEAD_DIM=128，反向，因果掩码；固定高流水线深度导致寄存器溢出，文档构建机实测约 2.33–2.58 TFLOPS）</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/sphx_glr_06-fused-attention_008.png" alt="官方基准图 8：fused-attention-batch4-head32-d128-bwd-causal=False（HEAD_DIM=128，反向，无掩码；文档构建机实测约 2.48–2.59 TFLOPS）" loading="lazy" /><figcaption>官方基准图 8：fused-attention-batch4-head32-d128-bwd-causal=False（HEAD_DIM=128，反向，无掩码；文档构建机实测约 2.48–2.59 TFLOPS）</figcaption></figure>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../05-layer-norm/"><span class="pager-dir">← 上一节 (T05)</span><span class="pager-title">05 融合 LayerNorm 前反向</span></a>
+        <a class="pager-card next" href="../07-extern-functions/"><span class="pager-dir">下一节 (T07) →</span><span class="pager-title">07 外部 Libdevice 函数</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#环境依赖与硬件架构检测">环境依赖与硬件架构检测</a></li><li class="toc-h2"><a href="#前向传播内循环attnfwdinner">前向传播内循环（_attn_fwd_inner）</a></li><li class="toc-h2"><a href="#主机端-tma-描述符钩子与自动调优配置">主机端 TMA 描述符钩子与自动调优配置</a></li><li class="toc-h2"><a href="#前向传播主核函数attnfwd">前向传播主核函数（_attn_fwd）</a></li><li class="toc-h2"><a href="#反向传播预处理与核心算子attnbwd">反向传播预处理与核心算子（_attn_bwd_*）</a></li><li class="toc-h2"><a href="#pytorch-autograd-封装attention">PyTorch Autograd 封装（_attention）</a></li><li class="toc-h2"><a href="#数值正确性单元测试">数值正确性单元测试</a></li><li class="toc-h2"><a href="#性能基准测试benchmark与官方实测曲线">性能基准测试（Benchmark）与官方实测曲线</a></li><li class="toc-h3"><a href="#官方文档实测性能图表全部-8-组配置">官方文档实测性能图表（全部 8 组配置）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

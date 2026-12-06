@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 12：Blackwell Cluster Launch Control (CLC) 硬件动态工作窃取 · 源码精译版 · Triton Tutorials</title>
+  <meta name="description" content="硬件级异步取消未发射 CTA 块、消除不规则负载长尾与动态持久化调度" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>源码精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gluon-12-cluster-launch-control/" class="">交互精学版</a>
+        <a href="./" class="active">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link active" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G12 · 源码精译版</div>
+        <h1 class="chapter-title">Gluon 12：Blackwell Cluster Launch Control (CLC) 硬件动态工作窃取</h1>
+        <p class="chapter-subtitle">硬件级异步取消未发射 CTA 块、消除不规则负载长尾与动态持久化调度</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gluon-12-cluster-launch-control/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本教程介绍 NVIDIA Blackwell（<code>SM100+</code>）架构引入的硬件级动态任务调度机制——<strong>簇启动控制（Cluster Launch Control，CLC）</strong>。借助 CLC，提前完成当前分块计算的线程块（CTA / Cluster）可以异步取消硬件启动队列中尚未启动的簇并接管其工作，从而在不改动矩阵乘计算主循环的前提下显著改善多 SM 间的负载均衡。</p>
+<blockquote>
+<p>本页严格忠实于官方上游源码 <code>upstream/tutorials/gluon/12-cluster-launch-control.py</code>，完整保留全部 302 行可运行 Python/Gluon 代码，并对所有文档字符串、内联注释、CLC 原语语义以及 GB200 实测基准结果进行逐段中文精译与结构化整理。</p>
+</blockquote>
+<hr>
+<h2 id="簇启动控制clc概述与核心洞察">簇启动控制（CLC）概述与核心洞察</h2>
+<p><strong>簇启动控制（Cluster Launch Control，CLC）</strong>是 NVIDIA Blackwell（<code>SM100+</code>）架构提供的一项硬件特性，用于在线程块（Thread Block / CTA）之间实现硬件辅助的动态工作分发。当某个线程块提前完成自身任务时，它可以取消一个<strong>尚未启动（not-yet-launched）</strong>的簇（Cluster）并接管该簇原本要执行的工作，从而提升多 SM 之间的负载均衡度。</p>
+<p>本教程将依次演示以下三项内容：</p>
+<ol>
+<li><strong>CLC 核心编程接口（CLC API）</strong>：<code>try_cancel</code>、<code>is_canceled</code>、<code>get_first_ctaid</code>（在 Gluon 中封装为 <code>program_id(dim)</code>）。</li>
+<li><strong>CLC 异步延迟隐藏</strong>：如何将 CLC 请求与矩阵乘法计算重叠执行，以彻底隐藏硬件调度交互的延迟。</li>
+<li><strong>与静态调度持久矩阵乘的性能对比</strong>：在同一套持久化矩阵乘法内核框架下，对比静态调度器与 CLC 动态调度器的实测算力表现。</li>
+</ol>
+<h3 id="核心洞察key-insight">核心洞察（Key Insight）</h3>
+<p>使用 CLC 最关键的性能优化在于：<strong>在当前分块的 TMA 前导阶段（Prologue）提前发射 CLC 取消请求，并在当前分块计算彻底完成后再检查 CLC 返回结果</strong>。这种“前导发射、尾声验收”的调度编排能够将 CLC 请求往返的硬件延迟完全隐藏在耗时的矩阵乘法计算背后。</p>
+<h3 id="gluon-clc-api-速览">Gluon CLC API 速览</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Gluon API</th>
+<th style="text-align:left">语义与功能说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>clc.try_cancel(result, mbar)</code></td>
+<td style="text-align:left">向硬件发起一次异步 CLC 请求，尝试取消调度队列中一个尚未启动的待执行簇，结果写入共享内存缓冲区 <code>result</code>，完成后通知 <code>mbar</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>clc_result = clc.load_result(result)</code></td>
+<td style="text-align:left">将硬件写入共享内存 <code>result</code> 的 CLC 响应句柄加载到寄存器中</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>clc_result.is_canceled()</code></td>
+<td style="text-align:left">若成功取消了一个待启动簇则返回 <code>True</code>（表示当前块成功窃取到新任务），否则返回 <code>False</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>clc_result.program_id(dim)</code></td>
+<td style="text-align:left">提取被取消簇在第 <code>dim</code> 维上的程序 ID（对应底层 PTX 的 <code>get_first_ctaid</code> 查询指令）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="环境依赖blackwell-架构检查与模块复用">环境依赖、Blackwell 架构检查与模块复用</h2>
+<p>首先导入所需的 PyTorch、Triton、Gluon 与 Blackwell 专用硬件原语模块（包括 <code>TensorDescriptor</code>、<code>tma</code>、<code>mbarrier</code>、<code>fence_async_shared</code> 以及 <code>clc</code>），检查当前 GPU 是否为 Blackwell（计算能力主版本号 $\ge 10$），并复用第 7 节（<code>07-persistence</code>）中已经构建好的持久内核辅助组件（如 <code>MMAv5</code>、<code>issue_loads</code>、<code>issue_mma</code> 和 <code>get_flops</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> importlib
+
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> gl
+<span class="hljs-keyword">from</span> triton.experimental.gluon.nvidia.blackwell <span class="hljs-keyword">import</span> TensorDescriptor
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.blackwell <span class="hljs-keyword">import</span> tma, mbarrier, fence_async_shared, clc
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_blackwell</span>():
+    <span class="hljs-keyword">return</span> torch.cuda.is_available() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">10</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> is_blackwell():
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This tutorial requires Blackwell (SM100+) GPU&quot;</span>)
+
+<span class="hljs-comment"># Re-use helpers from tutorial 7.</span>
+t7 = importlib.import_module(<span class="hljs-string">&quot;07-persistence&quot;</span>)
+</code></pre>
+<hr>
+<h2 id="动态-clc-调度器与静态调度器对比实现">动态 CLC 调度器与静态调度器对比实现</h2>
+<p>本教程构建的 CLC 矩阵乘法内核会先处理分配给自己的分块（Tile），然后尝试窃取（steal）额外的未启动分块。CLC 请求在每个分块的前导阶段发出，以便在当前分块计算完毕时结果已经就绪。</p>
+<p>整个主内核与第 7 节中的 <code>persistent_matmul_kernel</code> 完全一致，唯一区别是将分块调度器抽象为统一的 <code>SchedulerImpl</code> 接口（包含 <code>initialize</code>、<code>try_cancel</code>、<code>advance</code> 三个方法），从而可以无缝切换动态 CLC 调度与静态调度。</p>
+<h3 id="1-clc-动态分块调度器clctilescheduler">1. CLC 动态分块调度器（<code>ClcTileScheduler</code>）</h3>
+<p><code>ClcTileScheduler</code> 使用 <code>@gluon.aggregate</code> 聚合类维护动态调度所需的全部状态：</p>
+<ul>
+<li><code>has_work</code>：布尔张量标量，指示当前 CTA 是否仍有待处理的分块；初始值为 <code>True</code>（因为网格按总分块数启动，每个实际被启动的 CTA 必然对应一个合法的初始 <code>program_id(0)</code>）。</li>
+<li><code>tile_id</code>：当前正在处理的线性分块编号，初始化为 <code>gl.program_id(0)</code>。</li>
+<li><code>clc_result_buf</code>：位于共享内存（SMEM）中的 16 字节响应缓冲区，类型为 <code>gl.int64</code>、形状为 <code>[2]</code>，使用无交错（Unswizzled）的线性共享布局 <code>gl.SwizzledSharedLayout(1, 1, 1, [0])</code>。</li>
+<li><code>barrier</code>：用于同步异步 CLC 硬件写回的 <code>mbarrier</code> 描述符，初始化到达计数 <code>count=1</code>。</li>
+<li><code>phase</code>：<code>mbarrier</code> 的奇偶相位位（初始为 <code>0</code>，每次 <code>advance()</code> 后通过 <code>self.phase ^ 1</code> 翻转）。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">ClcTileScheduler</span>:
+    has_work: gl.tensor
+    tile_id: gl.tensor
+    clc_result_buf: gl.shared_memory_descriptor
+    barrier: gl.shared_memory_descriptor
+    phase: gl.tensor
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize</span>(<span class="hljs-params">M, N, BLOCK_M, BLOCK_N</span>):
+        has_work = gl.to_tensor(<span class="hljs-literal">True</span>)
+        starting_tile_id = gl.program_id(<span class="hljs-number">0</span>)
+
+        barrier = mbarrier.allocate_mbarrier()
+        clc_result_buffer = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">2</span>], gl.SwizzledSharedLayout(<span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, [<span class="hljs-number">0</span>]))
+        mbarrier.init(barrier, count=<span class="hljs-number">1</span>)
+        phase = gl.to_tensor(<span class="hljs-number">0</span>)
+        <span class="hljs-keyword">return</span> ClcTileScheduler(has_work, starting_tile_id, clc_result_buffer, barrier, phase)
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">try_cancel</span>(<span class="hljs-params">self</span>) -&gt; <span class="hljs-literal">None</span>:
+        clc.try_cancel(<span class="hljs-variable language_">self</span>.clc_result_buf, <span class="hljs-variable language_">self</span>.barrier)
+        mbarrier.expect(<span class="hljs-variable language_">self</span>.barrier, <span class="hljs-number">16</span>)
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">advance</span>(<span class="hljs-params">self</span>):
+        mbarrier.wait(<span class="hljs-variable language_">self</span>.barrier, <span class="hljs-variable language_">self</span>.phase)
+        clc_res = clc.load_result(<span class="hljs-variable language_">self</span>.clc_result_buf)
+        has_work = clc_res.is_canceled()
+        next_tile_id = clc_res.program_id(<span class="hljs-number">0</span>)
+        <span class="hljs-keyword">return</span> ClcTileScheduler(has_work, next_tile_id, <span class="hljs-variable language_">self</span>.clc_result_buf, <span class="hljs-variable language_">self</span>.barrier, <span class="hljs-variable language_">self</span>.phase ^ <span class="hljs-number">1</span>)
+</code></pre>
+<p>关键实现细节说明：</p>
+<ul>
+<li><strong><code>try_cancel(self)</code></strong>：调用 <code>clc.try_cancel(self.clc_result_buf, self.barrier)</code> 异步提交取消请求，并通过 <code>mbarrier.expect(self.barrier, 16)</code> 宣告期望硬件完成 <strong>16 字节</strong>（对应 <code>2 × int64</code> 的 128 位 CLC 响应）的异步写入事务。</li>
+<li><strong><code>advance(self)</code></strong>：在当前分块计算与写回完毕后调用 <code>mbarrier.wait(self.barrier, self.phase)</code> 等待 16 字节响应落入 SMEM；随后用 <code>clc.load_result</code> 载入寄存器，调用 <code>is_canceled()</code> 判断是否成功窃取到新簇，用 <code>program_id(0)</code> 取出新分块编号，并将 <code>phase</code> 翻转（<code>self.phase ^ 1</code>）以供下一轮复用。由于 <code>@gluon.aggregate</code> 不可变，方法返回一个包含新状态的 <code>ClcTileScheduler</code> 实例。</li>
+</ul>
+<h3 id="2-静态分块调度器statictilescheduler">2. 静态分块调度器（<code>StaticTileScheduler</code>）</h3>
+<p>为了直接对比动态调度带来的性能收益，我们同时实现了一个遵循完全相同接口的静态调度器 <code>StaticTileScheduler</code>：</p>
+<ul>
+<li><code>initialize</code>：计算总分块数 <code>num_tiles = gl.cdiv(M, BLOCK_M) * gl.cdiv(N, BLOCK_N)</code>，以 <code>gl.program_id(0)</code> 作为起始分块，并检查 <code>starting_tile_id &lt; num_tiles</code>。</li>
+<li><code>try_cancel</code>：空操作（<code>pass</code>），静态调度无需异步请求。</li>
+<li><code>advance</code>：以网格大小 <code>gl.num_programs(0)</code>（即 GPU 的 SM 数量）为固定步长推进 <code>next_tile_id = self.tile_id + gl.num_programs(0)</code>，直到超出 <code>num_tiles</code>。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">StaticTileScheduler</span>:
+    has_work: gl.tensor
+    tile_id: gl.tensor
+    num_tiles: gl.tensor
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize</span>(<span class="hljs-params">M, N, BLOCK_M, BLOCK_N</span>):
+        starting_tile_id = gl.program_id(<span class="hljs-number">0</span>)
+        num_tiles = gl.cdiv(M, BLOCK_M) * gl.cdiv(N, BLOCK_N)
+        has_work = starting_tile_id &lt; num_tiles
+        <span class="hljs-keyword">return</span> StaticTileScheduler(has_work, starting_tile_id, num_tiles)
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">try_cancel</span>(<span class="hljs-params">self</span>) -&gt; <span class="hljs-literal">None</span>:
+        <span class="hljs-keyword">pass</span>
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">advance</span>(<span class="hljs-params">self</span>):
+        next_tile_id = <span class="hljs-variable language_">self</span>.tile_id + gl.num_programs(<span class="hljs-number">0</span>)
+        has_work = next_tile_id &lt; <span class="hljs-variable language_">self</span>.num_tiles
+        <span class="hljs-keyword">return</span> StaticTileScheduler(has_work, next_tile_id, <span class="hljs-variable language_">self</span>.num_tiles)
+</code></pre>
+<hr>
+<h2 id="持久矩阵乘法内核与宿主机启动器">持久矩阵乘法内核与宿主机启动器</h2>
+<h3 id="1-分组-l2-映射computepid与持久主内核persistentmatmulkernel">1. 分组 L2 映射（<code>_compute_pid</code>）与持久主内核（<code>persistent_matmul_kernel</code>）</h3>
+<p><code>_compute_pid</code> 将一维线性 <code>tile_id</code> 映射为按 <code>GROUP_SIZE_M = 8</code> 分组排列的二维输出分块坐标 <code>(pid_m, pid_n)</code>，以提升 L2 缓存重用率。在 <code>persistent_matmul_kernel</code> 中：</p>
+<ol>
+<li>在持久外层循环之前，初始化 TMA 流水线所需的 <code>num_buffers</code> 个 <code>mbarrier</code>、生产者/消费者计数器（<code>producer = 0</code>、<code>consumer = 0</code>）、<code>MMAImpl</code>（Blackwell 上的 <code>MMAv5</code>）以及 <code>SchedulerImpl</code>（<code>ClcTileScheduler</code> 或 <code>StaticTileScheduler</code>）。</li>
+<li>在 <code>while scheduler.has_work:</code> 循环体内：
+<ul>
+<li>计算当前分块的 <code>(pid_m, pid_n)</code> 与全局偏移 <code>(off_m, off_n)</code>；</li>
+<li><strong>立即调用 <code>scheduler.try_cancel()</code></strong>，在 TMA 预取与 K 维主循环开始前异步发射下一个分块的窃取请求；</li>
+<li>分配 <code>a_bufs</code>、<code>b_bufs</code> 共享内存环形缓冲区，执行 <code>num_buffers - 2</code> 步 TMA 预取前导、主循环的 TMA 与 MMA 流水重叠，以及末尾 <code>num_buffers - 2</code> 步 MMA 排空；</li>
+<li>等待所有在途 MMA 完成（<code>mma.wait_num_outstanding(0)</code>），从 Tensor Memory 取出累加结果 <code>c</code>，转为 <code>dtype</code> 写入 <code>c_smem</code>，执行 <code>fence_async_shared()</code> 后通过 <code>tma.async_store</code> 写回全局内存并等待写回完成（<code>tma.store_wait</code>）；</li>
+<li>最后调用 <code>scheduler = scheduler.advance()</code> 验收前导阶段发出的 CLC 请求（或静态步进），决定下一轮迭代的 <code>tile_id</code> 与退出条件。</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_compute_pid</span>(<span class="hljs-params">tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M</span>):
+    group_id = tile_id // num_pid_in_group
+    first_pid_m = group_id * GROUP_SIZE_M
+    group_size_m = <span class="hljs-built_in">min</span>(num_pid_m - first_pid_m, GROUP_SIZE_M)
+    pid_m = first_pid_m + (tile_id % group_size_m)
+    pid_n = (tile_id % num_pid_in_group) // group_size_m
+    <span class="hljs-keyword">return</span> pid_m, pid_n
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_matmul_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, MMAImpl: gl.constexpr, SchedulerImpl: gl.constexpr,
+                             num_buffers: gl.constexpr, num_warps: gl.constexpr</span>):
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>]
+    dtype: gl.constexpr = a_desc.dtype
+    K = a_desc.shape[<span class="hljs-number">1</span>]
+    N = c_desc.shape[<span class="hljs-number">0</span>]
+    M = c_desc.shape[<span class="hljs-number">1</span>]
+
+    num_pid_n = gl.cdiv(N, BLOCK_N)
+    num_pid_m = gl.cdiv(M, BLOCK_M)
+    GROUP_SIZE_M: gl.constexpr = <span class="hljs-number">8</span>
+    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+
+    bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.init(bars.index(i), count=<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># Producer and consumer indices.</span>
+    producer = <span class="hljs-number">0</span>
+    consumer = <span class="hljs-number">0</span>
+
+    mma = MMAImpl.initialize(dtype, BLOCK_M, BLOCK_N, num_warps)
+    scheduler = SchedulerImpl.initialize(M, N, BLOCK_M, BLOCK_N)
+    <span class="hljs-keyword">while</span> scheduler.has_work:
+        pid_m, pid_n = _compute_pid(scheduler.tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M)
+        off_m = pid_m * BLOCK_M
+        off_n = pid_n * BLOCK_N
+
+        scheduler.try_cancel()
+
+        a_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + a_desc.block_type.shape, a_desc.layout)
+        b_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + b_desc.block_type.shape, b_desc.layout)
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> gl.static_range(<span class="hljs-number">0</span>, BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), BLOCK_K):
+            producer = t7.issue_loads(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers)
+
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), K, BLOCK_K):
+            producer = t7.issue_loads(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers)
+            consumer, mma = t7.issue_mma(consumer, mma, bars, a_bufs, b_bufs, num_buffers)
+
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> gl.static_range(num_buffers - <span class="hljs-number">2</span>):
+            consumer, mma = t7.issue_mma(consumer, mma, bars, a_bufs, b_bufs, num_buffers)
+
+        mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+        c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+        c, mma = mma.take_result()
+        c_smem.store(c.to(dtype))
+        fence_async_shared()
+        tma.async_store(c_desc, [off_m, off_n], c_smem)
+        tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+        scheduler = scheduler.advance()
+</code></pre>
+<h3 id="2-宿主机启动器runmatmulkernel与网格配置差异">2. 宿主机启动器（<code>run_matmul_kernel</code>）与网格配置差异</h3>
+<p>注意 <code>run_matmul_kernel</code> 中 <code>use_clc=True</code> 与 <code>use_clc=False</code> 之间<strong>最关键的网格启动（Grid Launch）差异</strong>：</p>
+<ul>
+<li><strong>启用 CLC（<code>use_clc=True</code>）</strong>：启动<strong>完整的逻辑分块网格</strong> <code>grid = num_pid_m * num_pid_n</code>，并传入 <code>SchedulerImpl = ClcTileScheduler</code>。硬件调度器先在 SM 上驻留第一波 CTA，其余未启动的 CTA 留在硬件启动队列中供运行中的 CTA 通过 <code>clc.try_cancel</code> 动态窃取。</li>
+<li><strong>静态持久化（<code>use_clc=False</code>）</strong>：仅启动与物理 SM 数量相等的网格 <code>grid = dev_props.multi_processor_count</code>，并传入 <code>SchedulerImpl = StaticTileScheduler</code>，每个常驻 CTA 按步长 <code>num_sms</code> 静态遍历分配给自己的分块。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">run_matmul_kernel</span>(<span class="hljs-params">A, B, C, BLOCK_M=<span class="hljs-number">128</span>, BLOCK_N=<span class="hljs-number">256</span>, BLOCK_K=<span class="hljs-number">64</span>, num_buffers=<span class="hljs-number">3</span>, num_warps=<span class="hljs-number">4</span>, use_clc=<span class="hljs-literal">True</span></span>):
+    M, N = C.shape
+    a_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_K], gl.float16)
+    b_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_K, BLOCK_N], gl.float16)
+    c_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N], gl.float16)
+    a_desc = TensorDescriptor.from_tensor(A, [BLOCK_M, BLOCK_K], a_layout)
+    b_desc = TensorDescriptor.from_tensor(B, [BLOCK_K, BLOCK_N], b_layout)
+    c_desc = TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N], c_layout)
+
+    <span class="hljs-keyword">if</span> use_clc:
+        num_pid_m = triton.cdiv(M, BLOCK_M)
+        num_pid_n = triton.cdiv(N, BLOCK_N)
+        grid = num_pid_m * num_pid_n
+        SchedulerImpl = ClcTileScheduler
+    <span class="hljs-keyword">else</span>:
+        dev_props = torch.cuda.get_device_properties(A.device)
+        grid = dev_props.multi_processor_count
+        SchedulerImpl = StaticTileScheduler
+
+    MMAImpl = t7.MMAv5
+    persistent_matmul_kernel[(grid, )](a_desc, b_desc, c_desc, MMAImpl, SchedulerImpl, num_buffers, num_warps=num_warps)
+</code></pre>
+<hr>
+<h2 id="单元测试与性能基准测试benchmark">单元测试与性能基准测试（Benchmark）</h2>
+<h3 id="1-pytest-正确性测试testop">1. Pytest 正确性测试（<code>test_op</code>）</h3>
+<p>测试覆盖对齐尺寸 $(8192, 8192, 8192)$ 与非对齐边界尺寸 $(1000, 1000, 1000)$，并分别验证 <code>use_clc=True</code> 与 <code>use_clc=False</code> 两种调度器输出与 <code>torch.mm</code> 参考解的一致性：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_blackwell(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Blackwell&quot;</span></span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span></span>), (<span class="hljs-params"><span class="hljs-number">1000</span>, <span class="hljs-number">1000</span>, <span class="hljs-number">1000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;use_clc&quot;</span>, [<span class="hljs-literal">True</span>, <span class="hljs-literal">False</span>]</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_op</span>(<span class="hljs-params">M, N, K, use_clc</span>):
+    A = torch.randn(M, K, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+
+    C_ref = torch.mm(A, B)
+    run_matmul_kernel(A, B, C, use_clc=use_clc)
+
+    torch.testing.assert_close(C, C_ref)
+</code></pre>
+<h3 id="2-cuda-graph-基准测试benchmark">2. CUDA Graph 基准测试（<code>benchmark</code>）</h3>
+<p>基准脚本使用 <code>triton.testing.do_bench_cudagraph</code> 在 $8192 \times 8192 \times 8192$ 的 FP16 矩阵乘法上分别测量静态基线与 CLC 动态调度的有效 TFLOPS，并在结束后执行 $1024 \times 1024$ 的正确性复核：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>():
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">60</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Cluster Launch Control (CLC) Matmul - Blackwell&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">60</span>)
+
+    props = torch.cuda.get_device_properties(<span class="hljs-number">0</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Device: <span class="hljs-subst">{props.name}</span>, SMs: <span class="hljs-subst">{props.multi_processor_count}</span>&quot;</span>)
+
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Matrix: <span class="hljs-subst">{M}</span>x<span class="hljs-subst">{N}</span>x<span class="hljs-subst">{K}</span>&quot;</span>)
+
+    A = torch.randn(M, K, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+
+    <span class="hljs-comment"># Static baseline</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">static_fn</span>():
+        run_matmul_kernel(A, B, C, use_clc=<span class="hljs-literal">False</span>)
+
+    ms = triton.testing.do_bench_cudagraph(static_fn)
+    static_tflops = t7.get_flops(ms, M, N, K)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\nStatic:     <span class="hljs-subst">{static_tflops:<span class="hljs-number">7.2</span>f}</span> TFLOPS&quot;</span>)
+
+    <span class="hljs-comment"># CLC matmul</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">clc_fn</span>():
+        run_matmul_kernel(A, B, C)
+
+    ms = triton.testing.do_bench_cudagraph(clc_fn)
+    clc_tflops = t7.get_flops(ms, M, N, K)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;CLC:        <span class="hljs-subst">{clc_tflops:<span class="hljs-number">7.2</span>f}</span> TFLOPS (<span class="hljs-subst">{<span class="hljs-number">100</span>*clc_tflops/static_tflops:<span class="hljs-number">.1</span>f}</span>% of static)&quot;</span>)
+
+    <span class="hljs-comment"># Correctness check</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nVerifying correctness...&quot;</span>)
+    A_test = torch.randn(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    B_test = torch.randn(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    C_ref = torch.mm(A_test, B_test)
+    C_clc = torch.empty_like(C_ref)
+    run_matmul_kernel(A_test, B_test, C_clc)
+    torch.cuda.synchronize()
+    max_diff = (C_ref - C_clc).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>().item()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Max diff: <span class="hljs-subst">{max_diff:<span class="hljs-number">.6</span>f}</span>&quot;</span>)
+    <span class="hljs-keyword">assert</span> max_diff &lt; <span class="hljs-number">1.0</span>, <span class="hljs-string">&quot;Correctness check failed&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;✓ Correctness verified&quot;</span>)
+</code></pre>
+<h3 id="3-gb200-实测输出与性能归因分析">3. GB200 实测输出与性能归因分析</h3>
+<p>在配备 152 个 SM 的 NVIDIA GB200 上，一次典型的基准运行输出如下：</p>
+<pre><code class="hljs language-text">============================================================
+Cluster Launch Control (CLC) Matmul - Blackwell
+============================================================
+Device: NVIDIA GB200, SMs: 152
+Matrix: 8192x8192x8192
+
+Static:     1040.13 TFLOPS
+CLC:        1080.74 TFLOPS (103.9% of static)
+</code></pre>
+<p>官方基准结果揭示了以下三点重要结论：</p>
+<ol>
+<li><strong>零计算改动实现 3.9% 加速</strong>：在完全没有修改矩阵乘法计算主循环的情况下，CLC 带来了约 <strong>3.9%</strong> 的加速（不同运行之间会有小幅波动）。其根源在于，即便对于规则的稠密矩阵乘，<strong>不同分块的实际计算耗时始终存在微小的运行时波动</strong>——例如，某些分块的输入数据恰好命中 L2 缓存，而另一些分块则会遭遇缓存未命中（Cache Miss）。在静态调度器下，整个内核的执行时间受制于<strong>最慢的那个 SM</strong> 完成其固定分配的 $\text{num\_tiles} / \text{num\_sms}$ 个分块的总耗时；而 CLC 能够动态平衡负载，让提前完工的 SM 接管更多分块，让耗时较长的 SM 少做分块，从而压缩长尾。</li>
+<li><strong>高度不均衡负载下的收益更加显著</strong>：在运行时工作量方差更大的内核中，CLC 的优势会成倍放大——例如<strong>不规则矩阵乘法（Ragged Matmul）</strong>，其中不同输出分块对应的规约维度 $K$ 长度各不相同。</li>
+<li><strong>与 Blackwell 之前架构上软件原子计数器的对比</strong>：在 Blackwell 之前的 GPU 架构上，开发者可以通过全局内存中的原子计数器（Global Atomic Counter）追踪下一个可用 <code>tile_id</code> 来模拟类似效果；但这种方式需要额外的运行时开销（例如在每次内核启动前必须将全局原子计数器清零），对于本身负载较为均衡的工作负载，这部分清零与原子争用开销往往会抵消掉动态调度带来的收益。</li>
+</ol>
+<hr>
+<h2 id="完整官方源码12-cluster-launch-controlpy">完整官方源码（<code>12-cluster-launch-control.py</code>）</h2>
+<p>以下为官方上游文件 <code>upstream/tutorials/gluon/12-cluster-launch-control.py</code> 的 100% 完整无删减源码，可直接保存并在 Blackwell（<code>SM100+</code>）GPU 环境中运行：</p>
+<pre><code class="hljs language-python"><span class="hljs-string">&quot;&quot;&quot;
+Cluster Launch Control (CLC)
+============================
+
+Cluster Launch Control (CLC) is a Blackwell (SM100+) hardware feature that enables
+dynamic work distribution between thread blocks. When a block finishes early, it can
+cancel a not-yet-launched cluster and take over its work, improving load balancing.
+
+This tutorial demonstrates:
+1. The CLC API: try_cancel, is_canceled, get_first_ctaid
+2. How to overlap CLC with computation to hide latency
+3. A comparison with a statically scheduled persistent matmul
+
+Key Insight
+-----------
+The critical optimization is issuing CLC during the TMA prologue and checking
+the result after tile completion. This hides CLC latency behind computation.
+
+CLC API
+-------
+- ``clc.try_cancel(result, mbar)``: Issue async CLC request to cancel a pending cluster
+- ``clc_result = clc.load_result(result)``: Load CLC response into registers
+- ``clc_result.is_canceled()``: Returns True if a cluster was successfully canceled
+- ``clc_result.program_id(dim)``: Get the canceled cluster&#x27;s program ID
+&quot;&quot;&quot;</span>
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> pytest
+<span class="hljs-keyword">import</span> importlib
+
+<span class="hljs-keyword">from</span> triton.experimental <span class="hljs-keyword">import</span> gluon
+<span class="hljs-keyword">from</span> triton.experimental.gluon <span class="hljs-keyword">import</span> language <span class="hljs-keyword">as</span> gl
+<span class="hljs-keyword">from</span> triton.experimental.gluon.nvidia.blackwell <span class="hljs-keyword">import</span> TensorDescriptor
+<span class="hljs-keyword">from</span> triton.experimental.gluon.language.nvidia.blackwell <span class="hljs-keyword">import</span> tma, mbarrier, fence_async_shared, clc
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">is_blackwell</span>():
+    <span class="hljs-keyword">return</span> torch.cuda.is_available() <span class="hljs-keyword">and</span> torch.cuda.get_device_capability()[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">10</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> is_blackwell():
+    <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;This tutorial requires Blackwell (SM100+) GPU&quot;</span>)
+
+<span class="hljs-comment"># Re-use helpers from tutorial 7.</span>
+t7 = importlib.import_module(<span class="hljs-string">&quot;07-persistence&quot;</span>)
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># CLC Matmul Kernel</span>
+<span class="hljs-comment"># -----------------</span>
+<span class="hljs-comment"># This kernel processes its assigned tile, then attempts to steal additional work.</span>
+<span class="hljs-comment"># CLC is issued during the prologue so the result is ready after tile completion.</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># This is identical to the persistent_matmul_kernel from tutorial 7, except for the</span>
+<span class="hljs-comment"># changed ClcTileScheduler interface to support dynamic scheduling.</span>
+
+
+<span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">ClcTileScheduler</span>:
+    has_work: gl.tensor
+    tile_id: gl.tensor
+    clc_result_buf: gl.shared_memory_descriptor
+    barrier: gl.shared_memory_descriptor
+    phase: gl.tensor
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize</span>(<span class="hljs-params">M, N, BLOCK_M, BLOCK_N</span>):
+        has_work = gl.to_tensor(<span class="hljs-literal">True</span>)
+        starting_tile_id = gl.program_id(<span class="hljs-number">0</span>)
+
+        barrier = mbarrier.allocate_mbarrier()
+        clc_result_buffer = gl.allocate_shared_memory(gl.int64, [<span class="hljs-number">2</span>], gl.SwizzledSharedLayout(<span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, [<span class="hljs-number">0</span>]))
+        mbarrier.init(barrier, count=<span class="hljs-number">1</span>)
+        phase = gl.to_tensor(<span class="hljs-number">0</span>)
+        <span class="hljs-keyword">return</span> ClcTileScheduler(has_work, starting_tile_id, clc_result_buffer, barrier, phase)
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">try_cancel</span>(<span class="hljs-params">self</span>) -&gt; <span class="hljs-literal">None</span>:
+        clc.try_cancel(<span class="hljs-variable language_">self</span>.clc_result_buf, <span class="hljs-variable language_">self</span>.barrier)
+        mbarrier.expect(<span class="hljs-variable language_">self</span>.barrier, <span class="hljs-number">16</span>)
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">advance</span>(<span class="hljs-params">self</span>):
+        mbarrier.wait(<span class="hljs-variable language_">self</span>.barrier, <span class="hljs-variable language_">self</span>.phase)
+        clc_res = clc.load_result(<span class="hljs-variable language_">self</span>.clc_result_buf)
+        has_work = clc_res.is_canceled()
+        next_tile_id = clc_res.program_id(<span class="hljs-number">0</span>)
+        <span class="hljs-keyword">return</span> ClcTileScheduler(has_work, next_tile_id, <span class="hljs-variable language_">self</span>.clc_result_buf, <span class="hljs-variable language_">self</span>.barrier, <span class="hljs-variable language_">self</span>.phase ^ <span class="hljs-number">1</span>)
+
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># We also implement a static scheduler that conforms to the same interface,</span>
+<span class="hljs-comment"># so we can directly compare the benifits of dynamic scheduling.</span>
+
+
+<span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">StaticTileScheduler</span>:
+    has_work: gl.tensor
+    tile_id: gl.tensor
+    num_tiles: gl.tensor
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">initialize</span>(<span class="hljs-params">M, N, BLOCK_M, BLOCK_N</span>):
+        starting_tile_id = gl.program_id(<span class="hljs-number">0</span>)
+        num_tiles = gl.cdiv(M, BLOCK_M) * gl.cdiv(N, BLOCK_N)
+        has_work = starting_tile_id &lt; num_tiles
+        <span class="hljs-keyword">return</span> StaticTileScheduler(has_work, starting_tile_id, num_tiles)
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">try_cancel</span>(<span class="hljs-params">self</span>) -&gt; <span class="hljs-literal">None</span>:
+        <span class="hljs-keyword">pass</span>
+
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">advance</span>(<span class="hljs-params">self</span>):
+        next_tile_id = <span class="hljs-variable language_">self</span>.tile_id + gl.num_programs(<span class="hljs-number">0</span>)
+        has_work = next_tile_id &lt; <span class="hljs-variable language_">self</span>.num_tiles
+        <span class="hljs-keyword">return</span> StaticTileScheduler(has_work, next_tile_id, <span class="hljs-variable language_">self</span>.num_tiles)
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_compute_pid</span>(<span class="hljs-params">tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M</span>):
+    group_id = tile_id // num_pid_in_group
+    first_pid_m = group_id * GROUP_SIZE_M
+    group_size_m = <span class="hljs-built_in">min</span>(num_pid_m - first_pid_m, GROUP_SIZE_M)
+    pid_m = first_pid_m + (tile_id % group_size_m)
+    pid_n = (tile_id % num_pid_in_group) // group_size_m
+    <span class="hljs-keyword">return</span> pid_m, pid_n
+
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_matmul_kernel</span>(<span class="hljs-params">a_desc, b_desc, c_desc, MMAImpl: gl.constexpr, SchedulerImpl: gl.constexpr,
+                             num_buffers: gl.constexpr, num_warps: gl.constexpr</span>):
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">0</span>]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[<span class="hljs-number">1</span>]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[<span class="hljs-number">1</span>]
+    dtype: gl.constexpr = a_desc.dtype
+    K = a_desc.shape[<span class="hljs-number">1</span>]
+    N = c_desc.shape[<span class="hljs-number">0</span>]
+    M = c_desc.shape[<span class="hljs-number">1</span>]
+
+    num_pid_n = gl.cdiv(N, BLOCK_N)
+    num_pid_m = gl.cdiv(M, BLOCK_M)
+    GROUP_SIZE_M: gl.constexpr = <span class="hljs-number">8</span>
+    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+
+    bars = gl.allocate_shared_memory(gl.int64, [num_buffers, <span class="hljs-number">1</span>], mbarrier.MBarrierLayout())
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> gl.static_range(num_buffers):
+        mbarrier.init(bars.index(i), count=<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># Producer and consumer indices.</span>
+    producer = <span class="hljs-number">0</span>
+    consumer = <span class="hljs-number">0</span>
+
+    mma = MMAImpl.initialize(dtype, BLOCK_M, BLOCK_N, num_warps)
+    scheduler = SchedulerImpl.initialize(M, N, BLOCK_M, BLOCK_N)
+    <span class="hljs-keyword">while</span> scheduler.has_work:
+        pid_m, pid_n = _compute_pid(scheduler.tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M)
+        off_m = pid_m * BLOCK_M
+        off_n = pid_n * BLOCK_N
+
+        scheduler.try_cancel()
+
+        a_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + a_desc.block_type.shape, a_desc.layout)
+        b_bufs = gl.allocate_shared_memory(dtype, [num_buffers] + b_desc.block_type.shape, b_desc.layout)
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> gl.static_range(<span class="hljs-number">0</span>, BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), BLOCK_K):
+            producer = t7.issue_loads(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers)
+
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(BLOCK_K * (num_buffers - <span class="hljs-number">2</span>), K, BLOCK_K):
+            producer = t7.issue_loads(producer, a_desc, b_desc, off_m, off_n, k, bars, a_bufs, b_bufs, num_buffers)
+            consumer, mma = t7.issue_mma(consumer, mma, bars, a_bufs, b_bufs, num_buffers)
+
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> gl.static_range(num_buffers - <span class="hljs-number">2</span>):
+            consumer, mma = t7.issue_mma(consumer, mma, bars, a_bufs, b_bufs, num_buffers)
+
+        mma = mma.wait_num_outstanding(<span class="hljs-number">0</span>)
+        c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+        c, mma = mma.take_result()
+        c_smem.store(c.to(dtype))
+        fence_async_shared()
+        tma.async_store(c_desc, [off_m, off_n], c_smem)
+        tma.store_wait(pendings=<span class="hljs-number">0</span>, deps=[c_smem])
+        scheduler = scheduler.advance()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">run_matmul_kernel</span>(<span class="hljs-params">A, B, C, BLOCK_M=<span class="hljs-number">128</span>, BLOCK_N=<span class="hljs-number">256</span>, BLOCK_K=<span class="hljs-number">64</span>, num_buffers=<span class="hljs-number">3</span>, num_warps=<span class="hljs-number">4</span>, use_clc=<span class="hljs-literal">True</span></span>):
+    M, N = C.shape
+    a_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_K], gl.float16)
+    b_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_K, BLOCK_N], gl.float16)
+    c_layout = gl.NVMMASharedLayout.get_default_for([BLOCK_M, BLOCK_N], gl.float16)
+    a_desc = TensorDescriptor.from_tensor(A, [BLOCK_M, BLOCK_K], a_layout)
+    b_desc = TensorDescriptor.from_tensor(B, [BLOCK_K, BLOCK_N], b_layout)
+    c_desc = TensorDescriptor.from_tensor(C, [BLOCK_M, BLOCK_N], c_layout)
+
+    <span class="hljs-keyword">if</span> use_clc:
+        num_pid_m = triton.cdiv(M, BLOCK_M)
+        num_pid_n = triton.cdiv(N, BLOCK_N)
+        grid = num_pid_m * num_pid_n
+        SchedulerImpl = ClcTileScheduler
+    <span class="hljs-keyword">else</span>:
+        dev_props = torch.cuda.get_device_properties(A.device)
+        grid = dev_props.multi_processor_count
+        SchedulerImpl = StaticTileScheduler
+
+    MMAImpl = t7.MMAv5
+    persistent_matmul_kernel[(grid, )](a_desc, b_desc, c_desc, MMAImpl, SchedulerImpl, num_buffers, num_warps=num_warps)
+
+
+<span class="hljs-meta">@pytest.mark.skipif(<span class="hljs-params"><span class="hljs-keyword">not</span> is_blackwell(<span class="hljs-params"></span>), reason=<span class="hljs-string">&quot;Requires Blackwell&quot;</span></span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;M, N, K&quot;</span>, [(<span class="hljs-params"><span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span></span>), (<span class="hljs-params"><span class="hljs-number">1000</span>, <span class="hljs-number">1000</span>, <span class="hljs-number">1000</span></span>)]</span>)</span>
+<span class="hljs-meta">@pytest.mark.parametrize(<span class="hljs-params"><span class="hljs-string">&quot;use_clc&quot;</span>, [<span class="hljs-literal">True</span>, <span class="hljs-literal">False</span>]</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_op</span>(<span class="hljs-params">M, N, K, use_clc</span>):
+    A = torch.randn(M, K, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+
+    C_ref = torch.mm(A, B)
+    run_matmul_kernel(A, B, C, use_clc=use_clc)
+
+    torch.testing.assert_close(C, C_ref)
+
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># Benchmark</span>
+<span class="hljs-comment"># ---------</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>():
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">60</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Cluster Launch Control (CLC) Matmul - Blackwell&quot;</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=&quot;</span> * <span class="hljs-number">60</span>)
+
+    props = torch.cuda.get_device_properties(<span class="hljs-number">0</span>)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Device: <span class="hljs-subst">{props.name}</span>, SMs: <span class="hljs-subst">{props.multi_processor_count}</span>&quot;</span>)
+
+    M, N, K = <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>, <span class="hljs-number">8192</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Matrix: <span class="hljs-subst">{M}</span>x<span class="hljs-subst">{N}</span>x<span class="hljs-subst">{K}</span>&quot;</span>)
+
+    A = torch.randn(M, K, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    B = torch.randn(K, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    C = torch.empty(M, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+
+    <span class="hljs-comment"># Static baseline</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">static_fn</span>():
+        run_matmul_kernel(A, B, C, use_clc=<span class="hljs-literal">False</span>)
+
+    ms = triton.testing.do_bench_cudagraph(static_fn)
+    static_tflops = t7.get_flops(ms, M, N, K)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\nStatic:     <span class="hljs-subst">{static_tflops:<span class="hljs-number">7.2</span>f}</span> TFLOPS&quot;</span>)
+
+    <span class="hljs-comment"># CLC matmul</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">clc_fn</span>():
+        run_matmul_kernel(A, B, C)
+
+    ms = triton.testing.do_bench_cudagraph(clc_fn)
+    clc_tflops = t7.get_flops(ms, M, N, K)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;CLC:        <span class="hljs-subst">{clc_tflops:<span class="hljs-number">7.2</span>f}</span> TFLOPS (<span class="hljs-subst">{<span class="hljs-number">100</span>*clc_tflops/static_tflops:<span class="hljs-number">.1</span>f}</span>% of static)&quot;</span>)
+
+    <span class="hljs-comment"># Correctness check</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nVerifying correctness...&quot;</span>)
+    A_test = torch.randn(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    B_test = torch.randn(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+    C_ref = torch.mm(A_test, B_test)
+    C_clc = torch.empty_like(C_ref)
+    run_matmul_kernel(A_test, B_test, C_clc)
+    torch.cuda.synchronize()
+    max_diff = (C_ref - C_clc).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>().item()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Max diff: <span class="hljs-subst">{max_diff:<span class="hljs-number">.6</span>f}</span>&quot;</span>)
+    <span class="hljs-keyword">assert</span> max_diff &lt; <span class="hljs-number">1.0</span>, <span class="hljs-string">&quot;Correctness check failed&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;✓ Correctness verified&quot;</span>)
+
+
+<span class="hljs-comment"># %%</span>
+<span class="hljs-comment"># A sample run of this benchmark may look like,</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># ============================================================</span>
+<span class="hljs-comment"># Cluster Launch Control (CLC) Matmul - Blackwell</span>
+<span class="hljs-comment"># ============================================================</span>
+<span class="hljs-comment"># Device: NVIDIA GB200, SMs: 152</span>
+<span class="hljs-comment"># Matrix: 8192x8192x8192</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># Static:     1040.13 TFLOPS</span>
+<span class="hljs-comment"># CLC:        1080.74 TFLOPS (103.9% of static)</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># Notice that we&#x27;ve achieved a 3.9% speedup (which will vary run to run),</span>
+<span class="hljs-comment"># without improving the actual matmul computation at all. This is because there</span>
+<span class="hljs-comment"># is always a slight variance between the time taken to compute each tile. For</span>
+<span class="hljs-comment"># example, one may have inputs already cached in L2 and another might suffer a</span>
+<span class="hljs-comment"># cache miss. With a static scheduler, the kernel takes as long as it takes the</span>
+<span class="hljs-comment"># slowest SM to complete it&#x27;s assigned `num_tiles / num_sms` tiles. However, CLC</span>
+<span class="hljs-comment"># allows us to better balance the load by give more work to the SMs that finish</span>
+<span class="hljs-comment"># early and less to those that are taking longer.</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># This effect will be even more pronounced in kernels that have more run-time</span>
+<span class="hljs-comment"># variation, e.g. in a ragged matmul where the k dim is different for different</span>
+<span class="hljs-comment"># output tiles.</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># Note that a similar effect can be achieved on pre-blackwell by using a global</span>
+<span class="hljs-comment"># atomic counter to track the next available tile id. However, this requires</span>
+<span class="hljs-comment"># additional run time overhead to zero out the counter before launching the</span>
+<span class="hljs-comment"># kernel which may nullify the benefit for reasonably-balanced workloads.</span>
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    benchmark()
+</code></pre>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-11-tcgen05-mma-scaled/"><span class="pager-dir">← 上一节 (G11)</span><span class="pager-title">G11 tcgen05.mma.scaled 微缩放</span></a>
+        <a class="pager-card next" href="../gluon-13-conv-im2col/"><span class="pager-dir">下一节 (G13) →</span><span class="pager-title">G13 TMA Im2col 隐式卷积</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#簇启动控制clc概述与核心洞察">簇启动控制（CLC）概述与核心洞察</a></li><li class="toc-h3"><a href="#核心洞察key-insight">核心洞察（Key Insight）</a></li><li class="toc-h3"><a href="#gluon-clc-api-速览">Gluon CLC API 速览</a></li><li class="toc-h2"><a href="#环境依赖blackwell-架构检查与模块复用">环境依赖、Blackwell 架构检查与模块复用</a></li><li class="toc-h2"><a href="#动态-clc-调度器与静态调度器对比实现">动态 CLC 调度器与静态调度器对比实现</a></li><li class="toc-h3"><a href="#1-clc-动态分块调度器clctilescheduler">1. CLC 动态分块调度器（ClcTileScheduler）</a></li><li class="toc-h3"><a href="#2-静态分块调度器statictilescheduler">2. 静态分块调度器（StaticTileScheduler）</a></li><li class="toc-h2"><a href="#持久矩阵乘法内核与宿主机启动器">持久矩阵乘法内核与宿主机启动器</a></li><li class="toc-h3"><a href="#1-分组-l2-映射computepid与持久主内核persistentmatmulkernel">1. 分组 L2 映射（_compute_pid）与持久主内核（persistent_matmul_kernel）</a></li><li class="toc-h3"><a href="#2-宿主机启动器runmatmulkernel与网格配置差异">2. 宿主机启动器（run_matmul_kernel）与网格配置差异</a></li><li class="toc-h2"><a href="#单元测试与性能基准测试benchmark">单元测试与性能基准测试（Benchmark）</a></li><li class="toc-h3"><a href="#1-pytest-正确性测试testop">1. Pytest 正确性测试（test_op）</a></li><li class="toc-h3"><a href="#2-cuda-graph-基准测试benchmark">2. CUDA Graph 基准测试（benchmark）</a></li><li class="toc-h3"><a href="#3-gb200-实测输出与性能归因分析">3. GB200 实测输出与性能归因分析</a></li><li class="toc-h2"><a href="#完整官方源码12-cluster-launch-controlpy">完整官方源码（12-cluster-launch-control.py）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

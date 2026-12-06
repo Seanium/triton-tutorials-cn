@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gluon 12：Blackwell Cluster Launch Control (CLC) 硬件动态工作窃取 · 交互精学版 · Triton Tutorials</title>
+  <meta name="description" content="硬件级异步取消未发射 CTA 块、消除不规则负载长尾与动态持久化调度" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Triton Tutorials<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../gluon-12-cluster-launch-control/" class="">源码精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">官方文档 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/triton-tutorials-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">教程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>教程总览与 Triton/Gluon 全景</span></a>
+<div class="sidebar-group-title">模块 I · Triton 核心编程（01–07）</div>
+<a class="nav-link" href="../01-vector-add/"><span class="nav-part">T01</span><span>01 向量加法 (Vector Add)</span></a>
+<a class="nav-link" href="../02-fused-softmax/"><span class="nav-part">T02</span><span>02 融合 Softmax</span></a>
+<a class="nav-link" href="../03-matrix-multiplication/"><span class="nav-part">T03</span><span>03 矩阵乘法与 L2 Swizzle</span></a>
+<a class="nav-link" href="../04-low-memory-dropout/"><span class="nav-part">T04</span><span>04 低显存 Dropout (Philox)</span></a>
+<a class="nav-link" href="../05-layer-norm/"><span class="nav-part">T05</span><span>05 融合 LayerNorm 前反向</span></a>
+<a class="nav-link" href="../06-fused-attention/"><span class="nav-part">T06</span><span>06 融合 FlashAttention</span></a>
+<a class="nav-link" href="../07-extern-functions/"><span class="nav-part">T07</span><span>07 外部 Libdevice 函数</span></a>
+<div class="sidebar-group-title">模块 II · Triton 前沿内核（08–11）</div>
+<a class="nav-link" href="../08-grouped-gemm/"><span class="nav-part">T08</span><span>08 分组矩阵乘 Grouped GEMM</span></a>
+<a class="nav-link" href="../09-persistent-matmul/"><span class="nav-part">T09</span><span>09 持久 GEMM 与 TMA 流水线</span></a>
+<a class="nav-link" href="../10-block-scaled-matmul/"><span class="nav-part">T10</span><span>10 微缩放 GEMM (MXFP4/NVFP4)</span></a>
+<a class="nav-link" href="../11-programmatic-dependent-launch/"><span class="nav-part">T11</span><span>11 程序化依赖启动 (PDL)</span></a>
+<div class="sidebar-group-title">模块 III · Gluon 底层方言（G01–G06）</div>
+<a class="nav-link" href="../gluon-01-intro/"><span class="nav-part">G01</span><span>G01 Gluon 底层方言导论</span></a>
+<a class="nav-link" href="../gluon-02-layouts/"><span class="nav-part">G02</span><span>G02 显式张量布局与线性代数</span></a>
+<a class="nav-link" href="../gluon-03-async-copy/"><span class="nav-part">G03</span><span>G03 cp.async 异步拷贝流水线</span></a>
+<a class="nav-link" href="../gluon-04-tma/"><span class="nav-part">G04</span><span>G04 TMA 异步拷贝与 mbarrier</span></a>
+<a class="nav-link" href="../gluon-05-wgmma/"><span class="nav-part">G05</span><span>G05 Hopper WGMMA 异步矩阵乘</span></a>
+<a class="nav-link" href="../gluon-06-tcgen05/"><span class="nav-part">G06</span><span>G06 Blackwell tcgen05 与 TMEM</span></a>
+<div class="sidebar-group-title">模块 IV · Gluon Blackwell 极限优化（G07–G14）</div>
+<a class="nav-link" href="../gluon-07-persistence/"><span class="nav-part">G07</span><span>G07 Gluon 持久内核调度</span></a>
+<a class="nav-link" href="../gluon-08-warp-specialization/"><span class="nav-part">G08</span><span>G08 Warp Specialization 角色分离</span></a>
+<a class="nav-link" href="../gluon-09-tma-gather-scatter/"><span class="nav-part">G09</span><span>G09 TMA Gather4/Scatter4 访存</span></a>
+<a class="nav-link" href="../gluon-10-tcgen05-copy/"><span class="nav-part">G10</span><span>G10 tcgen05.cp (SMEM→TMEM)</span></a>
+<a class="nav-link" href="../gluon-11-tcgen05-mma-scaled/"><span class="nav-part">G11</span><span>G11 tcgen05.mma.scaled 微缩放</span></a>
+<a class="nav-link active" href="../gluon-12-cluster-launch-control/"><span class="nav-part">G12</span><span>G12 Blackwell CLC 动态调度</span></a>
+<a class="nav-link" href="../gluon-13-conv-im2col/"><span class="nav-part">G13</span><span>G13 TMA Im2col 隐式卷积</span></a>
+<a class="nav-link" href="../gluon-14-multicta/"><span class="nav-part">G14</span><span>G14 Blackwell 2-CTA 协同 GEMM</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">G12 · 交互精学版</div>
+        <h1 class="chapter-title">Gluon 12：Blackwell Cluster Launch Control (CLC) 硬件动态工作窃取</h1>
+        <p class="chapter-subtitle">硬件级异步取消未发射 CTA 块、消除不规则负载长尾与动态持久化调度</p>
+        <div class="chapter-meta">
+          <span>原教程：<a href="https://triton-lang.org/main/getting-started/tutorials/" target="_blank" rel="noopener">triton-lang/triton Tutorials (main) ↗</a></span>
+          <span>·</span>
+          <a href="../../gluon-12-cluster-launch-control/">切换至源码精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在 Hopper 与 Blackwell 架构的高性能 GEMM、FlashAttention 和 MoE 内核设计中，<strong>持久内核（Persistent Kernel）</strong>已成为压榨 Tensor Core 算力的标准范式——通过让线程块（CTA）常驻 SM 并在内部循环处理多个输出分块（Tile），持久内核彻底消除了 CTA 反复创建/销毁的调度气泡，并允许跨 Tile 复用 Tensor Memory（TMEM）分配、保留 <code>mbarrier</code> 状态以及重叠上一分块的 Epilogue 与下一分块的 Prologue。但传统持久内核一直存在一个结构性两难：<strong>静态分块调度无法应对 SM 长尾与异构负载不均衡，而软件原子队列又会引入 L2 争用、清零开销，并与 GPU 硬件调度器彻底脱节</strong>。Blackwell（<code>SM100+</code>）引入的<strong>簇启动控制（Cluster Launch Control，CLC）</strong>首次在微架构层面实现了“<strong>硬件辅助的持久化动态工作窃取（Hardware-Assisted Dynamic Work Stealing）</strong>”。</p>
+<hr>
+<h2 id="1-全栈定位gpu-任务调度的不可能三角与-clc-的破局">1. 全栈定位：GPU 任务调度的“不可能三角”与 CLC 的破局</h2>
+<p>在 Blackwell 之前，GPU 内核开发者在调度策略上只能在以下三种有缺陷的方案之间妥协：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">调度范式</th>
+<th style="text-align:left">启动网格 <code>grid</code></th>
+<th style="text-align:left">负载均衡机制</th>
+<th style="text-align:left">跨 Tile 持久化优化</th>
+<th style="text-align:left">抢占与 Green Context 协同</th>
+<th style="text-align:left">核心瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>传统非持久内核</strong>（Grid-per-Tile）</td>
+<td style="text-align:left">$N_{\text{tiles}}$（全逻辑网格）</td>
+<td style="text-align:left">GigaThread 硬件动态派发</td>
+<td style="text-align:left"><strong>不支持</strong>（CTA 退出即释放 SMEM/TMEM）</td>
+<td style="text-align:left"><strong>原生支持</strong>（Tile 边界自然排水）</td>
+<td style="text-align:left">频繁 CTA 启停气泡、无法跨 Tile 流水重叠</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>静态持久内核</strong>（<code>tile_id += num_sms</code>）</td>
+<td style="text-align:left">$S$（物理 SM 数量）</td>
+<td style="text-align:left"><strong>无</strong>（编译/启动期静态绑定）</td>
+<td style="text-align:left"><strong>支持</strong></td>
+<td style="text-align:left"><strong>极差</strong>（硬件只见巨型黑盒 CTA）</td>
+<td style="text-align:left"><strong>SM Straggler 长尾</strong>、异构负载严重失衡</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>软件原子队列持久内核</strong>（<code>atomicAdd</code>）</td>
+<td style="text-align:left">$S$（物理 SM 数量）</td>
+<td style="text-align:left">全局内存单计数器动态领取</td>
+<td style="text-align:left"><strong>支持</strong></td>
+<td style="text-align:left"><strong>极差</strong>（硬件无法感知软件循环）</td>
+<td style="text-align:left"><strong>启动前清零开销 + L2 原子争用 + 抢占失明</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Blackwell CLC 持久内核</strong></td>
+<td style="text-align:left">$N_{\text{tiles}}$（全逻辑网格）</td>
+<td style="text-align:left"><strong>GigaThread 硬件异步 <code>try_cancel</code> 窃取</strong></td>
+<td style="text-align:left"><strong>支持</strong></td>
+<td style="text-align:left"><strong>原生硬件协同</strong>（拒绝取消即优雅退场）</td>
+<td style="text-align:left">需 <code>SM100+</code> 硬件；需在前导期异步发射隐藏延迟</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="11-静态持久调度为何必然遭遇-sm-straggler-与异构失衡">1.1 静态持久调度为何必然遭遇 SM Straggler 与异构失衡？</h3>
+<p>设 GPU 拥有 $S$ 个物理 SM，输出矩阵被切分为 $N_{\text{tiles}} = \lceil M / B_M \rceil \times \lceil N / B_N \rceil$ 个分块。在 <code>StaticTileScheduler</code> 中，每个常驻 CTA（对应物理 SM $s \in \{0, \dots, S-1\}$）以步长 $S$ 静态遍历分块：</p>
+<p>\[\mathcal{T}_s = \{\, s + j \cdot S \;\mid\; s + j \cdot S < N_{\text{tiles}} \,\}, \qquad m_s = |\mathcal{T}_s| = \begin{cases} \lfloor N_{\text{tiles}}/S \rfloor + 1, & s < N_{\text{tiles}} \bmod S \\ \lfloor N_{\text{tiles}}/S \rfloor, & s \ge N_{\text{tiles}} \bmod S \end{cases}\]</p>
+<p>设单个分块 $i$ 的实际执行时间为随机变量 $T_i$，则整个静态持久内核的端到端完工时间（Makespan）受制于<strong>最慢的那个 SM</strong>：</p>
+<p>\[T_{\text{static}} = \max_{0 \le s < S} \left( \sum_{i \in \mathcal{T}_s} T_i \right)\]</p>
+<p>该公式在两类场景下会造成显著的算力浪费：</p>
+<ol>
+<li><strong>规则稠密 GEMM 中的波次量化与极值放大（Wave Quantization + Order-Statistic Tail）</strong>：
+以本教程 GB200（$S = 152$）上的 $8192 \times 8192 \times 8192$ 矩阵乘为例（分块 $B_M=128, B_N=256$）：
+\[N_{\text{tiles}} = \frac{8192}{128} \times \frac{8192}{256} = 64 \times 32 = 2048 = 13 \times 152 + 72\]
+静态调度强制将 <strong>14 个分块</strong> 死绑到 SM <code>0..71</code>，其余 80 个 SM 仅分到 <strong>13 个分块</strong>。即便每个分块的理论 FLOPs 完全一致，运行时仍存在不可避免的微架构波动——例如某些 Tile 的 $A/B$ 切片命中 L2 缓存、另一些 Tile 发生 L2 Miss 或 HBM Bank 冲突，以及片上多 SM 间的局部频率/功耗抖动。静态调度下，只要 SM <code>0..71</code> 中<strong>哪怕有 1 个 SM</strong> 在其 14 个分块中遭遇较多的缓存未命中，其余 151 个 SM 全部被迫空转等待这个 <strong>Straggler（掉队者）</strong>。</li>
+<li><strong>异构计算密度的灾难性失衡</strong>：
+在现代 LLM/推荐系统关键算子中，不同输出分块的真实计算量 $T_i$ 相差可达数倍甚至数十倍：
+<ul>
+<li><strong>因果注意力（Causal FlashAttention）</strong>：下三角掩码导致第 $q$ 行 Query 分块的有效 $K/V$ 长度正比于 $q$。若按静态步长分配，某些 SM 连续撞上长序列尾部块，而另一些 SM 全分到几乎被掩码裁空的头部块。</li>
+<li><strong>稀疏专家混合模型（Sparse MoE）</strong>：路由（Top-$k$ Routing）天然存在热点专家（Hot Experts），不同专家分块承载的 Token 数差异悬殊。</li>
+<li><strong>变长 $K$ 分组/不规则矩阵乘（Variable-$K$ Grouped / Ragged GEMM）</strong>：不同输出分块对应的规约维度 $K_i$ 长度不同，静态分配无法预知 $K_i$ 分布，长尾等待极易吞噬 $20\%\text{–}40\%$ 的峰值算力。</li>
+</ul>
+</li>
+</ol>
+<h3 id="12-软件原子计数器队列global-atomic-counter的三大架构死穴">1.2 软件原子计数器队列（Global Atomic Counter）的三大架构死穴</h3>
+<p>在 Hopper 及更早架构上，工程师常用全局显存中的一个 32 位整型计数器（如 <code>tile_id = atomicAdd(global_counter, 1)</code>）来实现动态持久队列。这一软件方案在 Blackwell 级别的 152+ SM 规模下暴露出三个根源性缺陷：</p>
+<ol>
+<li><strong>额外的清零同步开销（Pre-Launch Counter Reset Overhead）</strong>：
+每次内核启动前，必须保证 <code>global_counter == 0</code>。无论是额外发射一次 <code>cudaMemsetAsync</code>（引入主机/流控开销与核间排空屏障），还是维护环形槽位计数器数组（增加主机端索引管理复杂度），在负载均衡度本就较高的规则 GEMM（如 $8192^3$，耗时仅 $\sim 1\text{ ms}$）中，清零与同步开销很容易彻底吞噬掉动态调度换来的 $3\%\text{–}4\%$ 增益。</li>
+<li><strong>L2 原子单元串行化与缓存行颠簸（L2 Atomic Contention）</strong>：
+所有 152 个 SM 的常驻 CTA 在波次边界（特别是每个 Tile 耗时接近时）几乎同时向同一全局内存地址发起 <code>atom.global.add.u32</code>。该地址所在缓存行（128 B）落在单个 L2 Partition 的原子 ALU 中，请求被迫在片上互连（Crossbar）与 L2 原子队列里串行排队，形成显著的尾延迟尖峰。</li>
+<li><strong>与 GigaThread 硬件调度器彻底割裂（丧失抢占与 Green Context 协同能力）</strong>：
+在多租户推理服务、通信-计算重叠（如 NCCL 与 GEMM 共享 GPU）以及 CUDA <strong>Green Contexts</strong> 动态切分 SM 资源时，GPU 硬件调度器（GigaThread Engine）需要能够按需收回部分 SM 分配给高优先级任务。对于静态持久内核或软件原子队列内核，GigaThread 根本不知道 CTA 内部正在执行 <code>while</code> 循环——它只能看到 $S$ 个永远不退出的“巨型 CTA”。想要抢占 SM，硬件要么被迫忍受极高的等待延迟，要么触发昂贵的<strong>计算上下文抢占（Compute Context Preemption）</strong>，将整颗 SM 上数百 KB 的寄存器文件、共享内存（SMEM）以及 Blackwell 独有的 <strong>256 KB Tensor Memory（TMEM）</strong> 全部换出（Spill）到 HBM 显存！</li>
+</ol>
+<div class="callout"><p><strong>核心架构直觉：CLC 把“工作队列”还给了硬件本身</strong></p>
+<p>CLC 的设计极其精妙：既然 GPU 硬件本身就维护着一个零清零开销、极低延迟、全芯片可见且深度集成抢占策略的 <strong>Pending Cluster Launch Queue（待启动簇队列）</strong>，为什么还要在显存里自己造一个缓慢的软件队列？CLC 允许运行中的 CTA <strong>直接以异步硬件事务的方式，从 GigaThread 队列中“取消并认领”一个尚未启动的簇</strong>——既享有持久内核的零启停开销，又重新夺回了硬件级动态均衡与原生抢占安全！</p>
+</div>
+<hr>
+<h2 id="2-blackwell-clc-微架构原理与三大调度范式对比">2. Blackwell CLC 微架构原理与三大调度范式对比</h2>
+<h3 id="21-三种持久调度范式的硬件执行与时间轴对比">2.1 三种持久调度范式的硬件执行与时间轴对比</h3>
+<p>下图对比了在存在单 Tile 耗时波动（或异构负载）的多 SM GPU 上，<strong>静态持久调度</strong>、<strong>软件原子队列</strong>与 <strong>Blackwell 硬件 CLC</strong> 在硬件交互路径与 SM 时间轴上的本质差异：</p>
+<pre><code class="hljs language-text">════════════════════════════════════════════════════════════════════════════════════════
+[A] 静态持久调度（StaticTileScheduler, grid = num_sms）
+    问题：固定绑定 tile_id += num_sms，SM 0 遭遇缓存未命中/重负载，其余 SM 末尾大面积空转
+════════════════════════════════════════════════════════════════════════════════════════
+Time ──────────────────────────────────────────────────────────────────────────────────►
+SM 0  (14 tiles) : [ T0  ][  T152 (L2 miss)  ][ T304 ][ ... ][  T1976 (slow)  ]  ◄── 决定总耗时
+SM 1  (14 tiles) : [ T1 ][ T153 ][ T305 ][ ... ][ T1977 ]░░░░░░░░░ IDLE ░░░░░░░  ◄── Straggler 气泡
+SM 72 (13 tiles) : [ T72 ][ T224 ][ ... ][ T1896 ]░░░░░░░░░░░░░░░ IDLE ░░░░░░░░  ◄── 波次量化气泡
+  └─ GigaThread 视角：仅见 152 个巨型常驻 CTA，无法在 Tile 边界和平回收 SM
+
+════════════════════════════════════════════════════════════════════════════════════════
+[B] 软件原子队列（Global Atomic Counter, grid = num_sms）
+    问题：需预清零计数器；多 SM 争抢单一 L2 原子地址；依然对 GigaThread 不可见
+════════════════════════════════════════════════════════════════════════════════════════
+Host/Stream : [cudaMemset(cnt=0)] ─drain─► Launch 152 CTAs
+                                              │
+SM 0..151   : [ Tile ]──► atom.global.add ──► [ L2 单分区原子队列串行排队 ] ──► [ Next Tile ]
+  └─ GigaThread 视角：同样无法和平抢占，且小/均衡负载下清零+原子延迟抵消收益
+
+════════════════════════════════════════════════════════════════════════════════════════
+[C] Blackwell 硬件 CLC（ClcTileScheduler, grid = num_tiles = 2048）
+    机制：全网格提交给 GigaThread；常驻 CTA 在前导期异步 try_cancel 窃取队列中的未启动簇
+════════════════════════════════════════════════════════════════════════════════════════
+Host/Stream : Launch Full Logical Grid (2048 CTAs) ──► GigaThread Pending Queue [152..2047]
+                                                              ▲         │
+                         (1) 异步发射 try_cancel              │         │ (2) 硬件弹出未启动 CTA，
+                             (在 K-loop 前导期，不阻塞计算)    │         │     DMA 写 16B 到 SMEM +
+                                                              │         ▼     完成 mbarrier 16B 事务
+Time ──────────────────────────────────────────────────────────────────────────────────►
+SM 0  (较慢, 13 tiles) : [●T0   ][●  T152 (miss)  ][●T305 ][ ... ][●T1990 ]✕ Exit (队列空)
+SM 1  (较快, 14 tiles) : [●T1  ][●T153][●T304][ ... ][●T1989][●T2046]✕ Exit (自动多干 1 块)
+SM 72 (较快, 14 tiles) : [●T72 ][●T154][●T306][ ... ][●T1991][●T2047]✕ Exit (均衡吸收尾波)
+                                                                      ▲
+                                                  所有 SM 几乎同时收尾，Straggler 长尾坍缩！
+  └─ 若发生高优先级抢占 / Green Context 缩容：
+     GigaThread 主动对 try_cancel 返回 is_canceled = False ──► 运行中 CTA 做完当前 Tile 即优雅退出，
+     未取消的 CTA 安全留在 Pending Queue 中稍后调度，零 Context Spill 开销！
+</code></pre>
+<p>图例说明：</p>
+<ul>
+<li><code>●</code>：每个分块计算开始前的 <code>scheduler.try_cancel()</code> 异步发射点（隐藏在紧随其后的整个 K 维主循环背后）。</li>
+<li><code>✕</code>：当前分块写回完毕后执行 <code>scheduler.advance()</code>，读取已就绪的 16 字节响应发现 <code>is_canceled() == False</code>，立即退出 <code>while</code> 循环。</li>
+</ul>
+<h3 id="22-全逻辑网格启动grid-numtiles的执行语义剖析">2.2 全逻辑网格启动（<code>grid = num_tiles</code>）的执行语义剖析</h3>
+<p>初学者初次阅读 <code>run_matmul_kernel</code> 时，最容易困惑的一点是：<strong>既然是持久内核，为什么 <code>use_clc=True</code> 时却把 <code>grid</code> 设为 <code>num_pid_m * num_pid_n</code>（全部 2048 个分块），而不是 <code>num_sms</code>（152）？</strong></p>
+<p>其底层状态机运转如下：</p>
+<ol>
+<li><strong>第 0 波真实启动（Wave 0 Launch）</strong>：当主机提交 <code>grid = (2048,)</code> 后，GigaThread Engine 根据每个 CTA 的 SMEM/TMEM/寄存器占用（本内核为单 CTA/SM 驻留），立即将前 152 个 CTA（<code>program_id(0)</code> 为 <code>0..151</code>）发射到 152 个物理 SM 上开始执行；剩余 <code>152..2047</code> 共 1896 个 CTA 处于<strong>未启动（Pending）状态</strong>，静静停留在硬件启动队列中，<strong>尚未消耗任何 SMEM、TMEM 或 Warp 槽位</strong>。</li>
+<li><strong>动态取消即窃取（Cancel-to-Steal）</strong>：当运行中的 CTA（例如 <code>pid = 1</code>）调用 <code>clc.try_cancel(buf, mbar)</code> 时，Blackwell 硬件启动控制器从 Pending 队列中原子性地摘取一个未启动的 CTA（例如 <code>cta_id = 152</code>），将其状态标记为 <strong>Canceled（永不再作为新 CTA 发射）</strong>，并把包含 <code>is_canceled = 1</code> 与 <code>ctaid = (152, 0, 0)</code> 的 <strong>128 位（16 字节）不透明硬件响应句柄</strong>异步写入请求者的共享内存 <code>buf</code>，同时向 <code>mbar</code> 报告完成 16 字节异步事务。</li>
+<li><strong>持久复用 vs. 抢占回退的无缝统一</strong>：
+<ul>
+<li>在正常无抢占执行中，152 个首批常驻 CTA 会把 Pending 队列里剩下的 1896 个未启动 CTA 全部取消并内部消化完毕，整个内核生命周期内实际经历 CTA 启动/销毁的物理 CTA 总数<strong>严格等于 152 个</strong>（与静态持久内核相同），完全避免了后面 1896 次 CTA 启停开销！</li>
+<li>反之，如果硬件调度器中途决定对某几个 SM 执行抢占或缩容（例如 Green Context 调整 SM 份额），它只需对这些 SM 的 <code>try_cancel</code> 请求返回 <code>is_canceled = False</code>（拒绝取消）。这些 SM 上的 CTA 跑完当前 Tile 后退出并归还 SM；而队列里尚未被取消的那些 CTA 依然合法地留在 GigaThread 队列中，随后可被其他空闲 SM 继续窃取，或在抢占结束后作为全新 CTA 正常发射——<strong>程序正确性在任何抢占时序下都 100% 自动成立</strong>！</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="3-gluon-clc-原语与底层-blackwell-ptx-isa-精确映射">3. Gluon CLC 原语与底层 Blackwell PTX ISA 精确映射</h2>
+<p>Blackwell（PTX ISA 8.6+，<code>sm_100a</code>）专门新增了 <code>clusterlaunchcontrol</code> 指令族。下表给出了本教程使用的每一条 Gluon API 与底层 PTX 指令、数据宽度及同步语义的严格对应关系：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Gluon Python 接口</th>
+<th style="text-align:left">底层 Blackwell PTX 指令映射</th>
+<th style="text-align:left">操作位宽与存储位置</th>
+<th style="text-align:left">硬件语义与关键约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>gl.allocate_shared_memory(gl.int64, [2], gl.SwizzledSharedLayout(1, 1, 1, [0]))</code></td>
+<td style="text-align:left"><code>.shared::cta .align 16 .b8 buf[16];</code></td>
+<td style="text-align:left"><strong>16 字节（128 位）SMEM</strong></td>
+<td style="text-align:left">必须 <strong>16 字节对齐</strong>且为<strong>无交错线性布局</strong>（<code>vec=1, perPhase=1, maxPhase=1, order=[0]</code>），存放硬件返回的 128 位不透明响应句柄</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>clc.try_cancel(buf, mbar)</code></td>
+<td style="text-align:left"><code>clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [buf], [mbar];</code></td>
+<td style="text-align:left">异步硬件写 16B 到 SMEM</td>
+<td style="text-align:left">由 CTA 内单个被选举线程（Uniform / Elected Thread）提交即可；异步向 GigaThread 请求取消一个待启动簇，完成后扣减 <code>mbar</code> 的 16B 事务计数</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mbarrier.expect(mbar, 16)</code></td>
+<td style="text-align:left"><code>mbarrier.arrive.expect_tx.shared::cta.b64 _, [mbar], 16;</code></td>
+<td style="text-align:left">64 位 <code>mbarrier</code> 对象</td>
+<td style="text-align:left">宣告本次阶段需等待 <strong>16 字节</strong> 异步事务到达，同时提交 1 次线程到达（匹配 <code>mbarrier.init(barrier, count=1)</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mbarrier.wait(mbar, phase)</code></td>
+<td style="text-align:left"><code>mbarrier.try_wait.parity.shared::cta.b64</code> 自旋轮询</td>
+<td style="text-align:left">1 位奇偶相位 <code>phase</code></td>
+<td style="text-align:left">阻塞直至 <code>mbar</code> 当前奇偶相位翻转，确保 16 字节 CLC 响应已完全写入 SMEM 且对当前 CTA 可见</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>clc_res = clc.load_result(buf)</code></td>
+<td style="text-align:left"><code>ld.shared.v4.b32 {r0, r1, r2, r3}, [buf];</code>（即 <code>b128</code> 载入）</td>
+<td style="text-align:left">128 位寄存器（4 × <code>b32</code>）</td>
+<td style="text-align:left">将 SMEM 中的不透明硬件句柄读入寄存器；<strong>必须在 <code>mbarrier.wait</code> 之后且下一次 <code>try_cancel</code> 覆盖 <code>buf</code> 之前完成</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>clc_res.is_canceled()</code></td>
+<td style="text-align:left"><code>clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 p, res;</code></td>
+<td style="text-align:left">1 位谓词（<code>pred</code>）</td>
+<td style="text-align:left">解码不透明句柄，返回 <code>True</code> 表示成功窃取一个待启动簇，<code>False</code> 表示队列已空或硬件要求排空退出</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>clc_res.program_id(dim)</code></td>
+<td style="text-align:left"><code>clusterlaunchcontrol.query_cancel.get_first_ctaid.{x|y|z}.b32 id, res;</code></td>
+<td style="text-align:left">32 位整型寄存器</td>
+<td style="text-align:left">解码被取消簇中<strong>第一个 CTA</strong> 在 <code>dim</code> 维的坐标（当 Cluster 尺寸为 $1\times 1\times 1$ 时即被取消 CTA 本身的 <code>program_id(dim)</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>硬件扩展注记：多 CTA 簇（Multi-CTA Cluster，如 2-CTA MMA Pair）下的 CLC</strong></p>
+<p>本教程使用的是单 CTA 网格（Cluster 大小为 1），因此 <code>try_cancel</code> 仅写入本地 CTA 的共享内存，且 <code>program_id(0)</code> 直接就是新的分块编号。在 Blackwell 的 <strong>2-CTA 协作 MMA（<code>cta_group::2</code>）</strong> 等多 CTA 簇内核中，PTX 提供了多播变体 <code>clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.multicast::cluster::all.b128</code>：由簇内 1 个主 CTA 发起取消请求，硬件自动把<strong>同一份 16 字节响应</strong>多播写入簇内所有 CTA 的 SMEM 并同时完成它们的 <code>mbarrier</code>；随后簇内每个 CTA 用 <code>get_first_ctaid</code> 加上自身在簇内的相对偏移（<code>cluster_ctarank</code>）即可零分歧地协同切换到被取消的新簇！</p>
+</div>
+<hr>
+<h2 id="4-核心优化剖析前导发射-尾声验收的异步延迟隐藏">4. 核心优化剖析：前导发射 + 尾声验收的异步延迟隐藏</h2>
+<p>一次 <code>clc.try_cancel</code> 请求需要从 SM 穿过片上控制网络到达 GigaThread 硬件启动控制器，完成队列原子弹出后再将 16 字节响应写回 SM 的共享内存，其端到端往返延迟通常在 <strong>$100\text{–}300$ 个时钟周期</strong>量级。</p>
+<p>如果在当前分块全部算完后才同步发起 <code>try_cancel()</code> 并紧接着 <code>mbarrier.wait()</code>，这数百个周期将直接暴露在关键路径上，成为每个分块之间的<strong>串行调度气泡</strong>。本教程的 <strong>Key Insight</strong> 正是将 CLC 的发射（Issue）与消费（Consume）彻底拆开，横跨整个 K 维计算主循环：</p>
+<pre><code class="hljs language-text">════════════════════════════════════════════════════════════════════════════════════════
+单一分块（Tile t）内的 CLC 异步延迟隐藏时间轴（persistent_matmul_kernel）
+════════════════════════════════════════════════════════════════════════════════════════
+Cycle ─────────────────────────────────────────────────────────────────────────────────►
+
+[主控 Warp / Scheduler]
+  ├──► _compute_pid(tile_id)
+  ├──► scheduler.try_cancel()       ◄── t=0: 发射 CLC 请求 + mbarrier.expect(bar, 16)
+  │        │
+  │        │  (硬件后台异步执行：SM ──► GigaThread 弹出 next_tile ──► 写 16B 到 clc_result_buf)
+  │        │  ◄── ~150-300 cycles ──► [★ mbarrier 相位翻转：16B 响应早已就绪！]
+  │        ▼
+  ├──► Prologue TMA Prefetch (k = 0)
+  ├──► Main K-Loop (k = 64 .. 8128, 共 127 步 TMA + tcgen05_mma, 耗时数万周期！)
+  │        ═══════════════════════════════════════════════════════════════════►
+  ├──► Drain Last MMA &amp; mma.wait_num_outstanding(0)
+  ├──► Epilogue: TMEM.load ──► FP16 cast ──► c_smem.store ──► fence ──► tma.async_store
+  ├──► tma.store_wait(pendings=0)
+  └──► scheduler = scheduler.advance()
+           ├── mbarrier.wait(bar, phase)   ◄── 0 周期停顿！（早在几万周期前已完成）
+           ├── clc_res = clc.load_result(clc_result_buf)
+           ├── has_work = clc_res.is_canceled()
+           ├── next_tile_id = clc_res.program_id(0)
+           └── phase ^= 1                  ◄── 翻转奇偶相位，立即进入 Tile t+1！
+</code></pre>
+<h3 id="41-为什么前导发射绝不会引发共享内存数据竞争">4.1 为什么“前导发射”绝不会引发共享内存数据竞争？</h3>
+<p>请仔细检查 <code>clc_result_buf</code>（16 字节）与 <code>barrier</code> 在整个 <code>while scheduler.has_work:</code> 循环中的生命周期：</p>
+<ol>
+<li><strong>循环迭代 $r$ 起始（第 160 行）</strong>：<code>scheduler.try_cancel()</code> 向硬件发起请求，硬件将在迭代 $r$ 执行期间把结果写入 <code>clc_result_buf</code>。此时迭代 $r-1$ 的结果早在迭代 $r-1$ 末尾（第 181 行 <code>advance()</code>）通过 <code>clc.load_result</code> 读入寄存器，<strong>不再依赖 <code>clc_result_buf</code></strong>，因此覆盖写入完全安全（无 WAR 冒险）。</li>
+<li><strong>循环迭代 $r$ 末尾（第 181 行）</strong>：<code>advance()</code> 先执行 <code>mbarrier.wait(self.barrier, self.phase)</code> 确保硬件写入已落入 <code>clc_result_buf</code>，再调用 <code>clc.load_result</code> 将 128 位内容完整拷贝到寄存器中，最后翻转 <code>phase ^ 1</code>。只有在这之后，控制流才会跳回循环头部进入迭代 $r+1$ 发起下一次 <code>try_cancel()</code>。</li>
+<li><strong>唯一在途请求不变式（Single In-Flight Request Invariant）</strong>：任意时刻，每个 CTA 最多只有 <strong>1 个</strong> 未消费的 CLC 请求在途，因此<strong>只需要 1 个 16 字节缓冲区 + 1 个 <code>mbarrier</code>（双相位复用）</strong>即可完美闭环，零额外 SMEM 压力！</li>
+</ol>
+<h3 id="42-持久主循环的逐行工程细节与隐藏陷阱">4.2 持久主循环的逐行工程细节与隐藏陷阱</h3>
+<p>对照 <code>persistent_matmul_kernel</code> 的完整结构，还有四处极易被忽略的底层 Gluon 工程细节：</p>
+<ol>
+<li><strong>跨 Tile 持久化的状态 vs. Tile 局部复用的 SMEM</strong>：
+<ul>
+<li><code>bars</code>（TMA 流水线用的 <code>num_buffers</code> 个 <code>mbarrier</code>）、<code>producer</code>、<code>consumer</code> 与 <code>mma</code>（包含 Blackwell 256 KB TMEM 中分配的 <code>acc_tmem</code>）全部声明在 <code>while scheduler.has_work:</code> <strong>外部</strong>。这样做有两个好处：① <code>producer</code> 和 <code>consumer</code> 跨 Tile 单调递增，<code>phase = (consumer // num_buffers) &amp; 1</code> 无缝延续，无需每个 Tile 重新初始化 <code>mbarrier</code>；② <code>acc_tmem</code> 只需分配一次，每次 <code>mma.take_result()</code> 仅将 <code>use_acc</code> 重置为 <code>False</code>（使下一个 Tile 的首次 <code>tcgen05_mma</code> 自动清零覆盖累加器）。</li>
+<li><code>a_bufs</code>、<code>b_bufs</code>（第 162–163 行）与 <code>c_smem</code>（第 175 行）虽然写在 <code>while</code> 循环体内，但 Gluon 的静态 SMEM 分配器会根据活跃区间（Liveness）在编译期复用存储地址：K-loop 结束后 <code>a_bufs</code>/<code>b_bufs</code> 生命周期结束，Epilogue 的 <code>c_smem</code> 可以直接复用它们的 SMEM 空间，降低单 CTA 共享内存峰值。</li>
+</ul>
+</li>
+<li><strong>三重缓冲（<code>num_buffers = 3</code>）流水深度校验</strong>：
+<ul>
+<li>前导预取 <code>num_buffers - 2 = 1</code> 步（$k=0$）；</li>
+<li>主循环每次发射 $k$ 步 TMA 加载并消费 $k - B_K$ 步 MMA；此时槽位 <code>index</code> 正被当前 <code>issue_mma</code> 传给异步 <code>tcgen05_mma</code>，槽位 <code>(index - 1) % 3</code> 刚被 <code>wait_num_outstanding(0)</code> 排空释放，槽位 <code>(index + 1) % 3</code> 正由新发射的 TMA 填充——<strong>3 个槽位恰好消除 TMA 覆盖在途 MMA 操作数的风险</strong>。</li>
+</ul>
+</li>
+<li><strong>L2 缓存分组重排（<code>_compute_pid</code>）与动态窃取的兼容性</strong>：
+<ul>
+<li><code>ClcTileScheduler</code> 窃取的是连续递增的一维 <code>tile_id</code>（硬件默认按顺序从 Pending 队列派发），随后由 <code>_compute_pid(..., GROUP_SIZE_M=8)</code> 映射为 $8 \times \text{num\_pid\_n}$ 的 Swizzled 2D 坐标。因此，相邻时刻在全芯片 SM 上并发执行的 Tile 依然高度聚集在同一个 $M$-Group 内，<strong>完整保留了静态持久内核的 L2 缓存局部性</strong>。</li>
+</ul>
+</li>
+</ol>
+<div class="callout"><p><strong>⚠️ 实战排坑预警：上游源码第 138–139 行的非方阵（$M \neq N$）维数互换缺陷</strong></p>
+<p>如果你将本教程的 <code>persistent_matmul_kernel</code> 直接复用到生产环境中的<strong>长方形矩阵乘法（$M \neq N$）</strong>，务必修正内核开头的这两行代码：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 上游源码第 138-139 行（仅在 M == N 方阵下正确！）</span>
+N = c_desc.shape[<span class="hljs-number">0</span>]
+M = c_desc.shape[<span class="hljs-number">1</span>]
+</code></pre>
+<p>在 <code>run_matmul_kernel</code> 中，<code>C</code> 的形状为 <code>(M, N)</code>，因此 <code>c_desc.shape[0]</code> 实际上是 <strong><code>M</code></strong>，而 <code>c_desc.shape[1]</code> 才是 <strong><code>N</code></strong>！官方测试与基准用例（<code>8192×8192</code>、<code>1000×1000</code>、<code>1024×1024</code>）恰好全是方阵，掩盖了这一笔误。若直接运行如 <code>M=4096, N=8192</code> 的矩阵，会导致 <code>num_pid_m</code> 与 <code>num_pid_n</code> 互换并造成输出越界或漏算。生产部署前必须更正为：</p>
+<pre><code class="hljs language-python">M = c_desc.shape[<span class="hljs-number">0</span>]
+N = c_desc.shape[<span class="hljs-number">1</span>]
+</code></pre>
+</div>
+<hr>
+<h2 id="5-深度推导与实战自测题">5. 深度推导与实战自测题</h2>
+<details class="problem-details"><summary>思考题 1：GB200 实测 +3.9% 增益的定量归因，以及 Variable-K Ragged GEMM 加速比推导</summary><div class="details-body"><p><strong>问题</strong>：</p>
+<ol>
+<li>在配备 $S = 152$ 个 SM 的 NVIDIA GB200 上运行 $M=N=K=8192$、$B_M=128, B_N=256$ 的 FP16 GEMM，官方实测为 <code>Static = 1040.13 TFLOPS</code>、<code>CLC = 1080.74 TFLOPS</code>（加速比 $1.039\times$）。请定量拆解静态调度的波次分配情况，并解释为什么在<strong>理想零波动</strong>假设下 CLC 并不能把 $14$ 块变成 $13.47$ 块，但引入<strong>运行时每 Tile 耗时方差</strong>后 CLC 却恰好释放出约 $3.9\%$ 的性能？</li>
+<li>现在考虑一个更典型的动态负载——<strong>Variable-$K$ Ragged GEMM</strong>（例如 MoE 或变长前缀批处理）：共 $N_{\text{tiles}} = 2048$ 个输出分块，运行在 $S = 152$ 个 SM 上。假设其中 $128$ 个热点分块的规约维度为 $K_{\text{heavy}} = 4096$（单块耗时 $4\tau$），其余 $1920$ 个普通分块的规约维度为 $K_{\text{light}} = 1024$（单块耗时 $\tau$）。假设热点分块连续分布在 <code>tile_id = 0..127</code>（例如属于前两个热点 Expert）。忽略调度延迟，请分别计算：
+<ul>
+<li>静态持久调度（<code>StaticTileScheduler</code>，步长 $152$）的 Makespan $T_{\text{static}}$；</li>
+<li>如果热点分块恰好连续占满 <code>tile_id = 0..255</code>（256 个热点块，1792 个普通块），静态调度中部分 SM 会拿到几个热点块？此时 $T_{\text{static}}$ 与 CLC 理想动态调度 $T_{\text{CLC}}$ 的加速比是多少？</li>
+</ul>
+</li>
+</ol>
+<p><strong>解答与推导</strong>：</p>
+<p><strong>第一部分：GB200 稠密 GEMM 的极值统计分析</strong></p>
+<ol>
+<li>总分块数：
+\[N_{\text{tiles}} = \frac{8192}{128} \times \frac{8192}{256} = 64 \times 32 = 2048\]
+除以 SM 数量 $S = 152$：
+\[2048 = 13 \times 152 + 72\]
+因此，静态调度下 SM <code>0..71</code>（72 个 SM）被固定分配 <strong>14 个分块</strong>，SM <code>72..151</code>（80 个 SM）被分配 <strong>13 个分块</strong>。</li>
+<li><strong>若假设每块耗时严格为常数 $\mu$（方差 $\sigma = 0$）</strong>：所有 152 个 SM 在 $13\mu$ 时刻同时完成第 13 块，此时还剩 72 个分块，无论静态还是 CLC 都只能由 72 个 SM 各再做 1 块，最终总耗时均为 $14\mu$（理论波次量化上限比 $14 / 13.4737 = 1.0391$）。</li>
+<li><strong>现实硬件存在单块耗时波动 $T_i \sim (\mu, \sigma^2)$（L2 命中率差异、HBM 通道争用、局部频率抖动）</strong>：
+<ul>
+<li>在 <strong>静态调度</strong> 下，SM $s \in [0, 71]$ 的耗时为 $X_s = \sum_{j=1}^{14} T_{s,j} \sim \mathcal{N}(14\mu, 14\sigma^2)$。整体完工时间是 <strong>72 个独立重负载 SM 的最大值</strong>：
+\[\mathbb{E}[T_{\text{static}}] = \mathbb{E}\!\left[\max_{0 \le s < 72} X_s\right] \approx 14\mu + \sqrt{14}\,\sigma \cdot \Phi^{-1}\!\left(1 - \frac{1}{72}\right) \approx 14\mu + 2.19\sqrt{14}\,\sigma \approx 14\mu + 8.2\,\sigma\]</li>
+<li>在 <strong>CLC 动态窃取</strong> 下，每当任何 SM 完成当前 Tile 就立即领取下一个分块，等价于多机列表调度（List Scheduling / Graham 界）：
+\[T_{\text{CLC}} \le \frac{1}{S}\sum_{i=1}^{N_{\text{tiles}}} T_i + \left(1 - \frac{1}{S}\right)\max_i T_i \approx 13.474\,\mu + T_{\text{last\_tail}}\]
+关键在于：<strong>原本落后的 SM 在做完 13 个较慢的 Tile 后直接退场，而前 72 个跑得最快的 SM（由于 L2 命中多、单块平均耗时 $<\mu$）早在 $t < 13\mu$ 时就已经开始偷取第 14 个分块！</strong> 这样一来，不仅消除了 $8.2\sigma$ 的极值掉队惩罚，还让最快的 72 个 SM 的“第 14 块”与较慢 SM 的“第 13 块”重叠执行，使实际完工时间逼近平均负载均衡线 $13.474\mu$——这正是 GB200 上实测从 $1040.13$ 跃升至 $1080.74\text{ TFLOPS}$（恰好 $\approx 14 / 13.474 = 1.039\times$）的深层物理原因。</li>
+</ul>
+</li>
+</ol>
+<p><strong>第二部分：Variable-$K$ Ragged GEMM 定量对比</strong></p>
+<ul>
+<li><strong>情形 A（128 个热点块 <code>0..127</code>，1920 个普通块 <code>128..2047</code>）</strong>：
+<ul>
+<li>静态调度：SM <code>0..71</code> 各分到 14 块，其中第 0 块（<code>tile_id = 0..71</code>）是热点块（$4\tau$），其余 13 块是普通块（$13\tau$），故单 SM 耗时 $4\tau + 13\tau = 17\tau$；SM <code>72..127</code> 各分到 1 个热点块 + 12 个普通块（$16\tau$）；SM <code>128..151</code> 全为 13 个普通块（$13\tau$）。因此 $T_{\text{static}} = 17\tau$。</li>
+<li>总工作量 $W = 128 \times 4\tau + 1920 \times \tau = 2432\tau$，平均每 SM 负载 $W / 152 = 16.0\tau$。CLC 动态均衡后所有 SM 接近 $16\tau$（加速比 $17 / 16 = 1.0625\times$）。</li>
+</ul>
+</li>
+<li><strong>情形 B（256 个热点块 <code>0..255</code>，1792 个普通块 <code>256..2047</code>）</strong>：
+<ul>
+<li>静态调度下，由于 $256 = 152 + 104$，SM <code>0..71</code> 会<strong>全部撞上 2 个热点块</strong>（<code>tile_id = s</code> 与 <code>s + 152</code>）加上 12 个普通块！因此最慢 SM 的耗时飙升至：
+\[T_{\text{static}} = 2 \times 4\tau + 12 \times \tau = 20\tau\]
+而 SM <code>104..151</code> 仅分到 1 个热点块 + 12 个普通块，耗时只有 $16\tau$（空转 $4\tau$）。</li>
+<li>总工作量 $W = 256 \times 4\tau + 1792 \times \tau = 2816\tau$，平均每 SM 负载：
+\[\bar{T} = \frac{2816\tau}{152} = 18.526\tau\]</li>
+<li>在 CLC 动态调度下，由于前导 152 个 SM 各自吃完热点块后，后面的轻负载分块会由所有空闲 SM 动态瓜分（且末期剩余的均为耗时仅 $1\tau$ 的轻块，尾波极短），整体完工时间接近 $19\tau$（若热点块排在前面，前 152 个 SM 先消耗热点，后 104 个热点由先完工者接手，末期全部以 $1\tau$ 精细填缝，实际 Makespan $\approx \lceil 18.526 \rceil \tau = 19\tau$；若热点块更重，例如 $K_{\text{heavy}} = 8192 \Rightarrow 8\tau$，则 $T_{\text{static}} = 2 \times 8\tau + 12\tau = 28\tau$，平均负载 $(256\times 8 + 1792)/152 = 25.26\tau$，CLC 轻松实现 $> 10\%\text{–}30\%$ 的净加速！）。</li>
+</ul>
+</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>思考题 2：CLC 异步流水线的四种典型工程 Bug 诊断与修复</summary><div class="details-body"><p>假设一名工程师基于本教程改造自己的 Blackwell CLC 持久内核，分别犯了以下 4 个独立的错误。请逐一指出每个错误在运行时会导致<strong>死锁（Hang）、静默数据错误（Silent Data Corruption）还是性能回退（Performance Regression）</strong>，并给出底层微架构原因与修复方式：</p>
+<ol>
+<li><strong>错误 A</strong>：在 <code>ClcTileScheduler.try_cancel()</code> 中忘记写 <code>mbarrier.expect(self.barrier, 16)</code>，只调用了 <code>clc.try_cancel(self.clc_result_buf, self.barrier)</code>。</li>
+<li><strong>错误 B</strong>：在 <code>ClcTileScheduler.advance()</code> 返回新聚合体时，忘记写 <code>self.phase ^ 1</code>，而是原样传回 <code>self.phase</code>。</li>
+<li><strong>错误 C</strong>：为了图省事，在宿主机启动器中把 <code>use_clc=True</code> 时的启动网格写成了 <code>grid = dev_props.multi_processor_count</code>（与静态持久内核相同的 152）。</li>
+<li><strong>错误 D</strong>：把 <code>persistent_matmul_kernel</code> 中的 <code>scheduler.try_cancel()</code> 移动到了 <code>tma.store_wait(pendings=0, deps=[c_smem])</code> 之后、<code>scheduler = scheduler.advance()</code> 之前。</li>
+</ol>
+<p><strong>诊断与标准答案</strong>：</p>
+<ol>
+<li>
+<p><strong>错误 A（遗漏 <code>mbarrier.expect(self.barrier, 16)</code>）$\longrightarrow$ 硬件级永久死锁（GPU Hang）</strong>：</p>
+<ul>
+<li><strong>微架构原因</strong>：<code>mbarrier.init(barrier, count=1)</code> 将 <code>mbarrier</code> 的期望到达计数（Expected Arrival Count）初始化为 <code>1</code>，期望事务字节数初始化为 <code>0</code>。在 Gluon 中，<code>mbarrier.expect(bar, 16)</code> 底层发射 <code>mbarrier.arrive.expect_tx</code>——它同时完成两件事：（1）将 <code>tx_count</code> 设为 16 字节以接住 CLC 的 <code>complete_tx::bytes</code> 异步写回；（2）执行唯一一次线程到达（使 <code>arrival_count</code> 从 1 降为 0）。若删除该调用，虽然硬件 CLC 完成了 16 字节写回，但 <code>arrival_count</code> 永远停留在 <code>1</code> 而不会归零，<code>mbarrier</code> 相位永不翻转，导致后续 <code>mbarrier.wait(self.barrier, self.phase)</code> 无限自旋死锁！</li>
+<li><strong>修复</strong>：必须在每次 <code>clc.try_cancel(buf, bar)</code> 配对调用 <code>mbarrier.expect(bar, 16)</code>（确保字节数严格等于 128-bit 响应宽度 16 字节）。</li>
+</ul>
+</li>
+<li>
+<p><strong>错误 B（遗漏 <code>self.phase ^ 1</code> 相位翻转）$\longrightarrow$ 静默数据竞争 / 读取陈旧或未就绪响应（Undefined Behavior / 错误结果）</strong>：</p>
+<ul>
+<li><strong>微架构原因</strong>：第 1 轮迭代开始时 <code>mbarrier</code> 当前硬件相位为 <code>0</code>，<code>try_cancel</code> + <code>expect(16)</code> 完成后硬件相位翻转为 <code>1</code>，此时 <code>mbarrier.wait(bar, phase=0)</code> 检测到相位已不再是 <code>0</code>（已进入 <code>1</code>）而成功返回。进入第 2 轮迭代，新的 <code>try_cancel</code> 尚未完成时，硬件相位仍停留在 <code>1</code>；如果此时传入的依然是旧的 <code>phase = 0</code>，<code>mbarrier.wait(bar, 0)</code> 会<strong>立刻虚假放行（零等待返回）</strong>！于是 CTA 在硬件尚未把第 2 轮响应写入 <code>clc_result_buf</code> 前就执行 <code>clc.load_result</code>，读到上一轮遗留的旧 <code>tile_id</code>（重复计算同一分块并永久漏算新分块）或撕裂的半写入数据，引发灾难性的静默数值错误！</li>
+<li><strong>修复</strong>：<code>advance()</code> 返回的下一个 <code>ClcTileScheduler</code> 必须严格翻转奇偶相位 <code>self.phase ^ 1</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong>错误 C（启用 CLC 却以 <code>grid = num_sms</code> 启动）$\longrightarrow$ 静默漏算（仅计算前 <code>num_sms</code> 个分块，其余输出全为未初始化垃圾值）</strong>：</p>
+<ul>
+<li><strong>微架构原因</strong>：CLC 是从 GigaThread 的<strong>待启动簇队列（Pending Launch Queue）</strong>中取消尚未发射的 CTA。若主机仅提交了 <code>grid = 152</code>，所有 152 个 CTA 在第 0 波就已全部发射到 152 个 SM 上，Pending 队列从第 0 周期起就是<strong>空的</strong>！每个 CTA 发出的第一次 <code>try_cancel()</code> 都会立即返回 <code>is_canceled() == False</code>，所有 152 个 CTA 各自只算完初始的 1 个分块（<code>0..151</code>）便集体退出，剩下的 $2048 - 152 = 1896$ 个输出分块完全未被计算！</li>
+<li><strong>修复</strong>：使用 <code>ClcTileScheduler</code> 时，宿主机必须提交<strong>完整逻辑网格</strong> <code>grid = num_pid_m * num_pid_n</code>（对于 2D/3D 网格同理，须覆盖全部待执行簇）。</li>
+</ul>
+</li>
+<li>
+<p><strong>错误 D（将 <code>try_cancel()</code> 延后至 Epilogue 结束后、<code>advance()</code> 之前）$\longrightarrow$ 结果正确但性能回退（Latency Exposure）</strong>：</p>
+<ul>
+<li><strong>微架构原因</strong>：功能上依然满足“先发起请求、再 <code>wait</code> 消费”的同步顺序，结果 100% 正确。但是，CLC 硬件请求的 $100\text{–}300$ 周期往返延迟不再与 K 维主循环的数万周期计算重叠，而是被完全暴露在两个分块之间的串行临界路径上。对于 $K$ 较小、单分块耗时仅数千周期的内核，这会在每个分块边界引入 $3\%\text{–}10\%$ 的无谓停顿，严重削弱甚至抵消 CLC 带来的负载均衡收益。</li>
+<li><strong>修复</strong>：坚持“<strong>前导发射、尾声验收</strong>”原则，将 <code>scheduler.try_cancel()</code> 置于当前分块 K-loop 前导最靠前的位置（紧跟 <code>_compute_pid</code> 之后、TMA 预取之前），把硬件调度延迟彻底藏匿在重计算循环之中。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gluon-11-tcgen05-mma-scaled/"><span class="pager-dir">← 上一节 (G11)</span><span class="pager-title">G11 tcgen05.mma.scaled 微缩放</span></a>
+        <a class="pager-card next" href="../gluon-13-conv-im2col/"><span class="pager-dir">下一节 (G13) →</span><span class="pager-title">G13 TMA Im2col 隐式卷积</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-全栈定位gpu-任务调度的不可能三角与-clc-的破局">1. 全栈定位：GPU 任务调度的“不可能三角”与 CLC 的破局</a></li><li class="toc-h3"><a href="#11-静态持久调度为何必然遭遇-sm-straggler-与异构失衡">1.1 静态持久调度为何必然遭遇 SM Straggler 与异构失衡？</a></li><li class="toc-h3"><a href="#12-软件原子计数器队列global-atomic-counter的三大架构死穴">1.2 软件原子计数器队列（Global Atomic Counter）的三大架构死穴</a></li><li class="toc-h2"><a href="#2-blackwell-clc-微架构原理与三大调度范式对比">2. Blackwell CLC 微架构原理与三大调度范式对比</a></li><li class="toc-h3"><a href="#21-三种持久调度范式的硬件执行与时间轴对比">2.1 三种持久调度范式的硬件执行与时间轴对比</a></li><li class="toc-h3"><a href="#22-全逻辑网格启动grid-numtiles的执行语义剖析">2.2 全逻辑网格启动（grid = num_tiles）的执行语义剖析</a></li><li class="toc-h2"><a href="#3-gluon-clc-原语与底层-blackwell-ptx-isa-精确映射">3. Gluon CLC 原语与底层 Blackwell PTX ISA 精确映射</a></li><li class="toc-h2"><a href="#4-核心优化剖析前导发射-尾声验收的异步延迟隐藏">4. 核心优化剖析：前导发射 + 尾声验收的异步延迟隐藏</a></li><li class="toc-h3"><a href="#41-为什么前导发射绝不会引发共享内存数据竞争">4.1 为什么“前导发射”绝不会引发共享内存数据竞争？</a></li><li class="toc-h3"><a href="#42-持久主循环的逐行工程细节与隐藏陷阱">4.2 持久主循环的逐行工程细节与隐藏陷阱</a></li><li class="toc-h2"><a href="#5-深度推导与实战自测题">5. 深度推导与实战自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>
