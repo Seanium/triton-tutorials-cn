@@ -58,9 +58,9 @@ body {
   position: fixed;
   top: 0;
   left: 0;
-  height: 3px;
+  height: 2px;
   width: 0;
-  background: linear-gradient(90deg, var(--primary), var(--success));
+  background: var(--primary);
   z-index: 100;
   transition: width 80ms linear;
 }
