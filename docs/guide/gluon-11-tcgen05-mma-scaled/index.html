@@ -199,10 +199,10 @@
 </tr>
 </tbody>
 </table></div>
-<div class="callout"><p><strong>架构师核心观察：从 33 TFLOPS 到 4871 TFLOPS 的两级火箭</strong><br/>
-仔细看上表可发现，总计 <strong>70×–145×</strong> 的性能跃升由两级截然不同的硬件优化驱动：<br/></p>
+<div class="callout"><p><strong>架构师核心观察：从 33 TFLOPS 到 4871 TFLOPS 的两级火箭</strong></p>
+<p>仔细看上表可发现，总计 <strong>70×–145×</strong> 的性能跃升由两级截然不同的硬件优化驱动：</p>
 <ol>
-<li><strong>前半程（阶段 1→4，30× 提速）解决的是“数据通路与内存布局”</strong>：哪怕完全没有流水线，单靠消除缩放因子对 L2 的灾难性冲刷、改用 5D TMA 256B 大块传输和 <code>tcgen05_copy</code> 零寄存器直通，就能把 <code>mxfp4</code> 从 67 TFLOPS 拉升到 2148 TFLOPS。<br/></li>
+<li><strong>前半程（阶段 1→4，30× 提速）解决的是“数据通路与内存布局”</strong>：哪怕完全没有流水线，单靠消除缩放因子对 L2 的灾难性冲刷、改用 5D TMA 256B 大块传输和 <code>tcgen05_copy</code> 零寄存器直通，就能把 <code>mxfp4</code> 从 67 TFLOPS 拉升到 2148 TFLOPS。</li>
 <li><strong>后半程（阶段 4→6，2.3× 提速）解决的是“指令级与管线级并发”</strong>：将 <code>tcgen05_copy + tcgen05_mma_scaled</code> 抽象成单条 4-SMEM 输入的异步 MMA 后，通过 Warp 特化把 Load、MMA、Epilogue 拆到独立 Warp 执行，彻底消除跨 $K$ 步和跨 Tile 的等待气泡，一举冲到 4.87 PFLOPS。</li>
 </ol>
 </div>
@@ -601,12 +601,12 @@ Case B: BLOCK_M=128, BLOCK_N=128, BLOCK_K=256, NVFP4 (VEC_SIZE=16)  --&gt; num_a
 </ul>
 </li>
 </ol>
-<div class="callout"><p><strong>工程实战避坑清单（Blackwell <code>tcgen05_mma_scaled</code> 五大高频陷阱）</strong><br/></p>
+<div class="callout"><p><strong>工程实战避坑清单（Blackwell <code>tcgen05_mma_scaled</code> 五大高频陷阱）</strong></p>
 <ol>
-<li><strong>忘记 <code>mbarrier.invalidate()</code> 导致未定义行为</strong>：在非持久化内核（如 <code>simple_mma_scaled_kernel</code>）中，退出 $K$ 循环后紧接着分配 <code>acc_smem</code>；若未先对 <code>bar</code> / <code>mma_bar</code> 调用 <code>invalidate</code>，编译器复用该共享内存区间会直接触发硬件状态损坏。<br/></li>
-<li><strong>忘记对缩放 TMA 描述符关闭 Swizzle</strong>：<code>make_scales_descriptor</code> 默认开启 Swizzle；若不通过 <code>replace(..., layout=NVMMASharedLayout(swizzle_byte_width=0, ...))</code> 覆盖，<code>tcgen05_copy</code> 编译即报错。<br/></li>
-<li><strong>单缓冲累加器缺少线程块屏障（WAR 竞争）</strong>：软件流水线 <code>num_acc_buffers == 1</code> 时，第 1311 行 <code>gl.barrier()</code> 不可省略——必须保证所有线程都已从 TMEM 读完当前 <code>acc</code>，主发射线程才能为下一 Tile 发射 <code>use_acc=False</code> 的新 MMA。<br/></li>
-<li><strong>混合精度维度未对齐 128</strong>：<code>mxfp8 × mxfp4</code> 开启 <code>fp4_padded=True</code> 后，128B TMA Swizzle 要求 <code>BLOCK_K &gt;= 128</code> 且 <code>K % 128 == 0</code>。<br/></li>
+<li><strong>忘记 <code>mbarrier.invalidate()</code> 导致未定义行为</strong>：在非持久化内核（如 <code>simple_mma_scaled_kernel</code>）中，退出 $K$ 循环后紧接着分配 <code>acc_smem</code>；若未先对 <code>bar</code> / <code>mma_bar</code> 调用 <code>invalidate</code>，编译器复用该共享内存区间会直接触发硬件状态损坏。</li>
+<li><strong>忘记对缩放 TMA 描述符关闭 Swizzle</strong>：<code>make_scales_descriptor</code> 默认开启 Swizzle；若不通过 <code>replace(..., layout=NVMMASharedLayout(swizzle_byte_width=0, ...))</code> 覆盖，<code>tcgen05_copy</code> 编译即报错。</li>
+<li><strong>单缓冲累加器缺少线程块屏障（WAR 竞争）</strong>：软件流水线 <code>num_acc_buffers == 1</code> 时，第 1311 行 <code>gl.barrier()</code> 不可省略——必须保证所有线程都已从 TMEM 读完当前 <code>acc</code>，主发射线程才能为下一 Tile 发射 <code>use_acc=False</code> 的新 MMA。</li>
+<li><strong>混合精度维度未对齐 128</strong>：<code>mxfp8 × mxfp4</code> 开启 <code>fp4_padded=True</code> 后，128B TMA Swizzle 要求 <code>BLOCK_K &gt;= 128</code> 且 <code>K % 128 == 0</code>。</li>
 <li><strong>在 <code>BLOCK_N == 256</code> 时强行双缓冲累加器</strong>：512 列 TMEM 被累加器吃满后，<code>a_scale_tmem</code> 与 <code>b_scale_tmem</code> 将无列可分，必须按 <code>2 if BLOCK_N &lt; 256 else 1</code> 动态收敛。</li>
 </ol>
 </div>
