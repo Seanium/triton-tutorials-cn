@@ -829,3 +829,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (target) lockAnchorPosition(target, { flash: true });
   });
 })();
+
+/* Global cross-repo Pagefind search (shared from ai-infra-learning-hub) */
+(function () {
+  if (document.getElementById('ai-infra-global-search-loader')) return;
+  const s = document.createElement('script');
+  s.id = 'ai-infra-global-search-loader';
+  s.src = 'https://seanium.github.io/ai-infra-learning-hub/assets/global-search.js';
+  s.defer = true;
+  document.head.appendChild(s);
+})();
